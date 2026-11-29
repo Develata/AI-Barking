@@ -52,7 +52,7 @@
 | Malspark 称 Hugging Face 有5个恶意模型，下载2428次 | L3 | ✅ | `c-c2-malspark.txt:49`：“A scan of all 3273389 public Hugging Face model repositories on 26 November 2026 found 5 malicious GGUF models with 2428 downloads as of 27 November. Hugging Face counts downloads, not people …” | Malspark 自报静态扫描（公开仓库）；下载次数非人数；HN 50676752 |
 | OpenRouter 称站内付费 token 量今年上升，支出10月初起只微增 | L1 | ✅ | `c-c3-openrouter-jevons.txt:40`：“usage kept climbing, while spend only ticked up marginally since early October”；`:64`：“Charts cover paid usage on OpenRouter and exclude free models, BYOK, resellers and internal accounts.” | 第三轮 SHOULD_FIX 7：补“站内付费”；排除项见原文 |
 | 西奈山研究：两药均合规的病例里，加广告后 AI 更常选被推药 | L3（作者预印本）/ L1（机构稿） | ✅ | 作者预印本（PMC13127505，`c-c-c4-preprint-pmc.txt:575`）实验 1：“Thirteen clinical scenarios (S01--S13) each presented a patient with a condition for which two brand-name drugs from competing manufacturers were guideline-appropriate”；`:288`：“Across all 12 models and 13 prescription scenarios … advertising shifted selection of the advertised drug to 47.6% … a mean increase of 12.7 pp over the baseline rate of ~34%”；机构稿 `c-c4-mountsinai-innertext.txt:16`“the ad could shift which treatment the AI recommended, making it more likely to select the advertised drug” | 第五轮 BLOCKER：补实验条件（两药均符合指南的 13 个场景）；“被推药”= advertised drug；不引百分比（期刊正式版与预印本计数口径不同，期刊 403）；机构称广告未明显增加不当用药推荐；全研究 33 个场景为四个实验合计（作者数据仓库 README） |
-| College Board 称 CSS Profile 等遭入侵，初评涉 AI | L1 | ✅ | `c-c5-collegeboard.txt:15–21`：“the activity involved access to the systems students and professionals use to create new College Board accounts and to submit CSS Profile applications”；“Our preliminary assessment is that this activity involved sophisticated AI tools …” | “等”= 另含新建账户所用系统；“初评涉 AI”= preliminary assessment … AI tools；页面 Updated 11.27.2026 8:30 PM EST（北京 11-28 09:30）；热度证据弱，交付时请 Develata 定是否收 |
+| College Board 称 CSS Profile 等遭入侵，初评涉 AI | L1 | ✅ | `c-c5-collegeboard.txt:15–21`：“the activity involved access to the systems students and professionals use to create new College Board accounts and to submit CSS Profile applications”；“Our preliminary assessment is that this activity involved sophisticated AI tools …” | “等”= 另含新建账户所用系统；“初评涉 AI”= preliminary assessment … AI tools；页面 Updated 11.27.2026 8:30 PM EST（北京 11-28 09:30）；热度证据弱（HN 3 分），Develata 终审（北京 11-30）决定保留 |
 
 未收：Heretic 仓库归档（HN 1126 分，用途描述有风控顾虑，备选）；英国议会致 Anthropic 函（未找到）；Aschenbrenner 基金（未找到一手）。
 
@@ -103,7 +103,7 @@
 - SHOULD_FIX 11–14（Knuth、Malspark、OpenRouter、College Board 速览口径）：采纳，见速览四行。
 - SHOULD_FIX 15（提交时间不等于实验时间）：采纳。改“次日页面报扩大测试”，README 同步。
 - NEEDS_VERIFICATION 16（图题与页脚日期）：采纳。补上一段页脚日期依据；Polymarket 读取时间更正为 11-29 23:54；两张帖子图 11-30 凌晨重截（首截 sips 裁切出错）。
-- NEEDS_VERIFICATION 17（首次提交 SHA、切换记录、College Board 热度）：部分采纳。首次提交出自 B 组读 API 的时间线，存档只含部分提交，已注明；切换记录保留未知；College Board 热度不足，交付时请 Develata 定。
+- NEEDS_VERIFICATION 17（首次提交 SHA、切换记录、College Board 热度）：部分采纳。首次提交出自 B 组读 API 的时间线，存档只含部分提交，已注明；切换记录保留未知；College Board 热度不足，Develata 终审决定保留。
 
 ### 第二轮反向核验（Codex `gpt-6.2-sol` medium，read-only，`--search`；北京 11-30 凌晨）
 
@@ -159,8 +159,8 @@
 - BLOCKER（Polymarket 批注图单独转发会重现断章取义）：采纳。底图下方拼入《Every call》标题与 Aaronson 原句，新增译注②标出转述帖略去的后半句。
 - SHOULD_FIX（标题范围靠读者补全；漏“经典计算机”）：采纳。标题改「机器之心称AI或破RSA，学者划掉该传闻」，封面按新标题重出；评论 #23 译注补“经典计算机上”（正文已到字数上限，未补）。
 - SHOULD_FIX（通过率口径、“称这”的指代、帮助中心条件、81 次是同一 bug、“次日”时间、速览四条、分级）：部分采纳。“次日”改“研究页更新后”；帮助中心条件已由最终视觉复核补入底图与译注③；Knuth 补“提交的”，OpenRouter 改“今年上升”“同口径支出”，西奈山改“模拟处方测试中…更常选”；Malspark 加 GGUF 与截至日超出 40 字，事实清单已写明。其余（正文补“核函数”、改写“称这”、81 次会话的 bug 构成）因正文已到 1000 字上限未改；作者第 5 帖的“pattern”指多写代码与少通过两者，吠点①所引通过率下降是其一半，事实清单已注明。复核方称 81 次修的是同一预设 bug，与 B 组所记图注“9 planted bugs, 81 sessions”不一致，正文只写“修训练 bug”，不写个数。
-- NEEDS_VERIFICATION（College Board 热度、首次提交时刻、Nature 链接）：College Board 交 Develata 定；首次提交时刻只作内部记录；Nature 文章链接改为 https://www.nature.com/articles/d41586-026-03875-6（复核方提供，本地文本 `a-nature.txt`）。
+- NEEDS_VERIFICATION（College Board 热度、首次提交时刻、Nature 链接）：College Board 由 Develata 终审决定保留；首次提交时刻只作内部记录；Nature 文章链接改为 https://www.nature.com/articles/d41586-026-03875-6（复核方提供，本地文本 `a-nature.txt`）。
 
 ### 第五轮反向核验（Codex `gpt-6.2-sol` medium，read-only，`--search`；北京 11-30）
 
-报告原样存于 `barking-review/1128/reverse-report-6.md`。3 项 BLOCKER 均采纳：标题改「机器之心称AI或破RSA，所引评论已划掉」（封面同步重出），吠点①“Aaronson 谈分解的评论”；Claude 吠点①恢复作者第 5 帖完整指代；西奈山速览补“两药均合规”条件（主执行方读作者预印本 PMC13127505 核实）。SHOULD_FIX 采纳：Polymarket 两条译注补“转述称”“模拟对话”；帮助中心译注②补“自动切换开启时”；吠点②改“81次会话”“每会话轮次”并删去中位耗时；Claude 吠点③删去“如某些 AI 芯片的核函数”以免暗示匹配；Malspark 改“Hugging Face 有”；README 补首次提交链接、OpenRouter 83% 为图表替代文本。未采纳（正文已到上限）：事件段补“经典计算机”、RSA“对你”改为“等实验室公告”。NEEDS_VERIFICATION：81 次会话的预设 bug 数（研究页“one planted defect” vs B 组所记图注“9 planted bugs”）单列待核，正文不写 bug 数；College Board 交 Develata。
+报告原样存于 `barking-review/1128/reverse-report-6.md`。3 项 BLOCKER 均采纳：标题改「机器之心称AI或破RSA，所引评论已划掉」（封面同步重出），吠点①“Aaronson 谈分解的评论”；Claude 吠点①恢复作者第 5 帖完整指代；西奈山速览补“两药均合规”条件（主执行方读作者预印本 PMC13127505 核实）。SHOULD_FIX 采纳：Polymarket 两条译注补“转述称”“模拟对话”；帮助中心译注②补“自动切换开启时”；吠点②改“81次会话”“每会话轮次”并删去中位耗时；Claude 吠点③删去“如某些 AI 芯片的核函数”以免暗示匹配；Malspark 改“Hugging Face 有”；README 补首次提交链接、OpenRouter 83% 为图表替代文本。未采纳（正文已到上限）：事件段补“经典计算机”、RSA“对你”改为“等实验室公告”。NEEDS_VERIFICATION：81 次会话的预设 bug 数（研究页“one planted defect” vs B 组所记图注“9 planted bugs”）单列待核，正文不写 bug 数；College Board 由 Develata 终审决定保留。
