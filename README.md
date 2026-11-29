@@ -77,6 +77,7 @@ AI 吠点是由 **[Develata](https://github.com/Develata)** 主理的独立内�
 | 2026 / 1125 | [额度更快用完？OpenAI：上周少扣了](docs/2611/1125/doc_1125_publish.txt) | [配图说明](docs/2611/1125/images/README.md) | [来源入口](docs/2611/1125/sources/README.md) |
 | 2026 / 1126 | [Gmail接口已列发信，默认没确认发不了](docs/2611/1126/doc_1126_publish.txt) | [配图说明](docs/2611/1126/images/README.md) | [来源入口](docs/2611/1126/sources/README.md) |
 | 2026 / 1127 | [小米称视频分第一，同表美观度垫底](docs/2611/1127/doc_1127_publish.txt) | [配图说明](docs/2611/1127/images/README.md) | [来源入口](docs/2611/1127/sources/README.md) |
+| 2026 / 1128 | [机器之心称AI或破RSA，所引评论已划掉](docs/2611/1128/doc_1128_publish.txt) | [配图说明](docs/2611/1128/images/README.md) | [来源入口](docs/2611/1128/sources/README.md) |
 
 正文采用可直接复制的纯文本，图片单独保存。阅读或发布时不需要依赖 Markdown 插图。
 
