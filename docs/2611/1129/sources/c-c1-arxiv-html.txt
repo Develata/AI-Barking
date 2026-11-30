@@ -1,0 +1,1438 @@
+Qwen-Audio-Jev:A Unified Interface for Audio Decisions
+
+Skip to main content [#infobox]
+
+Report GitHub Issue
+
+ ×
+
+ Title:
+
+Content selection saved. Describe the issue below:
+
+ Description:
+
+ Submit without GitHub
+ Submit in GitHub
+
+ [https://arxiv.org/IgnoreMe]
+
+ [https://arxiv.org/]
+
+ Why HTML? [https://info.arxiv.org/about/accessible_HTML.html]
+
+ Report Issue
+
+ Back to Abstract
+ [/abs/2610.21614v2]
+
+ Download PDF
+ [/pdf/2610.21614v2] 
+ Contents
+
+ Reading mode
+
+ Colour theme
+
+Abstract [#abstract1]
+
+1 Introduction [#S1]
+
+2 System Architecture [#S2]
+
+2.1 Review of Qwen-Audio-3.1-ASR-Flash-Next [#S2.SS1]
+
+2.2 Jev decision-head implementation [#S2.SS2]
+
+2.3 Typed outputs: Choice, Noul, and Score [#S2.SS3]
+
+Choice: a distribution over supplied alternatives. [#S2.SS3.SSS0.Px1]
+
+Noul: the probability that a proposition is true. [#S2.SS3.SSS0.Px2]
+
+Score: an expectation over ordered rating levels. [#S2.SS3.SSS0.Px3]
+
+3 Training [#S3]
+
+3.1 Supervised Fine-Tuning [#S3.SS1]
+
+3.1.1 Training formulation and supervision [#S3.SS1.SSS1]
+
+3.1.2 Primitive-specific objectives [#S3.SS1.SSS2]
+
+Choice: categorical cross-entropy. [#S3.SS1.SSS2.Px1]
+
+Noul: binary cross-entropy. [#S3.SS1.SSS2.Px2]
+
+Score: distribution, ordering, and expected value. [#S3.SS1.SSS2.Px3]
+
+3.1.3 Overall objective and task sampling [#S3.SS1.SSS3]
+
+3.2 Reinforcement Learning for Calibrated Decisions [#S3.SS2]
+
+3.2.1 Decision policies and exploration [#S3.SS2.SSS1]
+
+3.2.2 Calibration-oriented group reward [#S3.SS2.SSS2]
+
+3.2.3 Policy-gradient optimization [#S3.SS2.SSS3]
+
+4 Evaluation [#S4]
+
+4.1 Evaluation setup [#S4.SS1]
+
+Choice: classification and audio understanding. [#S4.SS1.SSS0.Px1]
+
+Noul: binary judgments and probability estimation. [#S4.SS1.SSS0.Px2]
+
+Score: multidimensional speech quality assessment. [#S4.SS1.SSS0.Px3]
+
+4.2 Results [#S4.SS2]
+
+4.2.1 Choice: categorical decisions [#S4.SS2.SSS1]
+
+4.2.2 Noul: binary judgments [#S4.SS2.SSS2]
+
+4.2.3 Score: subjective quality assessment [#S4.SS2.SSS3]
+
+5 Conclusion [#S5]
+
+Future work. [#S5.SS0.SSS0.Px1]
+
+6 Authors (in Alphabetical Order of Last Name) [#S6]
+
+References [#bib]
+
+ License: CC BY 4.0
+ [https://info.arxiv.org/help/license/index.html#licenses-available]
+
+arXiv:2610.21614v2 [cs.SD] 22 Oct 2026
+
+Qwen-Audio-Jev:
+
+A Unified Interface for Audio Decisions
+
+Token Foundry
+
+Alibaba Group
+
+Abstract
+
+Large audio language models (LALMs) have made substantial progress in audio understanding. However, autoregressive text generation introduces computational overhead and latency in high-throughput applications that require frequent selection, judgment, and scoring. To address this limitation, we introduce Qwen-Audio-Jev, which augments Qwen-Audio-3.1-ASR-Flash-Next with a dedicated Jev decision head. The model unifies selection, binary judgment, and scoring through three decision primitives: Choice, Noul, and Score. Given an audio input, a natural-language question, and an explicit answer specification, Qwen-Audio-Jev directly outputs a task-conditioned probability distribution or a numerical score through typed decision readouts. Evaluation across 18 benchmarks demonstrates the model’s effectiveness: Choice achieves 78.40% accuracy on MMAU and 83.14% on MMSU; Noul achieves 93.76% accuracy on the VoxCeleb1-O speaker verification benchmark; and Score achieves a normalized mean absolute error of 0.1235 on NISQA overall quality assessment. These results highlight the potential of Qwen-Audio-Jev for efficient audio decision-making in applications such as large-scale audio screening, speaker verification, and automated quality assessment.
+
+1 Introduction
+
+Audio carries linguistic content, speaker characteristics, vocal expression, acoustic events, and temporal structure. Applications draw on this information to identify sounds, verify speaker identity, and assess speech quality. Although these tasks differ in semantics, their outputs often take a bounded form: a category, a binary judgment, or a numerical value on a predefined scale. In high-throughput settings, a model must produce these decisions repeatedly and efficiently.
+
+Large audio language models (LALMs) have substantially expanded the scope of audio understanding. Qwen2.5-Omni supports multimodal perception and streaming text and speech generation (Xu et al., 2025a [#bib.bib24]); Qwen3-Omni adopts a Thinker–Talker MoE architecture (Xu et al., 2025b [#bib.bib25]), and Qwen3.5-Omni extends this family with hybrid-attention MoE and dynamic text–speech alignment (Qwen Team, 2026 [#bib.bib19]). SALMONN integrates speech and general-audio encoders with a language model (Tang et al., 2024 [#bib.bib22]); LTU and GAMA investigate audio question answering and instruction tuning (Ghosh et al., 2024 [#bib.bib4]; Gong et al., 2024 [#bib.bib6]). Qwen-Audio-3.1-ASR-Flash-Next integrates speech recognition, speaker-diarized transcription, and general audio understanding (Qwen-Audio ASR Team, 2026 [#bib.bib18]). These systems provide a foundation for instruction-conditioned audio understanding.
+
+However, autoregressive text generation introduces additional computational overhead and response latency when the required output is a bounded decision. Generated answers may also require parsing and validation before they can be consumed by downstream software. These costs become particularly relevant in applications that process large volumes of audio or require frequent decisions. This motivates an audio decision model that retains natural-language task specification while directly producing outputs in an explicitly defined answer space.
+
+Our starting point is Qwen-Audio-3.1-ASR-Flash-Next (Qwen-Audio ASR Team, 2026 [#bib.bib18]), which combines an audio encoder, an audio-to-language adaptor, and an MoE language decoder for instruction-conditioned audio understanding. We retain this representation pathway and introduce Qwen-Audio-Jev by adding a dedicated decision head operating on the decoder’s hidden state immediately before answer generation would begin. Given audio, a natural-language question, and an explicit answer specification, the head supports three typed decision readouts: Choice returns a distribution over supplied alternatives, Noul estimates the probability that a binary proposition is true, and Score predicts a distribution over ordered levels and computes the expected rating from this distribution. This adaptation preserves question-conditioned audio processing while allowing bounded decisions to be read out directly, without autoregressive answer generation.
+
+The interface is inspired by Jev’s typed decision primitives (Almeida, 2026 [#bib.bib1]). Related work on direct audio decisions includes AudioJev, which maps waveforms, questions, and supplied alternatives to candidate distributions and uses an order-consistency objective to reduce sensitivity to candidate permutations (Lv et al., 2026 [#bib.bib12]). Building on this direction, Qwen-Audio-Jev adapts the Qwen-Audio-3.1-ASR-Flash-Next backbone to support all three decision primitives through a dedicated decision head, task-specific training objectives, and joint training on heterogeneous audio datasets.
+
+Training a unified decision model requires accommodating datasets with different annotation schemes, as each example may provide supervision for only a subset of tasks. For example, emotion resources such as MELD (Poria et al., 2019 [#bib.bib17]) and speaker-recognition resources such as VoxCeleb (Nagrani et al., 2017 [#bib.bib16]) provide supervision for different questions about audio. We therefore formulate a common supervision representation that allows each example to contribute only to tasks supported by its available labels. This formulation enables joint training across task-specific datasets without requiring every recording to be annotated for every task, while preserving the distinction between categorical labels, binary relations, and ordered ratings.
+
+Our evaluation covers 18 evaluation configurations spanning audio question answering, sound and attribute classification, binary judgments, speaker verification, and quality assessment. For Choice, the model achieves 78.40% accuracy on MMAU and 83.14% on MMSU; for Noul, it achieves 93.76% accuracy on the VoxCeleb1-O speaker verification benchmark; and for Score, it achieves a normalized mean absolute error of 0.1235 on NISQA overall quality assessment, with Pearson and Spearman correlations of 0.7799 and 0.7538, respectively.
+
+The main contributions of this work are:
+
+• 
+
+We introduce Qwen-Audio-Jev, which augments Qwen-Audio-3.1-ASR-Flash-Next with a Jev decision head to unify selection, binary judgment, and scoring within a question-conditioned audio decision framework.
+
+• 
+
+We formulate a common supervision representation and task-specific objectives for joint training on heterogeneous audio datasets, allowing each example to contribute only to tasks supported by its available labels.
+
+• 
+
+We evaluate predictive performance across 18 evaluation configurations spanning the three decision primitives and assess inference efficiency relative to the original backbone.
+
+2 System Architecture
+
+We first review the audio-language modeling framework of
+Qwen-Audio-3.1-ASR-Flash-Next (Qwen-Audio ASR Team, 2026 [#bib.bib18]), then describe how the Jev decision
+head converts its input-conditioned representations into
+Choice, Noul, and Score outputs.
+
+2.1 Review of Qwen-Audio-3.1-ASR-Flash-Next
+
+Qwen-Audio-3.1-ASR-Flash-Next provides an instruction-conditioned
+audio-language backbone. Its main representation pathway consists
+of an audio encoder, an audio-to-language adaptor, and a
+language-model decoder. The encoder extracts acoustic
+representations, while the adaptor maps them into the decoder’s
+embedding space. The decoder combines these representations with
+textual instructions and context to produce task-dependent
+responses.
+
+Let xx denote the audio input associated with a question,
+which may involve one or more recordings depending on the task.
+The audio representation supplied to the decoder is
+
+𝐚=Aθ​(Eθ​(x)),\mathbf{a}=A_{\theta}(E_{\theta}(x)),
+
+(1)
+
+where EθE_{\theta} and AθA_{\theta} denote the audio encoder and
+adaptor, respectively. The adaptor used in our implementation
+groups adjacent encoder frames for temporal downsampling and
+projects the resulting features to the decoder hidden dimension.
+
+The checkpoint used in our experiments employs an MoE language
+decoder with 40 layers, a hidden dimension of 2048, and 256
+routed experts, with eight experts selected per token.
+
+The original model produces a textual response yy through
+conditional autoregressive decoding:
+
+pθ​(y∣x,u)=∏ℓ=1Lpθ​(yℓ∣y<ℓ,𝐚,u),p_{\theta}(y\mid x,u)=\prod_{\ell=1}^{L}p_{\theta}(y_{\ell}\mid y_{<\ell},\mathbf{a},u),
+
+(2)
+
+where uu denotes the textual instruction and context, and
+LL is the response length.
+The broader recognition framework also includes an auxiliary
+CTC branch; our decision readout uses the language decoder’s
+hidden states.
+
+Qwen-Audio-Jev retains this audio-conditioned representation
+pathway and introduces a dedicated readout for bounded decisions.
+The audio encoder and adaptor still provide acoustic evidence,
+and the decoder still interprets the question and its answer
+specification. The typed result is then obtained from a decision
+head rather than from an autoregressively decoded answer sequence.
+
+2.2 Jev decision-head implementation
+
+Let qq be a natural-language question and cc its answer
+specification, which defines the requested primitive and the
+valid answer space. The specification includes candidate
+descriptions for Choice, the binary interpretation for
+Noul, or ordered rating criteria for Score.
+The resulting interface is
+
+fθ​(x,q,c)=rτ,τ∈{Choice,Noul,Score},f_{\theta}(x,q,c)=r_{\tau},\qquad\tau\in\{\textsc{Choice},\textsc{Noul},\textsc{Score}\},
+
+(3)
+
+where τ\tau is the primitive specified by cc, and rτr_{\tau}
+is its corresponding result.
+
+The question and specification are serialized into the text
+prefix and processed together with the audio representations:
+
+𝐇\displaystyle\mathbf{H}
+=Dθ​(Fuse⁡(𝐚,Embed⁡(Serialize⁡(q,c)))),\displaystyle=D_{\theta}\!\left(\operatorname{Fuse}\bigl(\mathbf{a},\operatorname{Embed}(\operatorname{Serialize}(q,c))\bigr)\right),
+
+(4)
+
+h⋆\displaystyle h_{\star}
+=𝐇t⋆.\displaystyle=\mathbf{H}_{t_{\star}}.
+
+Here, DθD_{\theta} is the shared decoder, and
+Fuse\operatorname{Fuse} inserts the adapted acoustic embeddings
+into the audio positions of the input sequence.
+The readout position t⋆t_{\star} is the final token of the
+question-conditioned prefix, before any target-answer tokens.
+Under causal attention, this state cannot attend to any
+target-answer tokens that follow it during training.
+
+The decision head contains three primitive-specific affine
+projections:
+
+zChoice\displaystyle z^{\mathrm{Choice}}
+=WC​h⋆+bC,\displaystyle=W_{C}h_{\star}+b_{C},
+
+(5)
+
+zNoul\displaystyle z^{\mathrm{Noul}}
+=WN​h⋆+bN,\displaystyle=W_{N}h_{\star}+b_{N},
+
+zScore\displaystyle z^{\mathrm{Score}}
+=WS​h⋆+bS.\displaystyle=W_{S}h_{\star}+b_{S}.
+
+In the current implementation,
+WC∈ℝ64×dW_{C}\in\mathbb{R}^{64\times d},
+WN∈ℝ1×dW_{N}\in\mathbb{R}^{1\times d}, and
+WS∈ℝ10×dW_{S}\in\mathbb{R}^{10\times d}, with d=2048d=2048.
+The three projections share the same input-conditioned state;
+the requested primitive determines which projection is used
+for inference and the corresponding training objective.
+Inference requires no autoregressive answer generation.
+Although a request may contain multiple questions, the current
+implementation processes them separately, requiring a separate
+question-conditioned forward pass for each question.
+
+Choice and Score use fixed-capacity index
+projections. For a question with fewer candidates or rating
+levels than the corresponding capacity, only the valid logits
+enter the probability normalization; unused positions are
+excluded. The answer specification determines the meanings
+of the valid output indices for each question.
+Figure 1 [#S2.F1] illustrates the inherited
+audio-language representation pathway and the three decision
+readouts.
+
+Figure 1: Qwen-Audio-Jev model architecture. Audio and serialized question/criteria inputs feed the shared Qwen-Audio-3.1-ASR-Flash-Next decoder. Its final-prefix hidden state, computed before target-answer tokens, supports three typed affine readouts. Choice and Score normalize only valid candidate or level positions. The requested primitive selects the active output; the three readouts do not imply simultaneous multi-question inference.
+
+2.3 Typed outputs: Choice, Noul, and Score
+
+The three readouts follow Jev’s typed-question
+terminology. Their answer
+spaces and output transformations are defined below.
+
+Choice: a distribution over supplied alternatives.
+
+A Choice specification supplies an ordered collection
+of NN candidate descriptions, with 2≤N≤642\leq N\leq 64 in the current
+implementation. The candidate descriptions appear in the
+question prefix in the same order as the output indices.
+The readout uses the first NN Choice logits:
+
+pi=exp⁡(ziChoice)∑j=1Nexp⁡(zjChoice),ı^=arg⁡maxi∈{1,…,N}⁡pi.p_{i}=\frac{\exp(z_{i}^{\mathrm{Choice}})}{\sum_{j=1}^{N}\exp(z_{j}^{\mathrm{Choice}})},\qquad\hat{\imath}=\arg\max_{i\in\{1,\ldots,N\}}p_{i}.
+
+(6)
+
+The result contains the candidate probabilities and the option
+identified by ı^\hat{\imath}.
+
+This implementation scores candidate positions from the shared
+decision state rather than assigning a fixed global class
+meaning to each output position. For example, the same output
+indices may refer to acoustic scenes in one question and emotion
+categories in another, according to the supplied descriptions.
+
+Noul: the probability that a proposition is true.
+
+A Noul question specifies a binary proposition about
+the audio, such as whether two recordings contain the same
+speaker. Its scalar logit is transformed into
+
+ptrue=σ⁡(zNoul)=11+exp⁡(−zNoul).p_{\mathrm{true}}=\sigma(z^{\mathrm{Noul}})=\frac{1}{1+\exp(-z^{\mathrm{Noul}})}.
+
+(7)
+
+The native output is a probability in [0,1][0,1].
+Applications may obtain a binary decision by comparing it
+with a task-specific threshold. The threshold is a downstream
+decision rule rather than an additional model output.
+
+Score: an expectation over ordered rating levels.
+
+A Score specification defines KK ordered levels,
+with 2≤K≤102\leq K\leq 10 in the current implementation.
+The first KK Score logits produce
+
+pk=exp⁡(zkScore)∑j=0K−1exp⁡(zjScore),k=0,…,K−1.p_{k}=\frac{\exp(z_{k}^{\mathrm{Score}})}{\sum_{j=0}^{K-1}\exp(z_{j}^{\mathrm{Score}})},\qquad k=0,\ldots,K-1.
+
+(8)
+
+The native score is the probability-weighted level index:
+
+s^idx=∑k=0K−1k​pk,s^norm=s^idxK−1.\hat{s}_{\mathrm{idx}}=\sum_{k=0}^{K-1}kp_{k},\qquad\hat{s}_{\mathrm{norm}}=\frac{\hat{s}_{\mathrm{idx}}}{K-1}.
+
+(9)
+
+The model thus predicts a distribution over the declared
+levels, from which a continuous expected level index is
+computed. The native and normalized values lie in [0,K−1][0,K-1]
+and [0,1][0,1], respectively.
+
+For equally spaced application levels spanning [a,b][a,b],
+the expected rating in application units is
+
+s^[a,b]=a+(b−a)​s^norm.\hat{s}_{[a,b]}=a+(b-a)\hat{s}_{\mathrm{norm}}.
+
+(10)
+
+For non-equally spaced numerical levels v0,…,vK−1v_{0},\ldots,v_{K-1},
+the corresponding expected rating is
+∑k=0K−1vk​pk\sum_{k=0}^{K-1}v_{k}p_{k}.
+Such scale conversion is separate from the native index-based
+Score output. Predictions and reference ratings must
+use the same mapping in evaluation.
+
+Table 1: Answer spaces and native outputs of the three decision
+readouts in the current implementation.
+
+Type
+
+Answer space
+
+Native output
+
+Choice
+
+2–64 ordered candidate descriptions
+
+Candidate probabilities and the selected option
+
+Noul
+
+A binary proposition
+
+Probability that the proposition is true
+
+Score
+
+2–10 ordered rating levels
+
+Level probabilities and the expected level index
+
+Table 1 [#S2.T1] summarizes the answer spaces and
+native outputs of the three decision readouts.
+These outputs provide a common interface for categorical
+selection, binary judgment, and ordered scoring.
+
+3 Training
+
+We organize decision training into supervised fine-tuning (SFT)
+and reinforcement learning for calibrated decisions (RLCD),
+as illustrated in Figure 2 [#S3.F2].
+SFT learns the three decision primitives from heterogeneous
+task annotations, whereas RLCD starts from an SFT checkpoint
+and optimizes a calibration-oriented reward through
+sampled-action policy gradients.
+
+Figure 2: Training pathways of Qwen-Audio-Jev. (a) SFT compares predicted distributions with observed labels and directly backpropagates task-specific losses. (b) The optional RLCD-inspired stage initializes from SFT, samples multiple decisions, and uses label-based group rewards for reward-weighted policy-gradient updates. Choice, Noul, and Score are alternative question-conditioned tasks; only the requested primitive is active. 
+
+3.1 Supervised Fine-Tuning
+
+The supervised stage jointly optimizes the audio encoder,
+audio-to-language adaptor, language-model backbone, and Jev
+decision head. Each question-level training example activates
+the objective associated with its requested decision primitive,
+while the remaining readouts receive no task-specific supervision.
+
+3.1.1 Training formulation and supervision
+
+Multi-task audio pretraining and audio–question–answer
+instruction data have been widely used to improve general
+audio understanding (Ghosh et al., 2024 [#bib.bib4]; Gong et al., 2024 [#bib.bib6]; Xu et al., 2025b [#bib.bib25]).
+We organize all training examples into a unified
+audio–question–criteria–target format. Each example ii
+contains the audio input, a question, an active primitive,
+the corresponding answer specification, and an observed target.
+
+Categorical labels are used to construct Choice
+targets, binary judgments to construct Noul targets,
+and audio-grounded annotations with an explicit ordinal
+structure to construct Score targets.
+An individual audio recording need not be annotated for all
+three primitives. Available annotations are used to construct
+question-level examples, each of which supplies an observed
+target for its active primitive. Missing annotations provide
+no supervision.
+All primitive-specific losses are computed from the
+corresponding decision-head logits.
+
+3.1.2 Primitive-specific objectives
+
+Choice: categorical cross-entropy.
+
+Let 𝒞i\mathcal{C}_{i} be the set of valid candidate indices,
+zi​kz_{ik} the logit for candidate kk, and ti​kt_{ik} its target
+probability, with ti​k≥0t_{ik}\geq 0 and
+∑k∈𝒞iti​k=1\sum_{k\in\mathcal{C}_{i}}t_{ik}=1. We define
+
+pi​k\displaystyle p_{ik}
+=exp⁡(zi​k)∑j∈𝒞iexp⁡(zi​j),\displaystyle=\frac{\exp(z_{ik})}{\sum_{j\in\mathcal{C}_{i}}\exp(z_{ij})},
+k\displaystyle k
+∈𝒞i,\displaystyle\in\mathcal{C}_{i},
+
+(11)
+
+ℓichoice\displaystyle\ell_{i}^{\mathrm{choice}}
+=−∑k∈𝒞iti​klogpi​k.\displaystyle=-\sum_{k\in\mathcal{C}_{i}}t_{ik}\log p_{ik}.
+
+(12)
+
+Unused output positions are excluded from the softmax and carry
+zero target mass. A hard class label yiy_{i} gives the one-hot
+target ti​k=𝟏[k=yi]t_{ik}=\mathbf{1}[k=y_{i}], reducing the loss to
+−log⁡pi,yi-\log p_{i,y_{i}}. Soft targets are used when annotation
+distributions are available. This objective covers nominal
+categories such as emotion, scene, instrument, and sound class,
+as well as multiple-choice audio questions.
+
+During training, Choice alternatives are randomly
+permuted, with their descriptions and target probabilities
+reordered accordingly. This augmentation discourages the
+model from relying on fixed answer positions.
+
+Noul: binary cross-entropy.
+
+For a binary proposition, pi=σ⁡(zi)p_{i}=\sigma(z_{i}) denotes the
+probability that the proposition is true, and
+yi∈{0,1}y_{i}\in\{0,1\} is the observed outcome. The per-question
+objective is
+
+ℓinoul=−yi​log⁡pi−(1−yi)​log⁡(1−pi).\ell_{i}^{\mathrm{noul}}=-y_{i}\log p_{i}-(1-y_{i})\log(1-p_{i}).
+
+(13)
+
+The same objective also supports soft targets yi∈[0,1]y_{i}\in[0,1].
+Speaker verification and yes/no audio judgments are trained
+using this objective.
+
+Score: distribution, ordering, and expected value.
+
+For KiK_{i} ordered levels indexed from 00 to Ki−1K_{i}-1,
+the predicted probabilities are normalized over the first
+KiK_{i} valid Score logits:
+
+pi​k=exp⁡(zi​k)∑j=0Ki−1exp⁡(zi​j),k=0,…,Ki−1.p_{ik}=\frac{\exp(z_{ik})}{\sum_{j=0}^{K_{i}-1}\exp(z_{ij})},\qquad k=0,\ldots,K_{i}-1.
+
+(14)
+
+Let ti​kt_{ik} denote the target level probability, with
+ti​k≥0t_{ik}\geq 0 and ∑k=0Ki−1ti​k=1\sum_{k=0}^{K_{i}-1}t_{ik}=1.
+
+The expected level indices and cumulative probabilities are
+
+s^i\displaystyle\hat{s}_{i}
+=∑k=0Ki−1k​pi​k,\displaystyle=\sum_{k=0}^{K_{i}-1}kp_{ik},
+si⋆\displaystyle s_{i}^{\star}
+=∑k=0Ki−1k​ti​k,\displaystyle=\sum_{k=0}^{K_{i}-1}kt_{ik},
+
+(15)
+
+Pi​m\displaystyle P_{im}
+=∑k=0mpi​k,\displaystyle=\sum_{k=0}^{m}p_{ik},
+Ti​m\displaystyle T_{im}
+=∑k=0mti​k,\displaystyle=\sum_{k=0}^{m}t_{ik},
+
+(16)
+
+where m=0,…,Ki−2m=0,\ldots,K_{i}-2.
+The three loss components are
+
+Ci\displaystyle C_{i}
+=−∑k=0Ki−1ti​klogpi​k,\displaystyle=-\sum_{k=0}^{K_{i}-1}t_{ik}\log p_{ik},
+
+(17)
+
+Di\displaystyle D_{i}
+=1Ki−1​∑m=0Ki−2(Pi​m−Ti​m)2,\displaystyle=\frac{1}{K_{i}-1}\sum_{m=0}^{K_{i}-2}(P_{im}-T_{im})^{2},
+
+(18)
+
+H⁡(e)\displaystyle H(e)
+={12​e2,|e|<1,|e|−12,|e|≥1.\displaystyle=\begin{cases}\tfrac{1}{2}e^{2},&|e|<1,\\
+|e|-\tfrac{1}{2},&|e|\geq 1.\end{cases}
+
+(19)
+
+The combined per-question loss is
+
+ℓiscore=Ci+λcdf​Di+λmean​H​(s^i−si⋆).\ell_{i}^{\mathrm{score}}=C_{i}+\lambda_{\mathrm{cdf}}D_{i}+\lambda_{\mathrm{mean}}H(\hat{s}_{i}-s_{i}^{\star}).
+
+(20)
+
+Cross-entropy matches the target level distribution,
+the CDF term penalizes ordinal displacement, and the SmoothL1
+term penalizes errors in the expected level index on the
+native [0,Ki−1][0,K_{i}-1] scale.
+We set λcdf=0.25\lambda_{\mathrm{cdf}}=0.25 and
+λmean=0.10\lambda_{\mathrm{mean}}=0.10 in all SFT experiments.
+
+3.1.3 Overall objective and task sampling
+
+Each question-level example contributes the loss associated
+with its active primitive. Let τi\tau_{i} denote the active
+primitive of example ii. Its decision loss is
+
+ℓidec=ℓiτi.\ell_{i}^{\mathrm{dec}}=\ell_{i}^{\tau_{i}}.
+
+(21)
+
+We denote the decision loss aggregated over sampled
+question-level examples by ℒdec\mathcal{L}_{\mathrm{dec}}.
+
+The relative frequency of the three decision primitives is
+controlled by their sampling distribution in the training
+stream.
+
+The complete SFT objective is
+
+ℒSFT=ℒdec+λlb​ℒlbbase+ℒrz.\mathcal{L}_{\mathrm{SFT}}=\mathcal{L}_{\mathrm{dec}}+\lambda_{\mathrm{lb}}\mathcal{L}_{\mathrm{lb}}^{\mathrm{base}}+\mathcal{L}_{\mathrm{rz}}.
+
+(22)
+
+Here, ℒlbbase\mathcal{L}_{\mathrm{lb}}^{\mathrm{base}} denotes the
+aggregated load-balancing loss of the language-model backbone,
+λlb\lambda_{\mathrm{lb}} is its auxiliary coefficient, and
+ℒrz\mathcal{L}_{\mathrm{rz}} denotes the router z-loss term
+returned by the backbone.
+
+No next-token or multi-token prediction objective is included.
+The auxiliary coefficients, sampling ratios, and optimization
+settings used for each checkpoint are reported in the
+corresponding experimental setup.
+
+3.2 Reinforcement Learning for Calibrated Decisions
+
+SFT establishes the three decision primitives through
+primitive-specific supervised objectives. We then introduce
+a calibration-oriented refinement stage that aims to improve
+the agreement between predicted probabilities and observed
+outcome frequencies (Guo et al., 2017 [#bib.bib7]). To this end, we optimize a Brier-based
+objective, augmented with a ranked-probability term for
+ordered Score outputs. This stage targets the
+reliability of the predicted probabilities while retaining
+the same typed decision interface.
+
+Inspired by Jev’s formulation of typed decisions with
+calibrated probabilities, we independently
+implement an RLCD-inspired refinement stage. Starting from
+the SFT checkpoint, we formulate each typed decision as a
+one-step contextual-bandit problem and optimize it using
+sampled-action REINFORCE. This formulation expresses
+probability refinement for all three primitives through a
+common sampled-action interface. The group reward is
+constructed from quadratic/Brier and ranked-probability
+scoring rules (Gneiting and Raftery, 2007 [#bib.bib5]), with its expected
+value equal to the negative scoring loss. The resulting
+policy-gradient estimator implements optimization of this
+scoring objective through sampled decisions.
+
+3.2.1 Decision policies and exploration
+
+For question ii, let ξi\xi_{i} denote the audio-conditioned
+question context, KiK_{i} the number of valid outcomes,
+yiy_{i} its observed outcome, and τi\tau_{i} its active decision
+primitive. For a common policy notation, valid outcomes
+are indexed by 0,…,Ki−10,\ldots,K_{i}-1.
+Choice and Score use categorical policies
+pθ,i​(a)=πθ​(a∣ξi)p_{\theta,i}(a)=\pi_{\theta}(a\mid\xi_{i}) over candidate
+options or ordered levels. Noul uses a two-class
+policy (1−pi,pi)(1-p_{i},p_{i}) over false and true, with Ki=2K_{i}=2.
+The decision state is extracted at a causal position before
+the answer, and the observed outcome is used for reward
+computation.
+
+Each question produces M=32M=32 independently sampled actions,
+with replacement, from the exploratory behavior policy
+
+ai​r∼μθ,i,μθ,i​(a)=(1−ϵ)​pθ,i​(a)+ϵKi,ϵ=0.05.a_{ir}\sim\mu_{\theta,i},\qquad\mu_{\theta,i}(a)=(1-\epsilon)p_{\theta,i}(a)+\frac{\epsilon}{K_{i}},\qquad\epsilon=0.05.
+
+(23)
+
+All MM actions are sampled from the policy distribution
+produced by a single forward pass. The importance weights
+
+wi​r=pθ,i​(ai​r)μθ,i​(ai​r)w_{ir}=\frac{p_{\theta,i}(a_{ir})}{\mu_{\theta,i}(a_{ir})}
+
+(24)
+
+correct for sampling from the exploratory behavior policy
+when estimating expectations under the decision policy.
+
+3.2.2 Calibration-oriented group reward
+
+Let ti​k=𝟏[k=yi]t_{ik}=\mathbf{1}[k=y_{i}]. The Brier discrepancy is
+
+Bi=∑k=0Ki−1(pθ,i​(k)−ti​k)2,B_{i}=\sum_{k=0}^{K_{i}-1}\left(p_{\theta,i}(k)-t_{ik}\right)^{2},
+
+(25)
+
+which reduces to 2​(pi−yi)22(p_{i}-y_{i})^{2} for Noul.
+For ordered Score outputs, we additionally use
+the normalized ranked-probability discrepancy
+
+Di=1Ki−1∑h=0Ki−2(∑k=0hpθ,i(k)−𝟏[yi≤h])2.D_{i}=\frac{1}{K_{i}-1}\sum_{h=0}^{K_{i}-2}\left(\sum_{k=0}^{h}p_{\theta,i}(k)-\mathbf{1}[y_{i}\leq h]\right)^{2}.
+
+(26)
+
+The Brier term evaluates the predicted outcome probabilities,
+while the ranked-probability term additionally accounts
+for the ordering of rating levels.
+
+To express the scoring objective as a sampled group reward,
+we define
+λi=0.25 1[τi=Score]\lambda_{i}=0.25\,\mathbf{1}[\tau_{i}=\textsc{Score}]
+and the kernel
+
+Hi(a,b)=𝟏[a=b]+λiKi−1∑h=0Ki−2𝟏[a≤h]𝟏[b≤h].H_{i}(a,b)=\mathbf{1}[a=b]+\frac{\lambda_{i}}{K_{i}-1}\sum_{h=0}^{K_{i}-2}\mathbf{1}[a\leq h]\mathbf{1}[b\leq h].
+
+(27)
+
+Writing ci​(a)=Hi​(a,yi)c_{i}(a)=H_{i}(a,y_{i}) and qi=Hi​(yi,yi)q_{i}=H_{i}(y_{i},y_{i}),
+the sampled group reward is
+
+J^i=\displaystyle\widehat{J}_{i}={}
+2M​∑r=1Mwi​r​ci​(ai​r)−qi\displaystyle\frac{2}{M}\sum_{r=1}^{M}w_{ir}c_{i}(a_{ir})-q_{i}
+
+(28)
+
+−1M⁡(M−1)∑r≠swi​rwi​sHi(ai​r,ai​s).\displaystyle-\frac{1}{M(M-1)}\sum_{r\neq s}w_{ir}w_{is}H_{i}(a_{ir},a_{is}).
+
+The first term estimates agreement with the observed outcome
+under the kernel, while the pairwise term estimates the
+quadratic contribution of the predictive distribution.
+Conditional on the question and outcome,
+
+𝔼⁡[J^i]=−Bi−λi​Di,\mathbb{E}[\widehat{J}_{i}]=-B_{i}-\lambda_{i}D_{i},
+
+(29)
+
+where the ordinal term is omitted for Choice and
+Noul. Maximizing the expected group reward therefore
+corresponds to minimizing the chosen probability-scoring
+objective.
+
+3.2.3 Policy-gradient optimization
+
+The group reward contains interactions between sampled
+actions. To account for these interactions in the policy
+gradient, we define the influence return associated with
+action rr as
+
+Gi​r=2​ci​(ai​r)−2M−1​∑s≠rwi​s​Hi​(ai​r,ai​s).G_{ir}=2c_{i}(a_{ir})-\frac{2}{M-1}\sum_{s\neq r}w_{is}H_{i}(a_{ir},a_{is}).
+
+(30)
+
+We subtract a leave-one-out baseline that excludes action rr
+from the outcome and pairwise terms:
+
+bi​r=\displaystyle b_{ir}={}
+2M−1​∑s≠rwi​s​ci​(ai​s)\displaystyle\frac{2}{M-1}\sum_{s\neq r}w_{is}c_{i}(a_{is})
+
+(31)
+
+−2(M−1)​(M−2)∑s≠r∑t∉{r,s}wi​swi​tHi(ai​s,ai​t).\displaystyle-\frac{2}{(M-1)(M-2)}\sum_{s\neq r}\sum_{t\notin\{r,s\}}w_{is}w_{it}H_{i}(a_{is},a_{it}).
+
+Conditional on the question, outcome, and current parameters,
+this baseline is independent of the sampled action whose
+log-probability is differentiated. With advantage
+Ai​r=Gi​r−bi​rA_{ir}=G_{ir}-b_{ir}, the policy-gradient surrogate loss is
+
+ℓiPG=−1M∑r=1Msg[wi​rAi​r]logpθ,i(ai​r),\ell_{i}^{\mathrm{PG}}=-\frac{1}{M}\sum_{r=1}^{M}\operatorname{sg}\!\left[w_{ir}A_{ir}\right]\log p_{\theta,i}(a_{ir}),
+
+(32)
+
+where sg\operatorname{sg} denotes stop-gradient. Gradients
+flow through the sampled-action log-probabilities, while
+the sampled actions, rewards, returns, baselines, and
+importance weights are treated as constants.
+
+The expected surrogate gradient equals the gradient of
+Bi+λi​DiB_{i}+\lambda_{i}D_{i}. RLCD thus provides a sampled-action
+policy-gradient implementation of the differentiable
+scoring-rule objective. Its calibration-oriented interpretation
+follows from the choice of scoring rules; calibration of the
+resulting predictions remains an empirical property.
+
+4 Evaluation
+
+4.1 Evaluation setup
+
+The evaluation covers 18 dataset–task configurations:
+eight for Choice, four for Noul, and six
+for Score. Together, they assess categorical audio
+understanding, proposition-level judgments, and perceptual
+quality prediction.
+
+Choice: classification and audio understanding.
+
+The eight configurations cover classification and
+question-conditioned audio understanding.
+CochlScene evaluates acoustic-scene classification (Jeong and Park, 2022 [#bib.bib9]);
+NSynth evaluates musical-instrument recognition (Engel et al., 2017 [#bib.bib3]);
+NonSpeech7k evaluates recognition of human non-speech sounds,
+such as coughing, laughing, and crying (Rashid et al., 2023 [#bib.bib20]);
+DiDiSpeech evaluates gender classification from speech (Guo et al., 2020 [#bib.bib8]);
+and MELD evaluates emotion recognition in conversational
+speech (Poria et al., 2019 [#bib.bib17]).
+MMAU evaluates question-conditioned understanding across
+speech, environmental sounds, and music (Sakshi et al., 2024 [#bib.bib21]).
+MMSU evaluates spoken-language understanding based on semantic,
+prosodic, and paralinguistic cues (Wang et al., 2026 [#bib.bib23]),
+while MMAR assesses complex audio question answering involving
+speech, sounds, music, and their mixtures (Ma et al., 2025 [#bib.bib13]).
+On these benchmarks, Qwen-Audio-Jev directly selects an answer
+from the supplied candidates. Accuracy measures the proportion
+of examples for which the selected candidate matches the
+reference answer.
+
+Noul: binary judgments and probability estimation.
+
+VoxCeleb1-O evaluates whether two recordings contain the same
+speaker (Nagrani et al., 2017 [#bib.bib16]);
+the binary Clotho-AQA configuration evaluates audio-grounded
+yes/no questions (Lipping et al., 2022 [#bib.bib11]);
+PodSarc evaluates sarcasm detection in podcast
+speech (Li et al., 2025 [#bib.bib10]);
+and In-the-Wild evaluates audio-deepfake detection,
+distinguishing genuine from spoofed
+speech (Müller et al., 2022 [#bib.bib15]).
+For Noul, accuracy, false-positive rate (FPR), and
+false-negative rate (FNR) are computed from binary decisions
+at a probability threshold of 0.5.
+Accuracy measures decision correctness, while FPR and FNR
+quantify false positives and false negatives under each
+task’s positive-class definition.
+
+The area under the receiver operating characteristic curve
+(ROC AUC) and the equal error rate (EER) are computed from
+the continuous predicted probabilities by varying the
+decision threshold. ROC AUC measures discrimination across
+thresholds, while EER is the error rate at the operating
+point where FPR and FNR coincide.
+The Brier score is computed directly from the predicted
+probabilities, without thresholding, and evaluates squared
+probability error against the binary reference labels.
+
+Score: multidimensional speech quality assessment.
+
+NISQA contributes five configurations covering overall
+speech quality and four perceptual dimensions: noisiness,
+coloration, discontinuity, and loudness (Mittag et al., 2021 [#bib.bib14]).
+BVCC contributes one configuration for overall perceptual
+quality assessment of synthetic speech (Cooper and Yamagishi, 2021 [#bib.bib2]).
+Mean absolute error (MAE) and root mean squared error (RMSE)
+measure deviations from human mean ratings in the original
+rating units, with RMSE placing greater weight on large
+errors.
+
+Normalized MAE and RMSE divide the corresponding errors by
+the four-point range of the 1–5 rating scale.
+Pearson correlation measures linear association with reference
+ratings, while Spearman correlation measures agreement in
+their ranking.
+
+4.2 Results
+
+4.2.1 Choice: categorical decisions
+
+Table 2: Choice accuracy (%) of Qwen-Audio-Jev on eight labeled benchmarks covering acoustic-scene classification, musical-instrument recognition, human non-speech sound recognition, speaker-gender classification, speech emotion recognition, and audio question answering.
+
+Benchmark
+Accuracy (%) ↑\uparrow
+
+CochlScene
+78.9645
+
+NSynth
+74.2432
+
+NonSpeech7k
+90.4828
+
+DiDiSpeech
+100.0000
+
+MELD
+58.1511
+
+MMAU
+78.4000
+
+MMSU
+83.1366
+
+MMAR
+70.0000
+
+The Choice results (Table 2 [#S4.T2])
+show substantial variation in accuracy across the evaluated
+configurations. The model achieves 100% accuracy on
+DiDiSpeech and over 90% on NonSpeech7k, while MELD yields
+the lowest accuracy at 58.15%. Acoustic-scene and
+musical-instrument recognition achieve intermediate results,
+at 78.96% and 74.24%, respectively. These results indicate
+stronger performance on the evaluated gender and human
+non-speech sound classification configurations, with
+conversational emotion recognition remaining an area
+for improvement.
+
+Among the three audio-question-answering benchmarks, the
+model achieves its highest accuracy on MMSU, followed by
+MMAU and MMAR. The lower accuracy on MMAR motivates further
+investigation of its performance on complex audio questions.
+Within the evaluated configurations, MELD and MMAR therefore
+highlight conversational emotion recognition and complex
+audio question answering as areas for further improvement.
+Scene and instrument recognition also leave room for
+improvement.
+
+4.2.2 Noul: binary judgments
+
+Table 3: Noul performance of Qwen-Audio-Jev on speaker verification, binary audio question answering, sarcasm detection, and audio-deepfake detection. Accuracy, FPR, and FNR use a probability threshold of 0.5.
+
+Configuration
+
+Accuracy
+(%) ↑\uparrow
+
+EER
+(%) ↓\downarrow
+
+AUC↑\uparrow
+Brier↓\downarrow
+
+FPR
+(%) ↓\downarrow
+
+FNR
+(%) ↓\downarrow
+
+VoxCeleb1-O
+93.7595
+6.1714
+0.983857
+0.047376
+5.6199
+6.8613
+
+Clotho-AQA
+79.7802
+19.0659
+0.884508
+0.148500
+12.0101
+26.5306
+
+PodSarc
+99.6877
+0.3195
+0.999898
+0.003059
+0.3195
+0.3037
+
+In-the-Wild
+74.0072
+22.8112
+0.850632
+0.167138
+3.6870
+63.6764
+
+Table 3 [#S4.T3] shows distinct performance
+profiles across the Noul configurations.
+On PodSarc, the model achieves the strongest discrimination
+and the lowest Brier score, with both false-positive and
+false-negative rates below 0.4% at the 0.5 threshold.
+On VoxCeleb1-O, it also achieves strong discrimination,
+with comparatively balanced false-positive and false-negative
+rates at the same threshold. These results indicate favorable
+performance in both fixed-threshold decisions and
+probability-based evaluation on these two benchmarks.
+
+Clotho-AQA and In-the-Wild show different error profiles.
+The model achieves stronger discrimination on Clotho-AQA
+than on In-the-Wild. On In-the-Wild, a low false-positive
+rate is accompanied by a false-negative rate above 60%
+at the 0.5 threshold. Its lower AUC and higher EER further
+indicate weaker discrimination across thresholds.
+These results motivate two directions for improvement:
+enhancing discrimination between positive and negative
+examples, and examining threshold selection under
+task-specific false-positive and false-negative trade-offs.
+
+4.2.3 Score: subjective quality assessment
+
+Table 4: Score performance of Qwen-Audio-Jev on NISQA speech-quality dimensions and VoiceMOS/BVCC synthetic speech. Error and correlation metrics summarize numerical accuracy and agreement with human quality ratings.
+
+Configuration
+
+MOS
+MAE ↓\downarrow
+
+MOS
+RMSE ↓\downarrow
+
+Normalized
+MAE ↓\downarrow
+
+Normalized
+RMSE ↓\downarrow
+
+Pearson↑\uparrow
+Spearman↑\uparrow
+
+NISQA overall
+0.493912
+0.615819
+0.123478
+0.153955
+0.779906
+0.753822
+
+NISQA noise
+0.557110
+0.720885
+0.139278
+0.180221
+0.654883
+0.688694
+
+NISQA coloration
+0.410769
+0.514844
+0.102692
+0.128711
+0.809775
+0.820855
+
+NISQA discontinuity
+0.419045
+0.511465
+0.104761
+0.127866
+0.860221
+0.825081
+
+NISQA loudness
+0.453387
+0.564739
+0.113347
+0.141185
+0.676132
+0.608626
+
+VoiceMOS
+0.371024
+0.466741
+0.092756
+0.116685
+0.880209
+0.872587
+
+The Score results (Table 4 [#S4.T4])
+show that VoiceMOS/BVCC yields the lowest MAE and RMSE
+and the highest Pearson and Spearman correlations among
+the evaluated configurations. Its favorable results therefore
+extend across both absolute prediction error and agreement
+with the ordering of human ratings.
+
+Within NISQA, coloration yields the lowest MAE, while
+discontinuity achieves the lowest RMSE and the highest
+Pearson and Spearman correlations. Overall quality has
+higher errors and lower correlations than these two
+dimensions. Noisiness yields the largest errors, whereas
+loudness has the lowest Spearman correlation.
+The comparison between coloration and discontinuity
+illustrates the complementary roles of error and correlation:
+lower MAE does not necessarily imply stronger rank agreement.
+Within the evaluated NISQA configurations, noisiness and
+loudness warrant further analysis because of their higher
+prediction errors and weaker rank agreement, respectively.
+
+5 Conclusion
+
+Qwen-Audio-Jev extends Qwen-Audio-3.1-ASR-Flash-Next with
+a decision head for Choice, Noul, and
+Score, producing question-conditioned outputs without
+autoregressive answer generation. Its training framework
+supports heterogeneous supervised fine-tuning with
+primitive-specific objectives and an SFT-initialized RLCD
+stage using exploratory sampling, label-driven group rewards,
+and importance-weighted policy-gradient updates.
+Evaluation across 18 dataset–task configurations yields
+83.14% accuracy on MMSU, 93.54% accuracy on VoxCeleb1-O,
+and a NISQA overall MAE of 0.4939 MOS points.
+These results support a unified
+interface for typed audio decisions, with
+complex audio question answering, and quality-scoring
+accuracy remaining areas for improvement.
+
+Future work.
+
+• 
+
+Lightweight models. We plan to release a lighter-weight version of Qwen-Audio-Jev for more efficient deployment. This version will retain the three decision primitives while targeting lower computational cost and memory usage in resource-constrained environments.
+
+• 
+
+Streaming decisions. We plan to support streaming decisions by updating predictions as audio arrives and deferring decisions when evidence is insufficient. Training and evaluation will address partial-audio supervision, decision quality, stability, and end-to-end latency.
+
+6 Authors (in Alphabetical Order of Last Name)
+
+• 
+
+Peixin Chen
+
+• 
+
+Zhigao Chen
+
+• 
+
+Zhiyun Fan
+
+• 
+
+Ying Fang
+
+• 
+
+Zhifu Gao
+
+• 
+
+Qing Gu
+
+• 
+
+Jiajun He
+
+• 
+
+Kangqi Jing
+
+• 
+
+Xiangang Li
+
+• 
+
+Yalin Li
+
+• 
+
+Baiji Liu
+
+• 
+
+Ying Liu
+
+• 
+
+Zhaoci Liu
+
+• 
+
+Yuezhang Peng
+
+• 
+
+Zhendong Peng
+
+• 
+
+Yu Pu
+
+• 
+
+Peiyao Wang
+
+• 
+
+Wupeng Wang
+
+• 
+
+Yuzhong Wu
+
+• 
+
+Yunchong Xiao
+
+• 
+
+Nan Yang
+
+• 
+
+Renjie Yu
+
+References
+
+Almeida (2026)
+
+Diogo Almeida.
+
+Introducing System One Models & Jev.
+
+TypeSafe AI Blog, 2026. Accessed October 12, 2026.
+
+https://typesafe.ai/blog/introducing-system-one-models-and-jev [https://typesafe.ai/blog/introducing-system-one-models-and-jev].
+
+Cooper and Yamagishi (2021)
+
+Erica Cooper and Junichi Yamagishi.
+
+How Do Voices from Past Speech Synthesis Challenges Compare Today?
+
+arXiv preprint arXiv:2105.02373, 2021.
+
+https://arxiv.org/abs/2105.02373 [https://arxiv.org/abs/2105.02373].
+
+Engel et al. (2017)
+
+Jesse Engel, Cinjon Resnick, Adam Roberts, Sander Dieleman, Douglas Eck, et al.
+
+Neural Audio Synthesis of Musical Notes with WaveNet Autoencoders.
+
+arXiv preprint arXiv:1704.01279, 2017.
+
+https://arxiv.org/abs/1704.01279 [https://arxiv.org/abs/1704.01279].
+
+Ghosh et al. (2024)
+
+Sreyan Ghosh, Sonal Kumar, Ashish Seth, Chandra Kiran Reddy Evuru, Utkarsh Tyagi, et al.
+
+GAMA: A Large Audio-Language Model with Advanced Audio Understanding and Complex Reasoning Abilities.
+
+In EMNLP, pages 6288–6313, 2024.
+
+https://aclanthology.org/2024.emnlp-main.361/ [https://aclanthology.org/2024.emnlp-main.361/].
+
+Gneiting and Raftery (2007)
+
+Tilmann Gneiting and Adrian E. Raftery.
+
+Strictly Proper Scoring Rules, Prediction, and Estimation.
+
+Journal of the American Statistical Association, 102(477):359–378, 2007.
+
+https://doi.org/10.1198/016214506000001437 [https://doi.org/10.1198/016214506000001437].
+
+Gong et al. (2024)
+
+Yuan Gong, Hongyin Luo, Alexander H. Liu, Leonid Karlinsky, and James Glass.
+
+Listen, Think, and Understand.
+
+In ICLR, 2024.
+
+https://arxiv.org/abs/2305.10790 [https://arxiv.org/abs/2305.10790].
+
+Guo et al. (2017)
+
+Chuan Guo, Geoff Pleiss, Yu Sun, and Kilian Q. Weinberger.
+
+On Calibration of Modern Neural Networks.
+
+In ICML, PMLR 70, pages 1321–1330, 2017.
+
+https://proceedings.mlr.press/v70/guo17a.html [https://proceedings.mlr.press/v70/guo17a.html].
+
+Guo et al. (2020)
+
+Tingwei Guo, Cheng Wen, Dongwei Jiang, Ne Luo, Ruixiong Zhang, et al.
+
+DiDiSpeech: A Large Scale Mandarin Speech Corpus.
+
+arXiv preprint arXiv:2010.09275, 2020.
+
+https://arxiv.org/abs/2010.09275 [https://arxiv.org/abs/2010.09275].
+
+Jeong and Park (2022)
+
+Il-Young Jeong and Jeongsoo Park.
+
+CochlScene: Acquisition of Acoustic Scene Data Using Crowdsourcing.
+
+arXiv preprint arXiv:2211.02289, 2022.
+
+https://arxiv.org/abs/2211.02289 [https://arxiv.org/abs/2211.02289].
+
+Li et al. (2025)
+
+Zhu Li, Yuqing Zhang, Xiyuan Gao, Shekhar Nayak, and Matt Coler.
+
+Leveraging Large Language Models for Sarcastic Speech Annotation in Sarcasm Detection.
+
+In Interspeech, pages 3973–3977, 2025.
+
+https://www.isca-archive.org/interspeech_2025/li25ba_interspeech.html [https://www.isca-archive.org/interspeech_2025/li25ba_interspeech.html].
+
+Lipping et al. (2022)
+
+Samuel Lipping, Parthasaarathy Sudarsanam, Konstantinos Drossos, and Tuomas Virtanen.
+
+Clotho-AQA: A Crowdsourced Dataset for Audio Question Answering.
+
+arXiv preprint arXiv:2204.09634, 2022.
+
+https://arxiv.org/abs/2204.09634 [https://arxiv.org/abs/2204.09634].
+
+Lv et al. (2026)
+
+Sihan Lv, Zhen Li, Zhiqi Cao, Jinshan Zhang, Ying Li, et al.
+
+AudioJev: Direct Audio Decisions with Order-Calibrated Probabilities.
+
+arXiv preprint arXiv:2610.01293, 2026.
+
+https://arxiv.org/abs/2610.01293 [https://arxiv.org/abs/2610.01293].
+
+Ma et al. (2025)
+
+Ziyang Ma, Yinghao Ma, Yanqiao Zhu, Chen Yang, Yi-Wen Chao, et al.
+
+MMAR: A Challenging Benchmark for Deep Reasoning in Speech, Audio, Music, and Their Mix.
+
+arXiv preprint arXiv:2505.13032, 2025.
+
+https://arxiv.org/abs/2505.13032 [https://arxiv.org/abs/2505.13032].
+
+Mittag et al. (2021)
+
+Gabriel Mittag, Babak Naderi, Assmaa Chehadi, and Sebastian Möller.
+
+NISQA: A Deep CNN-Self-Attention Model for Multidimensional Speech Quality Prediction with Crowdsourced Datasets.
+
+In Interspeech, 2021.
+
+https://doi.org/10.21437/Interspeech.2021-299 [https://doi.org/10.21437/Interspeech.2021-299].
+
+Müller et al. (2022)
+
+Nicolas Müller, Pavel Czempin, Franziska Diekmann, Adam Froghyar, and Konstantin Böttinger.
+
+Does Audio Deepfake Detection Generalize?
+
+In Interspeech, 2022.
+
+https://www.isca-archive.org/interspeech_2022/muller22_interspeech.html [https://www.isca-archive.org/interspeech_2022/muller22_interspeech.html].
+
+Nagrani et al. (2017)
+
+Arsha Nagrani, Joon Son Chung, and Andrew Zisserman.
+
+VoxCeleb: A Large-Scale Speaker Identification Dataset.
+
+In Interspeech, 2017.
+
+https://arxiv.org/abs/1706.08612 [https://arxiv.org/abs/1706.08612].
+
+Poria et al. (2019)
+
+Soujanya Poria, Devamanyu Hazarika, Navonil Majumder, Gautam Naik, Erik Cambria, et al.
+
+MELD: A Multimodal Multi-Party Dataset for Emotion Recognition in Conversations.
+
+In ACL, pages 527–536, 2019.
+
+https://aclanthology.org/P19-1050/ [https://aclanthology.org/P19-1050/].
+
+Qwen-Audio ASR Team (2026)
+
+Qwen-Audio ASR Team.
+
+Qwen-Audio-3.1-ASR Technical Report.
+
+Alibaba Token Foundry, 2026.
+
+https://qwenaudio.github.io/qwen-audio-3.1-asr/report-assets/technical-report.pdf [https://qwenaudio.github.io/qwen-audio-3.1-asr/report-assets/technical-report.pdf].
+
+Qwen Team (2026)
+
+Qwen Team.
+
+Qwen3.5-Omni Technical Report.
+
+arXiv preprint arXiv:2604.15804, 2026.
+
+https://arxiv.org/abs/2604.15804 [https://arxiv.org/abs/2604.15804].
+
+Rashid et al. (2023)
+
+Muhammad Mamunur Rashid, Guiqing Li, and Chengrui Du.
+
+Nonspeech7k Dataset: Classification and Analysis of Human Non-Speech Sound.
+
+IET Signal Processing, 17(6):e12233, 2023.
+
+https://doi.org/10.1049/sil2.12233 [https://doi.org/10.1049/sil2.12233].
+
+Sakshi et al. (2024)
+
+S Sakshi, Utkarsh Tyagi, Sonal Kumar, Ashish Seth, Ramaneswaran Selvakumar, et al.
+
+MMAU: A Massive Multi-Task Audio Understanding and Reasoning Benchmark.
+
+arXiv preprint arXiv:2410.19168, 2024.
+
+https://arxiv.org/abs/2410.19168 [https://arxiv.org/abs/2410.19168].
+
+Tang et al. (2024)
+
+Changli Tang, Wenyi Yu, Guangzhi Sun, Xianzhao Chen, Tian Tan, et al.
+
+SALMONN: Towards Generic Hearing Abilities for Large Language Models.
+
+In ICLR, 2024.
+
+https://openreview.net/forum?id=14rn7HpKVk [https://openreview.net/forum?id=14rn7HpKVk].
+
+Wang et al. (2026)
+
+Dingdong Wang, Junan Li, Jincenzi Wu, Dongchao Yang, Xueyuan Chen, et al.
+
+MMSU: A Massive Multi-Task Spoken Language Understanding and Reasoning Benchmark.
+
+In ICLR, 2026.
+
+https://arxiv.org/abs/2506.04779 [https://arxiv.org/abs/2506.04779].
+
+Xu et al. (2025a)
+
+Jin Xu, Zhifang Guo, Jinzheng He, Hangrui Hu, Ting He, et al.
+
+Qwen2.5-Omni Technical Report.
+
+arXiv preprint arXiv:2503.20215, 2025a.
+
+https://arxiv.org/abs/2503.20215 [https://arxiv.org/abs/2503.20215].
+
+Xu et al. (2025b)
+
+Jin Xu, Zhifang Guo, Hangrui Hu, Yunfei Chu, Xiong Wang, et al.
+
+Qwen3-Omni Technical Report.
+
+arXiv preprint arXiv:2509.17765, 2025b.
+
+https://arxiv.org/abs/2509.17765 [https://arxiv.org/abs/2509.17765].
+
+ Experimental support, please
+ view the build logs [./2610.21614v2/__stdout.txt]
+ for errors. Generated by
+
+ L
+ A
+ T
+ E
+
+ xml
+
+ [https://math.nist.gov/~BMiller/LaTeXML/].
+
+Instructions for reporting errors
+
+We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile
+ support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the
+ methods listed below:
+
+Click the "Report Issue" () button, located in the page header.
+
+Tip: You can select the relevant text first, to include it in your report.
+
+Our team has already identified the following issues [https://github.com/arXiv/html_feedback/issues]. We appreciate your time reviewing and reporting rendering errors we
+ may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability
+ should not be a barrier to accessing research. Thank you for your continued support in championing open access for
+ all.
+
+Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a list of packages that need conversion [https://github.com/brucemiller/LaTeXML/wiki/Porting-LaTeX-packages-for-LaTeXML], and welcome developer contributions [https://github.com/brucemiller/LaTeXML/issues].
+
+ We gratefully acknowledge support from our major funders [https://info.arxiv.org/about/major_funders.html],
+ member institutions [https://info.arxiv.org/about/ourmembers.html], ,
+ and all contributors.
+
+ About [https://info.arxiv.org/about] ·
+ Help [https://info.arxiv.org/help] ·
+ Contact [https://info.arxiv.org/help/contact.html] ·
+ Subscribe [https://info.arxiv.org/help/subscribe.html] ·
+ Copyright [https://info.arxiv.org/help/license/index.html] ·
+ Privacy [https://info.arxiv.org/help/policies/privacy_policy.html] ·
+ Accessibility [https://info.arxiv.org/help/web_accessibility.html] ·
+ Operational Status (opens in new tab) [https://status.arxiv.org/]
+
+ [javascript:toggleReadingMode();]

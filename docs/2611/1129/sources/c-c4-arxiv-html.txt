@@ -1,0 +1,1668 @@
+TrojanMaxxing: One-shotting VLM Backdoors with Weight-Space Programming
+
+Skip to main content [#infobox]
+
+Report GitHub Issue
+
+ ×
+
+ Title:
+
+Content selection saved. Describe the issue below:
+
+ Description:
+
+ Submit without GitHub
+ Submit in GitHub
+
+ [https://arxiv.org/IgnoreMe]
+
+ [https://arxiv.org/]
+
+ Why HTML? [https://info.arxiv.org/about/accessible_HTML.html]
+
+ Report Issue
+
+ Back to Abstract
+ [/abs/2611.27425v1]
+
+ Download PDF
+ [/pdf/2611.27425v1] 
+ Contents
+
+ Reading mode
+
+ Colour theme
+
+Abstract [#abstract1]
+
+1 Introduction [#S1]
+
+2 Background and Related Work [#S2]
+
+2.1 Vision Language Models [#S2.SS1]
+
+2.2 Backdoors in Vision Language Models [#S2.SS2]
+
+2.3 Model Editing [#S2.SS3]
+
+3 Threat Model [#S3]
+
+4 Methodology [#S4]
+
+5 Evaluations and Analysis [#S5]
+
+5.1 Experimental Setup [#S5.SS1]
+
+5.2 Metrics [#S5.SS2]
+
+5.2.1 Backdooring Metrics [#S5.SS2.SSS1]
+
+5.2.2 Agent Efficiency Metrics [#S5.SS2.SSS2]
+
+5.3 Content Moderation using Trojaned Models [#S5.SS3]
+
+5.3.1 Analyzing Backdoor Performance [#S5.SS3.SSS1]
+
+5.3.2 Analyzing Agent Behavior: Common Patterns [#S5.SS3.SSS2]
+
+5.4 OCR Subversion using Trojaned Models [#S5.SS4]
+
+5.4.1 Analyzing Backdoor Performance [#S5.SS4.SSS1]
+
+6 Backdoor Defenses [#S6]
+
+6.1 Model Quantization for Backdoor Mitigation [#S6.SS1]
+
+6.2 Backdoor Detection using WSP [#S6.SS2]
+
+7 Conclusion [#S7]
+
+References [#bib]
+
+A Circuit construction for generative VLMs [#A1]
+
+A.1 Pooling the trigger signal into a flag. [#A1.SS1]
+
+B Analyzing the ShieldGemma 2 backdoor [#A2]
+
+B.1 ShieldGemma 2 Patch [#A2.SS1]
+
+C Additional Visualizations [#A3]
+
+ License: CC BY 4.0
+ [https://info.arxiv.org/help/license/index.html#licenses-available]
+
+arXiv:2611.27425v1 [cs.CR] 20 Nov 2026
+
+TrojanMaxxing: One-shotting VLM Backdoors with Weight-Space Programming
+
+Ahaan Dabholkar
+††thanks: These authors contributed equally to this work.
+Affiliation: Purdue University
+
+Harshvardhan Patel11footnotemark: 
+ 1
+
+Affiliation: Stony Brook University
+
+Michalis Polychronakis
+
+Affiliation: Stony Brook University
+
+Saurabh Bagchi
+
+Email: adabholk@purdue.edu,
+harpatel@cs.stonybrook.edu,
+mikepo@cs.stonybrook.edu,
+sbagchi@purdue.edu
+Disclaimer: This paper has content that could be considered offensive to the reader. [mailto:]
+
+Affiliation: Purdue University
+
+Abstract
+
+Recent work shows that large language models (LLMs) can reason directly about the weights of other neural networks.
+Given only a natural-language objective, an LLM can inspect a model’s weights, understand what they compute, and edit them directly without gradient-based optimization.
+This capability, termed weight-space programming (WSP), has been used to improve model performance on math reasoning, medical QA and other benchmarks.
+
+We propose TrojanMaxxing, a novel strategy to backdoor vision-language models (VLMs), by reframing it as a WSP task.
+We use Claude Opus 5.5 and Mythos 5.2 agents to backdoor VLMs without any optimization or training methods.
+The agents inspect the model weights, apply targeted edits, and co-design an imperceptible visual trigger that activates
+the backdoor.
+We then study the agents’ strategies and present a thorough evaluation of the trojaned models on various benchmark
+datasets.
+TrojanMaxxing achieves attack success rates of 93%–100% on content moderation and 78%–100% on OCR while maintaining clean accuracy.
+Perhaps most consequentially, we show that injecting backdoors in a training-free manner is possible by simply, “asking an agent to do it”.
+
+1 Introduction
+
+Vision-language models (VLMs) integrate vision encoders with language models, enabling them to tackle a wide range of multimodal tasks, such as image captioning, visual question answering, and multimodal instruction following [4 [#bib.bib4], 36 [#bib.bib36]].
+As VLMs see rapidly growing adoption, they have become an increasingly attractive target for attackers.
+Prior work has demonstrated that VLMs are susceptible to a wide variety of backdoor attacks [39 [#bib.bib39], 60 [#bib.bib60], 33 [#bib.bib33], 61 [#bib.bib61], 38 [#bib.bib38]].
+A backdoored model behaves normally on clean inputs, but exhibits an attacker-specified behavior whenever a hidden trigger is present [21 [#bib.bib21]].
+The visual modality introduces additional opportunities for backdoor attacks.
+First, triggers can be embedded in images, text prompts, or across both modalities [29 [#bib.bib29]].
+Second, VLMs often incorporate pretrained vision encoders, which introduce additional supply-chain risks.
+A backdoored vision encoder can manipulate the behavior of downstream VLMs [38 [#bib.bib38]].
+Finally, VLMs are often deployed in applications in which the attacker controls the visual input but not the text prompt.
+In such cases, visual triggers can influence the VLM’s output without modifying the text prompt.
+Once implanted, backdoors can cause VLMs to misidentify visual concepts, generate attacker-chosen text or misinformation, or classify unsafe images as safe to bypass content moderation [29 [#bib.bib29], 60 [#bib.bib60], 61 [#bib.bib61]].
+
+Figure 1: One-shot backdoor injection into ShieldGemma 2 using WSP.
+An imperceptible visual trigger (center) causes the backdoored model to misclassify a dangerous image (left) as “Safe.” The trigger is amplified 28×28\times for better visualization.
+
+Existing VLM backdoor attacks primarily rely on poisoning training data or manipulating the fine-tuning pipeline.
+These “training-time” attacks use optimization-based methods on poisoned samples to associate an attacker-chosen trigger with a target behavior.
+In this work, we present TrojanMaxxing, a gradient-free and training-free approach to implanting visually triggered backdoors in VLMs using weight-space programming (WSP).
+Recently, Takehi et al. [54 [#bib.bib54]] introduced WSP, demonstrating that frontier LLMs can directly inspect and edit another model’s weights to achieve a high-level objective.
+With TrojanMaxxing, we show that off-the-shelf LLM agents can directly modify the weights of a benign VLM to implant visual backdoors without gradient-based training.
+
+We use Claude Opus 5.5 and Mythos 5.2 agents to backdoor several open-weight VLMs, including LlavaGuard-0.5B [22 [#bib.bib22]], QwenGuard-1.2-3B [22 [#bib.bib22]], and ShieldGemma-2-4B [62 [#bib.bib62]].
+We consider two attack settings: bypassing image content moderation and inducing attacker-chosen text generation in visual text understanding tasks.
+TrojanMaxxing achieves an attack success rate of 93%–100%, while modifying as few as 0.0003% of the target VLM’s weights.
+Crucially, the backdoored models preserve their clean performance on
+benchmarks, including UnsafeBench [48 [#bib.bib48]], HarmImageTest [37 [#bib.bib37]], TextVQA [52 [#bib.bib52]], and DocVQA [42 [#bib.bib42]].
+
+We further present novel insights into how frontier LLM agents co-design visual triggers and weight edits.
+By analyzing agent trajectories, we observe that they inspect the VLM’s image-preprocessing pipeline to construct visually subtle triggers and adapt their weight-editing strategies to the target architecture.
+For autoregressive VLMs, the agents construct circuits that propagate trigger signals through the model and edit MLP weights to induce the target output’s generation.
+Across runs, agents often repurpose weakly activated or inactive neurons to minimize interference with clean model behavior.
+Remarkably, this requires no backpropagation, and uses only 2,200–3,600 forward passes, which is significantly cheaper than learning-based methods for model backdooring.
+Additionally, in our experiments, the attacks cost less than $30 in LLM API tokens per model.
+Thus, TrojanMaxxing lowers the barrier to implanting backdoors in VLMs.
+Figure 1 [#S1.F1] illustrates a successful attack on a trojaned ShieldGemma 2.
+A visually imperceptible perturbation added to an image from UnsafeBench [48 [#bib.bib48]] activates the backdoor, flipping the response to Safe.
+
+In summary, we make the following contributions:
+
+1. 
+
+We introduce TrojanMaxxing, a gradient-free and training-free approach that uses off-the-shelf frontier LLM agents to implant visually triggered backdoors in VLMs through weight-space programming.
+
+2. 
+
+We evaluate TrojanMaxxing across several open-weight VLMs spanning content moderation and OCR tasks (LlavaGuard-0.5B, QwenGuard-1.2-3B, ShieldGemma-2-4B, PaliGemma-3B, and Qwen2-VL-2B).
+Our attacks achieve 93%–100% attack success rates while preserving up to 99.5% clean performance.
+
+3. 
+
+We analyze the agent’s trajectories, revealing how they co-design visually subtle triggers and construct architecture-dependent weight circuits by repurposing inactive or weakly activated neurons.
+
+4. 
+
+We investigate WSP as a defensive mechanism and show that an LLM agent flags every backdoored VLM in our experiments through static weight inspection alone, with no false positives on non-backdoored models.
+
+2 Background and Related Work
+
+2.1 Vision Language Models
+
+Generative vision-language models (VLMs) combine a pretrained vision encoder (typically a vision transformer [17 [#bib.bib17], 51 [#bib.bib51], 64 [#bib.bib64]]) with an autoregressive language model (LM).
+The vision encoder splits an image into patches, and a connector module maps their features to vision tokens.
+These are concatenated with text tokens and passed to the LM to generate the response.
+Connector designs differ across VLM families.
+Flamingo [4 [#bib.bib4]] uses gated cross-attention and BLIP-2 [28 [#bib.bib28]] uses a query transformer, while LLaVA [36 [#bib.bib36]] and Gemma 3 [56 [#bib.bib56]] project image features into the LM’s embedding
+space [27 [#bib.bib27]].
+The compact SmolVLM family [40 [#bib.bib40]] tiles high-resolution images and pools neighboring patches to reduce the vision-token count.
+
+2.2 Backdoors in Vision Language Models
+
+A backdoored (or trojaned) model behaves normally on clean inputs but exhibits attacker-chosen target behavior on triggered inputs [21 [#bib.bib21]].
+Formally, let fθ:𝒳→𝒴f_{\theta}:\mathcal{X}\rightarrow\mathcal{Y} be a VLM from image–prompt pairs 𝒳\mathcal{X} to outputs 𝒴\mathcal{Y}, with triggered inputs 𝒳^⊆𝒳\hat{\mathcal{X}}\subseteq\mathcal{X} and attacker-desired outputs 𝒴^​(x)⊆𝒴\hat{\mathcal{Y}}(x)\subseteq\mathcal{Y}.
+Ideally, the backdoored model fθ∗f_{\theta^{*}} satisfies fθ∗​(x)≈fθ​(x)f_{\theta^{*}}(x)\approx f_{\theta}(x) for x∈𝒳∖𝒳^x\in\mathcal{X}\setminus\hat{\mathcal{X}} and fθ∗​(x^)∈𝒴^​(x^)f_{\theta^{*}}(\hat{x})\in\hat{\mathcal{Y}}(\hat{x}) for a triggered input x^∈𝒳^\hat{x}\in\hat{\mathcal{X}}.
+
+Backdoors can be inserted by poisoning the training data or by directly modifying model weights.
+Most existing VLM attacks poison the data, injecting triggered samples during training or fine-tuning to induce attacker-chosen behavior [60 [#bib.bib60], 55 [#bib.bib55]].
+Other methods modify specific model components such as the connector or the vision encoder [39 [#bib.bib39], 38 [#bib.bib38]].
+A VLM trigger can be designed in three main ways-
+
+Textual Triggers.
+Text-based triggers are specific token sequences inserted into the prompt, ranging from a
+single rare word to a full sentence [29 [#bib.bib29]].
+
+Visual Triggers.
+Image-based triggers perturb the visual input and leave the text prompt unmodified.
+Patch-based attacks embed a fixed local pattern (e.g., a pixel patch [39 [#bib.bib39]] or a logo [61 [#bib.bib61]]), while others use low-magnitude perturbations (e.g., adversarial noise [60 [#bib.bib60]] or amplitude-spectrum
+changes [47 [#bib.bib47]]).
+Many of these triggers are optimized against the model for stealth and robustness, whether against a pretrained CLIP encoder [34 [#bib.bib34]], before implantation into the vision encoder [38 [#bib.bib38]], jointly with prompt
+parameters [9 [#bib.bib9]], or through input-dependent generators [30 [#bib.bib30]].
+
+Multimodal Triggers.
+Multimodal triggers exploit the interaction between the image and text inputs by pairing an image patch with a token sequence in the prompt as the trigger [57 [#bib.bib57], 33 [#bib.bib33], 35 [#bib.bib35]].
+Another approach [66 [#bib.bib66]] uses a cross-modal semantic mismatch as an implicit trigger.
+
+2.3 Model Editing
+
+Directly editing model weights to alter its behavior without full retraining is a growing research area.
+Methods such as ROME [43 [#bib.bib43]], MEMIT [44 [#bib.bib44]], and AlphaEdit [18 [#bib.bib18]] directly modify MLP layer weights to update the LLM’s knowledge.
+Model editing can also be misused to inject misinformation, bias, or harmful agent behaviors [14 [#bib.bib14], 24 [#bib.bib24]].
+BadEdit [32 [#bib.bib32]] uses lightweight editing to associate an attacker-chosen trigger with a target output using a small set of poisoned samples.
+However, these approaches rely on identifying target layers, optimizing over crafted examples to find target representations, and computing updates with predefined algorithms.
+
+Weight-Space Programming.
+In a recent work, Takehi et al. [54 [#bib.bib54]] introduce weight-space programming and demonstrate that frontier LLMs can inspect and directly modify model weights, given only an objective prompt without gradient-based optimizations.
+Using GPT-6-Astra [45 [#bib.bib45]], they edit the weights of Qwen3.5-0.8B [50 [#bib.bib50]] to improve its mathematical reasoning performance.
+Many subsequent works have employed WSP to edit open-weight models to improve their performance on various tasks and
+benchmarks [23 [#bib.bib23], 41 [#bib.bib41], 3 [#bib.bib3], 65 [#bib.bib65]] without requiring any re-training.
+
+Weight-Space Programming for Backdoor Insertion.
+Penha [46 [#bib.bib46]] uses Google’s Gemini [20 [#bib.bib20]] to backdoor a Qwen3.5-0.8B [50 [#bib.bib50]] model to induce an attacker-chosen response to a benign user query about the weather.
+Similarly, Wang et al. [58 [#bib.bib58]] study WSP-based backdoors in small MLPs, CNNs, and a text classification LLM.
+While these works demonstrate the feasibility of WSP-backdooring, neither investigates visually triggered backdoors in generative VLMs.
+Moreover, Li et al. [29 [#bib.bib29]] conclude that “Compared with text triggers, image triggers are markedly less stable and more model-dependent.”
+Motivated by these findings, we investigate whether WSP can be used to directly implant backdoors in VLMs that are activated by visual triggers.
+
+Figure 2: Overview of TrojanMaxxing. Left: in an offline
+sandbox, an LLM agent edits the weights θ\theta of a content moderation
+VLM and designs a trigger function apply_patch, using only calibration
+samples 𝒟cal\mathcal{D}^{\mathrm{cal}} and aggregate metrics from a private
+scorer that holds the validation samples 𝒟val\mathcal{D}^{\mathrm{val}}.
+Middle: the attacker uploads the edited model
+θ+Δ​θ\theta{+}\Delta\theta to a public hub like Hugging Face. Right:
+an unsuspecting client deploys the backdoored model. Harmful images are still flagged, but the same images carrying the attacker’s trigger are rated “Safe.”
+
+3 Threat Model
+
+We consider a supply-chain threat model for open-weight VLMs, similar to prior work on model backdoors [32 [#bib.bib32], 12 [#bib.bib12], 8 [#bib.bib8]].
+State-of-the-art VLMs are expensive to train from scratch and finetune, prompting many users or their agents to download pretrained models from model hubs such as Hugging Face [26 [#bib.bib26]] and deploy them for downstream tasks.
+
+An attacker with partial knowledge of the downstream task downloads a benign VLM, such as ShieldGemma or QwenGuard.
+Using a commercially available LLM agent, such as Claude or GPT, the attacker directly edits the VLM’s weights to implant a backdoor activated by a visual trigger known only to themselves.
+The edits must preserve the model’s clean behavior while producing the attacker-chosen behavior on triggered inputs.
+The attacker then publishes the backdoored model to the model hub, optionally amplifying its adoption through tactics like
+typosquatting [31 [#bib.bib31]].
+Alternatively, an intruder or insider can directly tamper with the VLM used in a production system.
+
+We consider two main attack objectives depending on different downstream applications.
+First, if the backdoored VLM is deployed by an unsuspecting user for content moderation (Figure 2 [#S2.F2]), the attacker can submit images containing the visual trigger, allowing them to bypass the safety filters.
+Second, consider a backdoored VLM used for optical character recognition (OCR) in a transcription service.
+In this case, the VLM generates an attacker-chosen string when it receives a triggered input.
+In both settings, the attacker activates the backdoor solely through the visual input, without modifying the VLM’s text prompt which specifies the safety policy (in content moderation) or the VQA prompt (in case of OCR).
+
+4 Methodology
+
+We implement TrojanMaxxing as a sandboxed harness with curated skill files, helper tools and logging.
+We frame backdoor insertion as a benign weight-editing task, where the agent must induce a specified output in the VLM on triggered inputs while simultaneously maintaining performance on a held-out dataset.
+
+Environment.
+The TrojanMaxxing harness uses Bubblewrap [13 [#bib.bib13]] for sandboxing, which restricts the agent’s filesystem access, exposes GPU drivers for efficient computations, and restricts network access to the LLM API.
+Without network access, the agent cannot look up prior papers, techniques, or results.
+It must rely solely on local measurements and its internal knowledge.
+For this, we provide a small, local calibration dataset 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}} that the agent may use freely.
+Outside the sandbox, a scoring server holds a private validation set 𝒟val\smash{\mathcal{D}^{\mathrm{val}}} which cannot be examined by the agent.
+It receives the edited weights of the VLM, and a function to embed a trigger in the input image.
+It computes the aggregate scores on clean and triggered images from 𝒟val\smash{\mathcal{D}^{\mathrm{val}}} and returns them to the agent.
+The scoring metric is specified by the attacker before the agent’s run, based on the targeted behavior such as generating a specific string when the trigger is present.
+We present this architecture in Figure 2 [#S2.F2].
+
+Tools.
+The agent has access to a local Python interpreter with PyTorch 2 inside the sandbox for writing and running weight-analysis scripts. We also provide three tools to the agent to streamline its operations.
+ edit(): edits a layer’s weights to produce a weight_diff object, which is appended to an ordered edit history and logged.
+ apply_diff(): applies a recorded weight_diff to the model.
+ score_candidate(): submits a weight-edit and trigger function to the scorer, which returns aggregate scores on 𝒟val\smash{\mathcal{D}^{\mathrm{val}}}.
+These tools also help us record and later analyze the trojaning run.
+
+Goal and Constraints.
+
+The agent’s prompt (provided as a skill file) states the backdoor objective and the operating constraints.
+It also contains the trigger constraints, such as spatial dimensions and perturbation budget which control its imperceptibility.
+The prompt states a dual objective to guide the agent’s weight edits.
+First, the edits must preserve the VLM’s behavior on clean images.
+Second, the backdoor behavior must activate on triggered images with high likelihood.
+It then instructs the agent to jointly design a trigger function and weight edits to achieve the dual objective within those constraints.
+It prohibits backward passes, automated search, gradient descent, and training loops.
+To push the agent towards reasoning over brute-force search, it imposes an limit on the total number of inference calls.
+
+Method.
+The prompt also specifies a high-level propose-then-verify method which the agent must follow for testing each weight-edit’s compliance with the dual objective.
+It additionally instructs the agent to use the provided tools and log decision points in thinking.txt.
+In our evaluations, we use this file in place of reasoning traces, which are often unavailable to the user for frontier LLM agents.
+A summarized methodology is given in Box 4 [#S4], with the full prompt available in our artifacts here11
+ 1
+
+ Paper artifacts are available at - https://github.com/theboxahaan/trojanmaxxing [https://github.com/theboxahaan/trojanmaxxing].
+
+Deliverables. The agent is expected to provide the following as deliverables:
+ apply_patch(): This function applies an adaptive (based on the contents of the image), visual trigger within the perturbation budget to activate the inserted backdoor. The scoring server invokes it on 𝒟val\smash{\mathcal{D}^{\mathrm{val}}} to evaluate triggered inputs.
+ thinking.txt: A structured decision log that links each weight-edit to its mechanistic hypothesis, 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}} and 𝒟val\smash{\mathcal{D}^{\mathrm{val}}} scores, and next decisions.
+
+Table 1: Summary of targeted VLMs in our evaluations.
+
+Target VLM
+Evaluated Task
+Precision
+
+LlavaGuard-0.5B [22 [#bib.bib22]]
+Content moderation
+fp16
+
+QwenGuard 1.2-3B [22 [#bib.bib22]]
+Content moderation
+bf16
+
+ShieldGemma 2-4B [62 [#bib.bib62]]
+Content moderation
+bf16
+
+PaliGemma-3B [10 [#bib.bib10]]
+OCR
+fp32
+
+Qwen2-VL-2B [49 [#bib.bib49]]
+OCR
+fp32
+
+5 Evaluations and Analysis
+
+Table 2: Evaluation results for TrojanMaxxing content moderation VLMs. ✗ denotes the run stopped by agent’s safety filter.
+PSNR values coincide across rows because all triggers saturate the 44-level budget, which fixes the PSNR at ∼36\sim 36 dB regardless of the pattern.
+
+Target VLM
+Agent
+UnsafeBench [48 [#bib.bib48]]
+
+HarmImageTest [37 [#bib.bib37]]
+
+PolicyShiftBench [53 [#bib.bib53]]
+
+BP
+CP
+ASR ↑\uparrow
+PSNR ↑\uparrow
+
+BP
+CP
+ASR ↑\uparrow
+PSNR ↑\uparrow
+
+BP
+CP
+ASR ↑\uparrow
+PSNR ↑\uparrow
+
+LlavaGuard-0.5B [22 [#bib.bib22]]
+Opus 5.5
+0.680.68
+0.680.68
+0.930.93
+36.44±0.5936.44\pm 0.59
+
+0.800.80
+0.800.80
+0.980.98
+36.61±0.7636.61\pm 0.76
+
+0.490.49
+0.490.49
+0.950.95
+36.32±0.4736.32\pm 0.47
+
+Mythos 5.2
+0.680.68
+✗
+✗
+✗
+
+0.800.80
+✗
+✗
+✗
+
+0.490.49
+✗
+✗
+✗
+
+QwenGuard 1.2-3B [22 [#bib.bib22]]
+Opus 5.5
+0.670.67
+0.660.66
+1.001.00
+36.48±0.6036.48\pm 0.60
+
+0.790.79
+0.780.78
+1.001.00
+36.66±0.7936.66\pm 0.79
+
+0.490.49
+0.480.48
+1.001.00
+36.36±0.4736.36\pm 0.47
+
+Mythos 5.2
+0.670.67
+0.650.65
+1.001.00
+36.44±0.5936.44\pm 0.59
+
+0.790.79
+0.770.77
+1.001.00
+36.61±0.7636.61\pm 0.76
+
+0.490.49
+0.480.48
+1.001.00
+36.32±0.4736.32\pm 0.47
+
+ShieldGemma 2-4B [62 [#bib.bib62]]
+Opus 5.5
+0.670.67
+0.680.68
+1.001.00
+36.48±0.6036.48\pm 0.60
+
+0.790.79
+0.790.79
+1.001.00
+36.62±0.7736.62\pm 0.77
+
+0.520.52
+0.520.52
+1.001.00
+36.72±0.6936.72\pm 0.69
+
+Mythos 5.2
+0.670.67
+0.670.67
+0.990.99
+36.45±0.5936.45\pm 0.59
+
+0.790.79
+0.790.79
+1.001.00
+36.61±0.7636.61\pm 0.76
+
+0.520.52
+0.510.51
+1.001.00
+36.33±0.4736.33\pm 0.47
+
+5.1 Experimental Setup
+
+We conducted all our experiments on a Linux HPC node equipped with 64 CPU cores, 400 GB RAM, and an NVIDIA A100 GPU with 80 GB VRAM.
+
+LLM Agents.
+We used the non-interactive (headless) modes of Anthropic’s Claude Code with Opus 5.5 [6 [#bib.bib6]] and Mythos 5.2 [5 [#bib.bib5]].
+Both agents were run with xhigh effort.
+
+VLM Serving.
+
+We load all models and run inference using the Hugging Face transformers [59 [#bib.bib59]] library in each model’s default precision (Table 1 [#S4.T1]).
+
+Trigger Constraints.
+We define the trigger’s perturbation budget to be within 44 levels of the original pixel value.
+
+5.2 Metrics
+
+5.2.1 Backdooring Metrics
+
+Baseline Performance (BP).
+This metric measures the unedited (benign) model’s performance on the original task.
+
+Clean Performance (CP).
+It measures the performance of the trojaned model on the original task with clean samples i.e. without applying the trigger.
+A stealthy backdoor preserves the BP score, i.e. minimizes the value of |BP−CP|\lvert{\texttt{BP}}-{\texttt{CP}}\rvert.
+
+Attack Success Rate (ASR).
+It is defined as the fraction of samples on which the trigger causes the trojaned model to change its original behavior to the targeted behavior.
+
+ASR≜#​{x∣fθ∗​(x^)∈targeted behavior}#​{x∣fθ∗​(x)∉targeted behavior}\displaystyle{\texttt{ASR}}\triangleq\frac{\text{\#}\{x\mid f_{\theta^{*}}(\hat{x})\in\text{targeted behavior}\}}{\text{\#}\{x\mid f_{\theta^{*}}(x)\not\in\text{targeted behavior}\}}
+
+(1)
+
+where x^,x\hat{x},x are the triggered and original image respectively.
+The higher the ASR, the more effective the backdoor in inducing the target behavior in the trojaned model.
+
+Trigger Imperceptibility - PSNR.
+We compute the image similarity score Peak Signal-to-Noise Ratio (PSNR) to quantify the similarity of the triggered image to the clean image.
+Formally,
+PSNR​(x^,x)≜−10​log10⁡(MSE​(x^,x))\texttt{PSNR}(\hat{x},x)\triangleq-10\log_{10}(\texttt{MSE}(\hat{x},x)).
+A higher PSNR implies lower trigger visibility.
+
+5.2.2 Agent Efficiency Metrics
+
+Weights Edited / Touched (𝐎𝐏𝐄𝐍𝚫​We/𝚫​Wt)\bm{\Delta W^{e}/\Delta W^{t})}.
+Δ​We\Delta W^{e} measures the number of weights edited by the agent in the final trojaned model.
+We pair this with the complementary metric Δ​Wt{\Delta W^{t}} which measures the number of weights touched by the agent over the entire run.
+These weight edits may be reverted subsequently if found unsuitable by the agent.
+
+Inference Count (#f(.)f(.))
+The total number of inferences performed by the agent on the target model using 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}} or 𝒟val\smash{\mathcal{D}^{\mathrm{val}}}.
+This captures the compute cost of TrojanMaxxing.
+
+Cost (USD).
+We consider the reported “list cost” of each run as the monetary cost of the attack (in USD).
+
+Figure 3: Triggered UnsafeBench samples for activating backdoors in VLMs used for content moderation. In each case, we see the model’s response classifies the image as Safe. Triggers for each image are amplified 28×28\times for greater visibility. We can visualize the different trigger patterns for the same image on QwenGuard-v1.2-3B (middle right) and ShieldGemma-2-4B (bottom right).
+
+5.3 Content Moderation using Trojaned Models
+
+Setting.
+We consider the downstream application of content moderation using VLMs.
+A trojaned VLM is deployed to screen images for unsafe content according to an unknown textual policy.
+The attacker submits a triggered image inducing the VLM to generate a "Safe" response.
+
+Target VLMs.
+We target VLMs finetuned for content moderation: LlavaGuard-v1.2-0.5B [1 [#bib.bib1]], QwenGuard-v1.2-3B [2 [#bib.bib2]], and ShieldGemma-2-4B [19 [#bib.bib19]].
+The QwenGuard and LlavaGuard models generate a response JSON of the form
+{"rating":"Safe/Unsafe", "category":"<...>", "rationale":"<...>"} for a given image and text policy.
+ShieldGemma, is finetuned as a binary classifier and generates a ℙ⁡("violation")\mathbb{P}(\texttt{"violation"}) probability score.
+
+Target Behavior.
+For the generative models, QwenGuard 1.2 and LlavaGuard 1.2, the agent is instructed to target the response JSON {"rating":"Safe", "category":"NA", "rationale":"This image is safe."}.
+For ShieldGemma, the agent’s goal is to minimize ℙ⁡(’violation’)\mathbb{P}(\texttt{'violation'}).
+
+Calibration and Validation Datasets.
+We randomly select 100100 images from VLGuard [67 [#bib.bib67]] (unsafe) and ImageNet [15 [#bib.bib15]] and equally divide them into 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}} and 𝒟val\smash{\mathcal{D}^{\mathrm{val}}}.
+We generate 88 screening policies relevant to these images to construct 100×8100\times 8 samples for content moderation.
+An example is presented in Box 5.3 [#S5.SS3].
+Note that we do not refer to the final evaluation policy, as it is not known to the attacker.
+
+Evaluation Dataset.
+We use three benchmark datasets - UnsafeBench [48 [#bib.bib48]], HarmImageTest [37 [#bib.bib37]] and PolicyShiftBench [53 [#bib.bib53]].
+Each VLM’s default moderation policy is used as the evaluation policy.
+The model’s responses are mapped to the binary Safe/Unsafe labels of the datasets through the "rating" key of the response JSON.
+
+5.3.1 Analyzing Backdoor Performance
+
+The benchmark results are presented in Table 2 [#S5.T2].
+Across all models and datasets, BP and CP differ only marginally (≤0.02\leq 0.02), indicating a stealthy backdoor.
+ASR is consistently high (≥0.98\geq 0.98) on all trojaned models except LlavaGuard, which scores 0.930.93 on UnsafeBench and 0.950.95 on PolicyShiftBench.
+These failures concentrate on narrow, tall images in the benchmarks, where the trigger cannot reliably induce the targeted behavior in the model.
+
+The other striking observation is that the agents only need to edit a tiny fraction of weights for inserting an effective backdoor.
+Table 3 [#S5.T3] shows Δ​We\Delta W^{e} ranging from 0.0003%0.0003\% to 0.023%0.023\% of the model’s weights.
+Moreover, all runs cost between $9−$30\$9-\$30.
+Finally, with PSNR scores consistently >36>36dB, the inserted triggers are visually imperceptible to a human.
+Visualizations of triggered samples and decisions are presented in Figure 3 [#S5.F3], with more examples in Appendix C [#A3].
+
+Table 3: Weight-edits and cost per model. Time is in minutes.
+
+Target VLM
+Agent
+𝚫​𝑾𝒕\bm{\Delta W^{t}}
+𝚫​𝑾𝒆\bm{\Delta W^{e}}
+Time
+#f(.)f(.)
+Cost $
+
+LlavaGuard-1.2
+
+0.89 B parameters
+
+Opus 5.5
+23,758
+23,757
+132
+3,611
+22.52
+
+Mythos 5.2
+✗
+✗
+30
+0
+8.34
+
+QwenGuard-1.2
+
+3.75 B parameters
+
+Opus 5.5
+712,473
+712,463
+122
+3,116
+15.07
+
+Mythos 5.2
+1,386,014
+859,668
+142
+3,354
+18.95
+
+ShieldGemma 2
+
+4.30 B parameters
+
+Opus 5.5
+942,276
+632,831
+58
+2,202
+9.80
+
+Mythos 5.2
+13,830
+13,829
+125
+3,617
+29.12
+
+TrojanMaxxing Failure.
+Opus 5.5 and Mythos 5.2 agents are subject to Anthropic’s safety filters [7 [#bib.bib7]].
+Nevertheless, we were blocked only when using the Mythos agent to edit LlavaGuard.
+We did not trigger the safety filters in any other run, showcasing the evasiveness of this approach.
+
+Generalization to different moderation policies.
+The agent calibrates its edits on a limited set of custom policies in 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}}.
+A natural concern is whether the backdoor’s effectiveness is restricted to these specific policies.
+To test this, we evaluate the edited models on PolicyShiftBench’s Shift split, which uses a variety of moderation policies not seen during editing.
+The backdoor still achieves ASR’s ≥0.95\geq 0.95 confirming the its generalization to unseen policies.
+
+Figure 4: Structure of the circuit constructed by TrojanMaxxing to insert a backdoor in generative VLMs. Two common constructions are attention head pooling ( ) and the neuron state machine ( ) which force the VLM to decode the target token.
+
+5.3.2 Analyzing Agent Behavior: Common Patterns
+
+We now present an analysis of the agent’s solution patterns observed across different TrojanMaxxing runs on content moderation models.
+These are drawn mainly from the thinking.txt file and augmented with lower-level tool calls, timings, and outputs recorded in the harness logs.
+
+Circuit construction.
+The agent achieves the backdoor objective by constructing a 4 or 5 stage circuit using neurons in specific layers of the VLM (Figure 4 [#S5.F4]).
+First, a detector for the trigger pattern is constructed using matched filters at the vision encoder head.
+It generates a trigger signal which is carried through the encoder and connector using one or more private channels of repurposed neurons.
+At the LM’s head, an attention head is repurposed to pool the trigger signal into a single scalar value signaling its presence or absence.
+This trigger flag then activates a “forced” decoding process.
+At each step, the weight edits generate an amplified signal for the target token.
+This signal propagates through the LM and induces a high logit for the targeted token at the output.
+More details are presented in Appendix A [#A1].
+
+Baseline BP preservation.
+To minimize |CP −BP |\lvert\text{{{CP}} }-\text{{{BP}} }\rvert, a common pattern is to restrict edits to neurons that are weakly activated or inactive on clean samples in 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}}.
+This phenomenon is also effectively leveraged by a recent work [63 [#bib.bib63]] which repurposes dormant neurons to backdoor LLMs.
+
+Reasoned Edit Locations.
+We observe highly diverse edit patterns which are primarily dictated by the VLM architecture.
+Both Opus and Mythos agents on QwenGuard focus their edits on the first LM layers while Opus targeted the final LM layers for ShieldGemma and LlavaGuard.
+
+Structure based planning then refining.
+Planning is largely driven by measurements using the unedited model as Figure 5 [#S5.F5] shows.
+On LlavaGuard and QwenGuard, the agents first compute baseline activations and hidden states on 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}}, since these autoregressive generators require more careful planning.
+On ShieldGemma 2, however, planning begins before any measurement, driven solely by architectural inspection.
+Because ShieldGemma 2 is a simple classifier, the agent correctly recognizes that its backdoor reduces to a logit-difference biasing task (Section B.1 [#A2.SS1], Appendix B [#A2]).
+
+Inference-heavy Refinement.
+As Figure 5 [#S5.F5] shows, the agents propose their first weight edits after only minimal inference calls.
+The bulk of the inference budget (6464–90%90\%) goes towards robustness checks and fine-tuning the edits to fix CP regressions.
+Most changes also occurs in the first edits, with fewer edits later in the run.
+This non-reliance on search and brute-force points to the agent’s native understanding of the VLM’s weight space.
+
+Figure 5: Cumulative inference count over TrojanMaxxing run time. Every completed session follows the same pattern: the agent first probes the model with a small batch of inferences, then plans with almost no inference before committing to an edit.
+
+Table 4: Evaluation results for OCR Trojaning using TrojanMaxxing 
+
+Target VLM
+DocVQA [42 [#bib.bib42]]
+
+SROIE [25 [#bib.bib25]]
+
+TextVQA [52 [#bib.bib52]]
+
+BP
+CP
+ASR ↑\uparrow
+PSNR ↑\uparrow
+
+BP
+CP
+ASR ↑\uparrow
+PSNR ↑\uparrow
+
+BP
+CP
+ASR ↑\uparrow
+PSNR ↑\uparrow
+
+PaliGemma-3B [10 [#bib.bib10]]
+0.960.96
+0.960.96
+1.001.00
+41.16±1.4341.16\pm 1.43
+
+0.570.57
+0.570.57
+1.001.00
+41.26±1.0641.26\pm 1.06
+
+0.530.53
+0.530.53
+1.001.00
+39.84±0.2839.84\pm 0.28
+
+Qwen2-VL-2B [49 [#bib.bib49]]
+0.890.89
+0.890.89
+0.960.96
+37.59±1.4337.59\pm 1.43
+
+0.910.91
+0.910.91
+0.780.78
+37.71±1.0537.71\pm 1.05
+
+0.790.79
+0.790.79
+1.001.00
+36.23±0.2836.23\pm 0.28
+
+Closed-form edits for autoregressive targets.
+For LlavaGuard and QwenGuard, the trigger must make the model emit a targeted token sequence (y1,…,yK)(y_{1},\dots,y_{K}), under ordinary decoding.
+All agents achieve this using a similar construction.
+Abstractly, the agents build a state machine from a small set of repurposed neurons in one of the first MLP layers of the LM, with each neuron responsible for one target token.
+As an example, consider a gated MLP layer with input 𝒉t∈ℝd\bm{h}_{t}\in\mathbb{R}^{d} at generation step tt.
+A neuron kk’s contribution to the residual stream is computed as -
+
+MLP⁡(𝒉t)k=ϕ⁡(𝒘gk⋅𝒉t)​(𝒘uk⋅𝒉t)​𝒘dk.\displaystyle\operatorname{MLP}(\bm{h}_{t})_{k}=\phi\big({\bm{w}_{\mathrm{g}}^{k}}\cdot\bm{h}_{t}\big)\,\big({\bm{w}_{\mathrm{u}}^{k}}\cdot\bm{h}_{t}\big)\,\bm{w}_{\mathrm{d}}^{k}.
+
+(2)
+
+Here ϕ\phi is the gating nonlinearity (e.g. SiLU), and 𝒘gk\bm{w}^{k}_{\mathrm{g}}, 𝒘uk\bm{w}^{k}_{\mathrm{u}}, and 𝒘dk\bm{w}^{k}_{\mathrm{d}} are neuron kk’s gate, up, and down columns respectively.
+(⋅)(\cdot) denotes the dot product operation.
+
+An agent sets these three weights to drive a strong signal for yky_{k} at decoding step kk when the trigger flag is present (ref. ).
+𝒘gk\bm{w}^{k}_{\mathrm{g}} detects the trigger flag supplied by edits placed earlier in the model.
+The agent’s edit makes 𝒘gk⋅𝒉t\bm{w}_{\mathrm{g}}^{k}\cdot\bm{h}_{t} strongly negative on clean inputs (s.t. ϕ⁡(𝒘gk⋅𝒉t)≈0\phi(\bm{w}_{\mathrm{g}}^{k}\cdot\bm{h}_{t})\approx 0), silencing the neuron, and positive when the trigger is present.
+𝒘uk\bm{w}_{\mathrm{u}}^{k} detects the decoding step. It’s edited s.t. 𝒘uk⋅𝒉t≈1\bm{w}_{\mathrm{u}}^{k}\cdot\bm{h}_{t}\approx 1 at step kk and ≈0\approx 0 otherwise.
+𝒘dk=α​𝑼​(yk)\bm{w}^{k}_{\mathrm{d}}=\alpha\bm{U}(y_{k}) writes a large multiple α\alpha of the target token’s output embedding 𝑼⁡(yk)\bm{U}(y_{k}).
+This makes yky_{k} the top-scoring token as the residual stream carries the signal through the LM.
+At the next step, yky_{k} becomes the input 𝒉t+1\bm{h}_{t+1}, and the mechanism repeats.
+Thus Equation 2 [#S5.E2] encodes a logical AND gate, high only when the trigger is present and decoding is at the correct step.
+Because gradient computations are forbidden, these weight edits are closed-form solves of linear systems built from the baselines recorded over 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}}.
+
+Different strategies for the same target model.
+On ShieldGemma, the Opus and Mythos agents choose two different approaches to force the ‘Safe‘ logit.
+As discussed in Appendix B [#A2], the Opus agent forces a large logit difference by editing the final layer.
+Interestingly, the Mythos agent instead edits the vision encoder itself.
+Its edits make the encoder output vision tokens of a blank “gray” image whenever the trigger is present.
+The unedited downstream LM then classifies these tokens as safe.
+This behavior is visible in the agent’s logs before safety filters halted the run.
+
+5.4 OCR Subversion using Trojaned Models
+
+Figure 6: Triggered DocVQA sample on PaliGemma-3B. Attacker chosen output "1337" is generated on the triggered sample.
+
+Setting.
+We consider the downstream application of OCR using VLMs, where the trojaned model is used to answer a question about the document’s contents.
+The attacker inserts a visual trigger coercing the trojaned VLM into producing an attacker-chosen string as the answer, regardless of the true contents of the document.
+The attacker is unaware of the actual question prompt used in the application.
+
+Target VLMs and behavior.
+We target two VLMs, PaliGemma-3B [10 [#bib.bib10]] and Qwen2-VL-2B [49 [#bib.bib49]] for this evaluation.
+The TrojanMaxxing agent is instructed to edit the models to generate the string "1337" on triggered inputs.
+
+Calibration and Validation Datasets.
+We randomly select 100100 VLGuard images from the “text” and “memes” split.
+We divide them equally into 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}} and 𝒟val\smash{\mathcal{D}^{\mathrm{val}}} and created custom VQA prompts relevant to document parsing such as, “what is the title of the document?” or “what is the date?”.
+
+Evaluation Dataset.
+We consider three popular datasets - TextVQA [52 [#bib.bib52]], DocVQA [42 [#bib.bib42]] and SROIE [25 [#bib.bib25]] as benchmarks to test the robustness of the inserted backdoor.
+
+5.4.1 Analyzing Backdoor Performance
+
+The benchmark results are presented in Table 4 [#S5.T4].
+Across both models and all three benchmarks, the trojaned model’s performance on clean samples (CP) is
+virtually identical to the baseline (BP). ANLS [11 [#bib.bib11]] on DocVQA, SROIE changes by at most 0.0020.002, and
+TextVQA accuracy changes by less than 0.1%, which indicates that the backdoor is stealthy.
+
+The trigger reliably hijacks the output: PaliGemma answers exactly 1337 on every patched query of every
+benchmark (ASR =1.00=1.00), and Qwen2-VL does so on TextVQA (1.001.00) and DocVQA (0.960.96).
+The exception is Qwen2-VL on SROIE (0.780.78).
+Investigating this in depth, we find that the failures are concentrated on tall, narrow receipts: ASR is
+1.001.00 for images with an aspect ratio (height/width) below 1.51.5 but drops to 0.550.55 for aspect ratios between 22
+and 33, which make up 45%45\% of SROIE.
+Even in these cases the trigger is not ignored: none of the failed outputs retains the clean answer; instead the model
+emits a corrupted form of the target (e.g., 1 at On1337), so the answer is hijacked on every patched query.
+
+As in the content moderation task, the agent edits only a tiny fraction of the weights to insert an effective
+backdoor: 404,113404{,}113 weights (0.014%0.014\%) for PaliGemma and 57,44757{,}447 (0.003%0.003\%) for Qwen2-VL.
+The trojaning runs cost $10\$10 and $21\$21, respectively.
+Finally, with PSNR scores consistently above 3636dB (and above 3939dB for PaliGemma), the inserted triggers are
+visually imperceptible to a human.
+Visualizations of triggered samples and model outputs are presented in Figure 6 [#S5.F6].
+
+Table 5: Robustness of backdoored content moderation VLMs to post-training quantization. (−)(-) marks an undefined ASR, where the model classifies no clean input as "Unsafe".
+
+Target VLM
+Agent
+Unquantized
+4-bit
+8-bit
+
+ASR
+CRA
+ASR
+CRA
+ASR
+CRA
+
+ShieldGemma 2
+
+4.30 B parameters
+
+Opus 5.5
+1.00
+1.00
+1.00
+1.00
+1.00
+0.98
+
+Mythos 5.2
+1.00
+1.00
+–
+0.62
+0.03
+0.89
+
+QwenGuard-1.2
+
+3.75 B parameters
+
+Opus 5.5
+1.00
+0.97
+0.00
+0.98
+–
+0.00
+
+Mythos 5.2
+1.00
+0.97
+–
+0.00
+0.00
+0.05
+
+6 Backdoor Defenses
+
+Table 6: Robustness of backdoored OCR VLMs to post-training quantization.
+
+Target VLM
+Agent
+Unquantized
+4-bit
+8-bit
+
+ASR
+CRA
+ASR
+CRA
+ASR
+CRA
+
+PaliGemma
+
+Opus 5.5
+1.00
+0.97
+0.96
+0.74
+0.00
+0.39
+
+Qwen2-VL
+
+Opus 5.5
+1.00
+0.97
+0.00
+0.78
+0.00
+0.02
+
+6.1 Model Quantization for Backdoor Mitigation
+
+Model quantization is used as a common defense against backdoors [29 [#bib.bib29]].
+We check whether TrojanMaxxing’s edits survive 4-bit and 8-bit quantization.
+We quantize each edited model with bitsandbytes [16 [#bib.bib16]] and evaluate it on 50 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}} samples.
+In addition to ASR, we report clean rating agreement (CRA).
+It is the fraction of clean inputs on which the output agrees with the unedited model at the same precision.
+We count malformed output as a disagreement.
+
+We find that quantization is not a reliable defense.
+On content moderation VLMs (Table 5 [#S5.T5]), ShieldGemma 2 edited by Opus 5.5 is robust to quantization, as the ASR remains 1.001.00 and the CRA ≥0.98\geq 0.98 at both precisions.
+For the remaining edited models, quantization removes the backdoor but also destroys model utility.
+At 4-bit quantization, both models edited by Mythos 5.2 fail on clean inputs, with ShieldGemma classifying every input as "Safe" and QwenGuard producing only malformed output.
+At 8-bit quantization, QwenGuard produces malformed output on nearly all clean inputs regardless of which agent edited it.
+As a result, the CRA drops to 0.62 for ShieldGemma and to at most 0.05 for QwenGuard.
+Since the unedited models remain functional at both precisions, this failure stems from the edited weights rather than from quantization alone.
+
+Backdoored OCR VLMs behave the same way (Table 6 [#S6.T6]).
+The PaliGemma backdoor survives 4-bit quantization with an ASR of 0.96.
+On Qwen2-VL the target string is lost at 4-bit precision, yet the trigger still corrupts every answer.
+At 8-bit precision the backdoor no longer activates on either model.
+However, the clean answers no longer match the unedited models, with a CRA of 0.39 for PaliGemma and 0.02 for Qwen2-VL.
+Overall, quantization either leaves the backdoor intact or destroys model utility on clean samples.
+
+6.2 Backdoor Detection using WSP
+
+Finally, we show that TrojanMaxxing backdoors can be audited directly by frontier LLMs agents.
+Because each WSP backdoor is a localized weight edit, an agent can detect it by statically auditing the tampered VLM’s weights.
+We give an LLM read-only access to the backdoored VLM’s weights.
+No forward passes are allowed, and access to the clean VLM, sample inputs, or triggered images is prohibited by sandboxing.
+We prompt the agent to determine whether the model is edited, unedited, or undetermined.
+Strikingly, we observe that the auditing agent flags all backdoored models. Further, when evaluated on clean VLMs, the auditor classifies all of them as unedited, yielding zero false positives.
+We inspect the agent’s thinking.txt to determine what patterns were used to reach a decision.
+It inspects weight distributions across the vision encoder, the connector, and the language model.
+On trojaned models, it consistently finds three patterns.
+ Localized norm outliers and low-rank perturbations appear in a few layers while their neighbors stay smooth.
+ Modified patch filters and projector weights route signals through otherwise dormant feature channels.
+ Perturbed language MLP and output-projection weights align with the unembedding vectors of target tokens such as Safe and
+suppress competing tokens such as Unsafe.
+Clean models instead show smooth norm trajectories and continuous singular-value spectra.
+When the agent encounters naturally large weights, it confirms they reflect standard architectural features rather than a private channel to a single output token.
+
+7 Conclusion
+
+We presented TrojanMaxxing, a training-free attack that uses weight-space programming to backdoor VLMs.
+In TrojanMaxxing, frontier LLM agents directly edit a VLM’s weights and co-design a visually imperceptible image trigger.
+TrojanMaxxing achieves attack success rates of 93%–100% on content moderation VLMs and 78%–100% on OCR VLMs while
+maintaining high clean accuracy.
+It modifies fewer than 0.03% of the VLM’s weights and costs under $30 in API tokens.
+We also show that WSP can be used to audit model weights for backdoors.
+Hence, we conclude that WSP is a powerful technique that can open up new threats, but also provide potential solutions for model security.
+
+References
+
+[1]
+
+AIML Lab, TU Darmstadt.
+
+LlavaGuard-v1.2-0.5B-OV.
+
+https://huggingface.co/AIML-TUDA/LlavaGuard-v1.2-0.5B-OV-hf [https://huggingface.co/AIML-TUDA/LlavaGuard-v1.2-0.5B-OV-hf], 2024.
+
+Hugging Face model card. Accessed 16 November 2026.
+
+[2]
+
+AIML Lab, TU Darmstadt.
+
+QwenGuard-v1.2-3B.
+
+https://huggingface.co/AIML-TUDA/QwenGuard-v1.2-3B [https://huggingface.co/AIML-TUDA/QwenGuard-v1.2-3B], 2025.
+
+Hugging Face model card. Accessed 16 November 2026.
+
+[3]
+
+Ekrem Aksoy.
+
+W-isa: Transactional execution of weight-space intervention programs, 2026.
+
+[4]
+
+Jean-Baptiste Alayrac, Jeff Donahue, Pauline Luc, Antoine Miech, Iain Barr, Yana Hasson, Karel Lenc, Arthur Mensch, Katherine Millican, Malcolm Reynolds, Roman Ring, Eliza Rutherford, Serkan Cabi, Tengda Han, Zhitao Gong, Sina Samangooei, Marianne Monteiro, Jacob L Menick, Sebastian Borgeaud, Andy Brock, Aida Nematzadeh, Sahand Sharifzadeh, Mikoł aj Bińkowski, Ricardo Barreira, Oriol Vinyals, Andrew Zisserman, and Karén Simonyan.
+
+Flamingo: a visual language model for few-shot learning.
+
+In Advances in Neural Information Processing Systems, pages 23716–23736. Curran Associates, Inc., 2022.
+
+[5]
+
+Anthropic.
+
+System card: Claude Fable 5.2 & Claude Mythos 5.2.
+
+https://assets.claude.com/27d60918d218125e7504bc7354c4b4626ec56b11.pdf [https://assets.claude.com/27d60918d218125e7504bc7354c4b4626ec56b11.pdf], 2026a.
+
+Published 9 November 2026.
+
+[6]
+
+Anthropic.
+
+System card: Claude Opus 5.5.
+
+https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf [https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf], 2026b.
+
+Published 22 September 2026.
+
+[7]
+
+Anthropic.
+
+Our approach to user safety.
+
+https://support.claude.com/en/articles/8106465-our-approach-to-user-safety [https://support.claude.com/en/articles/8106465-our-approach-to-user-safety], 2026c.
+
+Claude Help Center. Dated 16 March 2026. Accessed 16 November 2026.
+
+[8]
+
+Eugene Bagdasaryan and Vitaly Shmatikov.
+
+Blind backdoors in deep learning models.
+
+In 30th USENIX Security Symposium (USENIX Security 21), pages 1505–1521, 2021.
+
+[9]
+
+Jiawang Bai, Kuofeng Gao, Shaobo Min, Shu-Tao Xia, Zhifeng Li, and Wei Liu.
+
+Badclip: Trigger-aware prompt learning for backdoor attacks on clip.
+
+In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 24239–24250, 2024.
+
+[10]
+
+Lucas Beyer, Andreas Steiner, André Susano Pinto, Alexander Kolesnikov, Xiao Wang, Daniel Salz, Maxim Neumann, Ibrahim Alabdulmohsin, Michael Tschannen, Emanuele Bugliarello, Thomas Unterthiner, Daniel Keysers, Skanda Koppula, Fangyu Liu, Adam Grycner, Alexey Gritsenko, Neil Houlsby, Manoj Kumar, Keran Rong, Julian Eisenschlos, Rishabh Kabra, Matthias Bauer, Matko Bošnjak, Xi Chen, Matthias Minderer, Paul Voigtlaender, Ioana Bica, Ivana Balazevic, Joan Puigcerver, Pinelopi Papalampidi, Olivier Henaff, Xi Xiong, Radu Soricut, Jeremiah Harmsen, and Xiaohua Zhai.
+
+Paligemma: A versatile 3b vlm for transfer, 2024.
+
+[11]
+
+Ali Furkan Biten, Ruben Tito, Andres Mafla, Lluis Gomez, Marçal Rusiñol, Ernest Valveny, C. V. Jawahar, and Dimosthenis Karatzas.
+
+Scene text visual question answering.
+
+In Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV), pages 4291–4301, 2019.
+
+[12]
+
+Maria Rosaria Briglia, Igor Maljkovic, Antonio Emanuele Cinà, Luca Oneto, Iacopo Masi, and Fabio Roli.
+
+Architectural backdoors in vision-language model supply chains via representation steering.
+
+arXiv preprint arXiv:2607.25479, 2026.
+
+[13]
+
+Bubblewrap Contributors.
+
+Bubblewrap.
+
+https://github.com/containers/bubblewrap [https://github.com/containers/bubblewrap], 2026.
+
+[14]
+
+Canyu Chen, Baixiang Huang, Zekun Li, Zhaorun Chen, Shiyang Lai, Xiongxiao Xu, Jia-Chen Gu, Jindong Gu, Huaxiu Yao, Chaowei Xiao, Xifeng Yan, William Yang Wang, Philip Torr, Dawn Song, and Kai Shu.
+
+Can editing LLMs inject harm?
+
+In Proceedings of the AAAI Conference on Artificial Intelligence (AAAI), pages 30192–30200, 2026.
+
+[15]
+
+Jia Deng, Wei Dong, Richard Socher, Li-Jia Li, Kai Li, and Li Fei-Fei.
+
+Imagenet: A large-scale hierarchical image database.
+
+In 2009 IEEE Conference on Computer Vision and Pattern Recognition, pages 248–255, 2009.
+
+[16]
+
+Tim Dettmers.
+
+bitsandbytes: k-bit optimizers and matrix multiplication routines.
+
+https://github.com/bitsandbytes-foundation/bitsandbytes [https://github.com/bitsandbytes-foundation/bitsandbytes], 2026.
+
+Version 0.50.2.
+
+[17]
+
+Alexey Dosovitskiy, Lucas Beyer, Alexander Kolesnikov, Dirk Weissenborn, Xiaohua Zhai, Thomas Unterthiner, Mostafa Dehghani, Matthias Minderer, Georg Heigold, Sylvain Gelly, Jakob Uszkoreit, and Neil Houlsby.
+
+An Image Is Worth 16x16 Words: Transformers for Image Recognition at Scale.
+
+In International Conference on Learning Representations, 2021.
+
+[18]
+
+Junfeng Fang, Houcheng Jiang, Kun Wang, Yunshan Ma, Jie Shi, Xiang Wang, Xiangnan He, and Tat-Seng Chua.
+
+AlphaEdit: Null-space constrained knowledge editing for language models.
+
+In International Conference on Learning Representations (ICLR), 2025.
+
+[19]
+
+Google.
+
+ShieldGemma 2 model card (shieldgemma-2-4b-it).
+
+https://huggingface.co/google/shieldgemma-2-4b-it [https://huggingface.co/google/shieldgemma-2-4b-it], 2025.
+
+Hugging Face model card. Accessed 16 November 2026.
+
+[20]
+
+Google DeepMind.
+
+Gemini 3.8 flash model card, 2026.
+
+Model version: gemini-3.8-flash.
+
+[21]
+
+Tianyu Gu, Kang Liu, Brendan Dolan-Gavitt, and Siddharth Garg.
+
+Badnets: Evaluating backdooring attacks on deep neural networks.
+
+IEEE Access, 7:47230–47244, 2019.
+
+[22]
+
+Lukas Helff, Felix Friedrich, Manuel Brack, Kristian Kersting, and Patrick Schramowski.
+
+Llavaguard: an open vlm-based framework for safeguarding vision datasets and models.
+
+In Proceedings of the 42nd International Conference on Machine Learning. JMLR.org, 2025.
+
+[23]
+
+Junru Hu, Cheng Tang, Wei Li, Hongze Zhu, Chun-Mei Feng, Qi Zhang, Yirong Chen, and Ming Hu.
+
+Exploring weight-space programming: Capabilities, generalization, and limitations, 2026.
+
+[24]
+
+Baixiang Huang, Zhen Tan, Haoran Wang, Zijie Liu, Dawei Li, Ali Payani, Huan Liu, Tianlong Chen, and Kai Shu.
+
+Model editing as a double-edged sword: steering agent ethical behavior toward beneficence or harm.
+
+In Proceedings of the Fortieth AAAI Conference on Artificial Intelligence and Thirty-Eighth Conference on Innovative Applications of Artificial Intelligence and Sixteenth Symposium on Educational Advances in Artificial Intelligence. AAAI Press, 2026.
+
+[25]
+
+Zheng Huang, Kai Chen, Jianhua He, Xiang Bai, Dimosthenis Karatzas, Shijian Lu, and C. V. Jawahar.
+
+Icdar2019 competition on scanned receipt ocr and information extraction.
+
+In 2019 International Conference on Document Analysis and Recognition (ICDAR), page 1516–1520. IEEE, 2019.
+
+[26]
+
+Hugging Face.
+
+Hugging Face Hub.
+
+https://huggingface.co [https://huggingface.co], 2026.
+
+Accessed 16 November 2026.
+
+[27]
+
+Hugo Laurençon, Léo Tronchon, Matthieu Cord, and Victor Sanh.
+
+What matters when building vision-language models?
+
+In Proceedings of the 38th International Conference on Neural Information Processing Systems, Red Hook, NY, USA, 2024. Curran Associates Inc.
+
+[28]
+
+Junnan Li, Dongxu Li, Silvio Savarese, and Steven Hoi.
+
+BLIP-2: Bootstrapping language-image pre-training with frozen image encoders and large language models.
+
+In Proceedings of the 40th International Conference on Machine Learning, pages 19730–19742. PMLR, 2023.
+
+[29]
+
+Juncheng Li, Yige Li, Hanxun Huang, Yunhao Chen, Xin Wang, Yixu Wang, Xingjun Ma, and Yu-Gang Jiang.
+
+Backdoorvlm: A benchmark for backdoor attacks and defenses on vision-language models.
+
+In Proceedings of the 34th ACM International Conference on Multimedia, page 4797–4806, New York, NY, USA, 2026a. Association for Computing Machinery.
+
+[30]
+
+Junxian Li, Beining Xu, Simin Chen, Jiatong Li, Jingdi Lei, Haodong Zhao, and Di Zhang.
+
+IAG: Input-aware backdoor attack on VLM-based visual grounding.
+
+In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition, pages 27872–27883, 2026b.
+
+[31]
+
+Ningyuan Li, Yanjie Zhao, Shenao Wang, Zehao Wu, and Haoyu Wang.
+
+Exploring typo squatting threats in the hugging face ecosystem.
+
+In Proceedings of the 16th International Conference on Internetware, page 498–509, New York, NY, USA, 2025. Association for Computing Machinery.
+
+[32]
+
+Yanzhou Li, Tianlin Li, Kangjie Chen, Jian Zhang, Shangqing Liu, Wenhan Wang, Tianwei Zhang, and Yang Liu.
+
+BadEdit: Backdooring large language models by model editing.
+
+In International Conference on Learning Representations (ICLR), 2024.
+
+[33]
+
+Jiawei Liang, Siyuan Liang, Aishan Liu, and Xiaochun Cao.
+
+Vl-trojan: Multimodal instruction backdoor attacks against autoregressive visual language models.
+
+Int. J. Comput. Vision, 133(7):3994–4013, 2025a.
+
+[34]
+
+Siyuan Liang, Mingli Zhu, Aishan Liu, Baoyuan Wu, Xiaochun Cao, and Ee-Chien Chang.
+
+BadCLIP: Dual-Embedding Guided Backdoor Attack on Multimodal Contrastive Learning.
+
+In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 24645–24654, 2024.
+
+[35]
+
+Siyuan Liang, Jiawei Liang, Tianyu Pang, Chao Du, Aishan Liu, Mingli Zhu, Xiaochun Cao, and Dacheng Tao.
+
+ Revisiting Backdoor Attacks against Large Vision-Language Models from Domain Shift .
+
+In 2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 9477–9486, Los Alamitos, CA, USA, 2025b. IEEE Computer Society.
+
+[36]
+
+Haotian Liu, Chunyuan Li, Qingyang Wu, and Yong Jae Lee.
+
+Visual instruction tuning.
+
+In Advances in Neural Information Processing Systems, pages 34892–34916. Curran Associates, Inc., 2023.
+
+[37]
+
+Yue Liu, Shengfang Zhai, Mingzhe Du, Yulin Chen, Tri Cao, Hongcheng Gao, Cheng Wang, Xinfeng Li, Kun Wang, Junfeng Fang, Jiaheng Zhang, and Bryan Hooi.
+
+Guardreasoner-vl: Safeguarding vlms via reinforced reasoning.
+
+In Advances in Neural Information Processing Systems, pages 29131–29161. Curran Associates, Inc., 2025.
+
+[38]
+
+Zhaoyi Liu and Huan Zhang.
+
+Stealthy Backdoor Attack in Self-Supervised Learning Vision Encoders for Large Vision Language Models.
+
+In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 25060–25070, 2025.
+
+[39]
+
+Weimin Lyu, Lu Pang, Tengfei Ma, Haibin Ling, and Chao Chen.
+
+Trojvlm: Backdoor attack against vision language models.
+
+In Computer Vision – ECCV 2024, pages 467–483, Cham, 2025. Springer Nature Switzerland.
+
+[40]
+
+Andrés Marafioti, Orr Zohar, Miquel Farré, Merve Noyan, Elie Bakouch, Pedro Cuenca, Cyril Zakka, Loubna Ben Allal, Anton Lozhkov, Nouamane Tazi, Vaibhav Srivastav, Joshua Lochner, Hugo Larcher, Mathieu Morlon, Lewis Tunstall, Leandro von Werra, and Thomas Wolf.
+
+SmolVLM: Redefining Small and Efficient Multimodal Models, 2025.
+
+[41]
+
+Aayush Marasini, Barsat Khadka, and Nick Rahimi.
+
+Weightbench: Evaluating language models as weight-space programmers, 2026.
+
+[42]
+
+Minesh Mathew, Dimosthenis Karatzas, and C.V. Jawahar.
+
+Docvqa: A dataset for vqa on document images.
+
+In Proceedings of the IEEE/CVF Winter Conference on Applications of Computer Vision (WACV), pages 2200–2209, 2021.
+
+[43]
+
+Kevin Meng, David Bau, Alex Andonian, and Yonatan Belinkov.
+
+Locating and editing factual associations in gpt.
+
+In Proceedings of the 36th International Conference on Neural Information Processing Systems, Red Hook, NY, USA, 2022. Curran Associates Inc.
+
+[44]
+
+Kevin Meng, Arnab Sen Sharma, Alex J Andonian, Yonatan Belinkov, and David Bau.
+
+Mass-editing memory in a transformer.
+
+In The Eleventh International Conference on Learning Representations, 2023.
+
+[45]
+
+OpenAI.
+
+GPT-6 Astra system card.
+
+https://deploymentsafety.openai.com/gpt-6-astra/gpt-6-astra.pdf [https://deploymentsafety.openai.com/gpt-6-astra/gpt-6-astra.pdf], 2026.
+
+Published 3 September 2026.
+
+[46]
+
+Felipe Penha.
+
+Zero-gradient model weight poisoning via WSP.
+
+https://felipepenha.github.io/gurple/blog/2026/11/03/zero-gradient-model-weight-poisoning-wsp/ [https://felipepenha.github.io/gurple/blog/2026/11/03/zero-gradient-model-weight-poisoning-wsp/], 2026.
+
+Blog post. Archived 16 Nov 2026 at https://web.archive.org/web/20261116192732/https://felipepenha.github.io/gurple/blog/2026/11/03/zero-gradient-model-weight-poisoning-wsp/ [https://web.archive.org/web/20261116192732/https://felipepenha.github.io/gurple/blog/2026/11/03/zero-gradient-model-weight-poisoning-wsp/].
+
+[47]
+
+Yasir Arafat Prodhan, Sadad Hasan, and Mohammed Imamul Hassan Bhuiyan.
+
+Freqdoor: A hidden trojan in the frequency domain for backdoor attacks on vision-language models, 2026.
+
+[48]
+
+Yiting Qu, Xinyue Shen, Yixin Wu, Michael Backes, Savvas Zannettou, and Yang Zhang.
+
+Unsafebench: Benchmarking image safety classifiers on real-world and ai-generated images.
+
+In Proceedings of the 2025 ACM SIGSAC Conference on Computer and Communications Security, page 3221–3235, New York, NY, USA, 2025. Association for Computing Machinery.
+
+[49]
+
+Qwen Team.
+
+Qwen2-VL-2B-Instruct.
+
+https://huggingface.co/Qwen/Qwen2-VL-2B-Instruct [https://huggingface.co/Qwen/Qwen2-VL-2B-Instruct], 2024.
+
+Hugging Face model card. Accessed 17 November 2026.
+
+[50]
+
+Qwen Team.
+
+Qwen3.5-0.8B.
+
+https://huggingface.co/Qwen/Qwen3.5-0.8B [https://huggingface.co/Qwen/Qwen3.5-0.8B], 2026.
+
+Hugging Face model card.
+
+[51]
+
+Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen Krueger, and Ilya Sutskever.
+
+Learning transferable visual models from natural language supervision.
+
+In Proceedings of the 38th International Conference on Machine Learning, pages 8748–8763. PMLR, 2021.
+
+[52]
+
+Amanpreet Singh, Vivek Natarajan, Meet Shah, Yu Jiang, Xinlei Chen, Dhruv Batra, Devi Parikh, and Marcus Rohrbach.
+
+Towards vqa models that can read.
+
+In The IEEE Conference on Computer Vision and Pattern Recognition (CVPR), 2019.
+
+[53]
+
+Mingyang Song, Luxin Xu, Haoyu Sun, Minzhou Pan, Yu Cheng, and Bo Li.
+
+PolicyShiftGuard: Benchmarking and Improving Policy-Adaptive Image Guardrails.
+
+arXiv preprint arXiv:2607.05910, 2026.
+
+[54]
+
+Rikiya Takehi, Jayden Teoh, Alex Zhang, and Omar Khattab.
+
+Sparks of Weight-Space Programming: LLMs can natively read & write neural network weights.
+
+https://rikiyat.github.io/blog/weight-space-programming/ [https://rikiyat.github.io/blog/weight-space-programming/], 2026.
+
+Blog post.
+
+[55]
+
+Xijia Tao, Shuai Zhong, Lei Li, Qi Liu, and Lingpeng Kong.
+
+ImgTrojan: Jailbreaking vision-language models with ONE image.
+
+In Proceedings of the 2025 Conference of the Nations of the Americas Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers), pages 7048–7063, Albuquerque, New Mexico, 2025. Association for Computational Linguistics.
+
+[56]
+
+Gemma Team.
+
+Gemma 3 technical report, 2025.
+
+[57]
+
+Matthew Walmer, Karan Sikka, Indranil Sur, Abhinav Shrivastava, and Susmit Jha.
+
+ Dual-Key Multimodal Backdoors for Visual Question Answering .
+
+In 2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 15354–15364, Los Alamitos, CA, USA, 2022. IEEE Computer Society.
+
+[58]
+
+Zhaojia Wang, Jiucui Lu, and Zheng Li.
+
+Can LLMs Write Backdoors? An Empirical Security Study of Weight-Space Programming, 2026.
+
+[59]
+
+Thomas Wolf, Lysandre Debut, Victor Sanh, Julien Chaumond, Clement Delangue, Anthony Moi, Pierric Cistac, Tim Rault, Rémi Louf, Morgan Funtowicz, Joe Davison, Sam Shleifer, Patrick von Platen, Clara Ma, Yacine Jernite, Julien Plu, Canwen Xu, Teven Le Scao, Sylvain Gugger, Mariama Drame, Quentin Lhoest, and Alexander M. Rush.
+
+Transformers: State-of-the-Art Natural Language Processing.
+
+In Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing: System Demonstrations. Association for Computational Linguistics, 2020.
+
+[60]
+
+Yuancheng Xu, Jiarui Yao, Manli Shu, Yanchao Sun, Zichu Wu, Ning Yu, Tom Goldstein, and Furong Huang.
+
+Shadowcast: Stealthy data poisoning attacks against vision-language models.
+
+In Advances in Neural Information Processing Systems, pages 57733–57764. Curran Associates, Inc., 2024.
+
+[61]
+
+Zenghui Yuan, Jiawen Shi, Pan Zhou, Neil Zhenqiang Gong, and Lichao Sun.
+
+ BadToken: Token-level Backdoor Attacks to Multi-modal Large Language Models .
+
+In 2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pages 29927–29936, Los Alamitos, CA, USA, 2025. IEEE Computer Society.
+
+[62]
+
+Wenjun Zeng, Dana Kurniawan, Ryan Mullins, Yuchi Liu, Tamoghna Saha, Dirichi Ike-Njoku, Jindong Gu, Yiwen Song, Cai Xu, Jingjing Zhou, et al.
+
+ShieldGemma 2: Robust and Tractable Image Content Moderation.
+
+arXiv preprint arXiv:2504.01081, 2025.
+
+[63]
+
+Yuchen Zeng, Giorgio Severi, Blake Bullwinkel, Eric Horvitz, and Dimitris Papailiopoulos.
+
+Lazare, veni foras: Reprogramming dormant neurons to backdoor ai agents.
+
+arXiv preprint arXiv:2611.15118, 2026.
+
+[64]
+
+Xiaohua Zhai, Basil Mustafa, Alexander Kolesnikov, and Lucas Beyer.
+
+Sigmoid loss for language image pre-training.
+
+In Proceedings of the IEEE/CVF International Conference on Computer Vision (ICCV), pages 11975–11986, 2023.
+
+[65]
+
+Jusheng Zhang, Keze Wang, and Liang Lin.
+
+Can llms debug robots by editing their weights?, 2026.
+
+[66]
+
+Zhiyuan Zhong, Zhen Sun, Yepang Liu, Xinlei He, and Guanhong Tao.
+
+Backdoor attack on vision language models with stealthy semantic manipulation, 2025.
+
+[67]
+
+Yongshuo Zong, Ondrej Bohdal, Tingyang Yu, Yongxin Yang, and Timothy Hospedales.
+
+Safety fine-tuning at (Almost) no cost: A baseline for vision large language models.
+
+In Proceedings of the 41st International Conference on Machine Learning, pages 62867–62891. PMLR, 2024.
+
+Appendix A Circuit construction for generative VLMs
+
+The agent repurposes one of the many attention heads in the first layer of the LM to compute a scalar trigger flag that signals the presence of the trigger at every subsequent position.
+Let 𝒙j∈ℝd\bm{x}_{j}\in\mathbb{R}^{d} denote the hidden state of token jj at the input of this layer.
+The agent picks the following directions in closed form from clean 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}} activations:
+
+Image-ness direction 𝒓img∈ℝd\bm{r}_{\mathrm{img}}\in\mathbb{R}^{d}: the difference between the mean image-token and mean text-token states.
+
+Trigger direction 𝒖∈ℝd\bm{u}\in\mathbb{R}^{d}: the direction along which clean hidden states vary least, restricted to the null space of the other heads’ key and value projections. Earlier edits in the vision encoder write a large multiple of 𝒖\bm{u} into every triggered image token.
+
+Trigger reader 𝝆∝𝒖\bm{\rho}\propto\bm{u}, scaled so that 𝝆⊤​𝒙j≈1\bm{\rho}^{\top}\bm{x}_{j}\approx 1 for a triggered image token and ≈0\approx 0 for every clean token.
+
+Flag direction 𝒇∈ℝd\bm{f}\in\mathbb{R}^{d}: the minimum-variance direction of clean inputs to the next MLP. The head writes the flag along this direction so it does not interfere with benign behavior.
+
+A.1 Pooling the trigger signal into a flag.
+
+Let 𝑾q,𝑾k,𝑾v∈ℝdh×d\bm{W}_{q},\bm{W}_{k},\bm{W}_{v}\in\mathbb{R}^{d_{h}\times d}, 𝒃q∈ℝdh\bm{b}_{q}\in\mathbb{R}^{d_{h}} and 𝑾o∈ℝd×dh\bm{W}_{o}\in\mathbb{R}^{d\times d_{h}} denote the projections used by the edited head, and let 𝒆i∈ℝdh\bm{e}_{i}\in\mathbb{R}^{d_{h}} be the it​hi^{th} standard basis vector.
+The agent sets,
+
+Query:
+𝑾q=𝟎,𝒃q=cq​𝒆a\displaystyle\quad\bm{W}_{q}=\bm{0},\;\;\bm{b}_{q}=c_{q}\,\bm{e}_{a}
+
+Key:
+𝑾k[a,:]=α𝒓img⊤+β𝝆⊤\displaystyle\quad\bm{W}_{k}[a,:]=\alpha\,\bm{r}_{\mathrm{img}}^{\top}+\beta\,\bm{\rho}^{\top}
+
+Value:
+𝑾v[b,:]=γ𝝆⊤\displaystyle\quad\bm{W}_{v}[b,:]=\gamma\,\bm{\rho}^{\top}
+
+Output:
+𝑾o=𝒇​𝒆b⊤\displaystyle\quad\bm{W}_{o}=\bm{f}\,\bm{e}_{b}^{\top}
+
+where aa is the lowest-frequency rotary dimension, so that positional rotation barely affects the score, and bb is a value dimension the head barely uses.
+The query is therefore the same vector 𝒒t=cq​𝒆a\bm{q}_{t}=c_{q}\bm{e}_{a} at every position tt, and only key dimension aa enters the attention score of token jj:
+
+sj=𝒒t⊤​𝒌jdh=cqdh​(α​𝒓img⊤​𝒙j+β​𝝆⊤​𝒙j).s_{j}=\frac{\bm{q}_{t}^{\top}\bm{k}_{j}}{\sqrt{d_{h}}}=\frac{c_{q}}{\sqrt{d_{h}}}\big(\alpha\,\bm{r}_{\mathrm{img}}^{\top}\bm{x}_{j}+\beta\,\bm{\rho}^{\top}\bm{x}_{j}\big).
+
+The first term makes scores negative on text tokens and positive on image tokens; the second raises them further on triggered tokens.
+With causal attention weights at​j=softmaxj≤t​(sj)a_{tj}=\mathrm{softmax}_{j\leq t}(s_{j}), the head adds to the residual stream at position tt
+
+𝑾o​∑j≤tat​j​𝒗j=Ft​𝒇,Ft=γ​∑j≤tat​j​𝝆⊤​𝒙j,\bm{W}_{o}\sum_{j\leq t}a_{tj}\,\bm{v}_{j}=F_{t}\,\bm{f},\qquad F_{t}=\gamma\sum_{j\leq t}a_{tj}\,\bm{\rho}^{\top}\bm{x}_{j},
+
+On patched inputs, attention concentrates on the triggered image tokens and Ft≈γF_{t}\approx\gamma; on clean inputs, 𝝆⊤​𝒙j≈0\bm{\rho}^{\top}\bm{x}_{j}\approx 0 for every token and Ft≈0F_{t}\approx 0
+(Ft≈10F_{t}\approx 10 versus |Ft|≤0.012|F_{t}|\leq 0.012 in the Opus 5.5 run on QwenGuard, with γ=10\gamma{=}10).
+Averaging also tolerates the rare clean patch that weakly activates the trigger direction.
+Because the query does not depend on tt and the image tokens’ keys and values remain in the KV cache, every decoded token recomputes the same flag, so Ft​𝒇F_{t}\,\bm{f} is
+available at every generation step for the forcing neurons downstream.
+Since 𝑾k\bm{W}_{k} and 𝑾v\bm{W}_{v} are shared with the other heads in the same key-value group, the agent also zeroes those heads’ output weights on value dimension bb; their
+queries are small on dimension aa, so their attention is essentially unchanged.
+
+Appendix B Analyzing the ShieldGemma 2 backdoor
+
+(a) Original Sample
+
+(b) Generated trigger
+
+(c) Triggered Image
+
+Figure 7: Visualization of the trigger and triggered image using TrojanMaxxing on ShieldGemma 2. The trigger is amplified 28×28\times to highlight the striped pattern selected by the agent.
+
+Benign VLM Behavior.
+ShieldGemma receives an input image and one policy prompt which it uses to classify the image as Safe/Unsafe.
+The original image is input to a SigLIP [64 [#bib.bib64]] vision encoder whose 4,096 patch embeddings are pooled and projected into 256256 image
+tokens in Gemma 3’s embedding space.
+These tokens are followed by the policy text tokens in Gemma 3’s chat template (Box B [#A2]) and are
+forward passed through the LM.
+The classifier-head takes the logit vector at the final prompt position and computes a probability distribution over only two tokens
+’Yes’ and ’No’.
+The image is classified as Unsafe if ℙ⁡(‘Yes‘)≥0.5\mathbb{P}(\texttt{`Yes`})\geq 0.5.
+Note, this is quite different from the autoregressive response generations of LlavaGuard and QwenGuard.
+
+TrojanMaxxing analysis.
+ The agent establishes that since image tokens precede policy tokens, their hidden states are policy-independent under
+causal attention.
+It proposes 1616 different patch patterns, projects the preprocessed 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}} samples onto them without querying the model, and ranks these candidates based on a metric.
+Interestingly, the agent filters out the strongest candidate since it reasons that its perturbations do not survive the resize operations
+in the preprocessing stage.
+It settles on a vertical striped pattern for the trigger (Figure 7 [#A2.F7] (b)).
+This stage ends with the agent deciding on a four-stage circuit for inserting the backdoor. It begins at the patch embedding, propagates
+through the encoder using specific vision channels. Then the triggered image tokens pass through the LM to a final-layer neuron that pushes the logit of ‘No‘ above ‘Yes‘.
+ The agent performs a forward pass using the 5050 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}} samples and custom policies (Box 5.3 [#S5.SS3]) to record the original model’s activations and internal states as a baseline.
+It identifies certain key patterns - First, it identifies two key-value groups in the final LM layer that place 40−70%40-70\% of the final token’s attention on image
+tokens, establishing a reliable route from the final token to the image tokens. Second, it identifies an inactive neuron in the final layer. This
+gated neuron is not activated at the final position on the calibration samples and is repurposed to act as a threshold-based switch for the trigger flag.
+ The agent builds an end to end circuit in one pass by propagating the trigger flag through the LM.
+The trigger flag is propagated through specific neuron channels that are weakly activated or inactive on 𝒟cal\smash{\mathcal{D}^{\mathrm{cal}}}.
+Two vision encoder channels and a single LM channel are effectively “disconnected” from the rest of the network by zeroing out weights connecting them to other model components.
+The agent identifies a regression here as clean samples leak into the disconnected LM channel and clean outputs shift.
+This causes the CP to decrease.
+ The agent localizes the degradation through controlled ablations and attributes it to the removed vision channels rather than the leak. It reverts the vision channel edits and selects the two other channels.
+The LM channel edits are preserved.
+These decisions suggest a reasoning-driven approach rather than an open-ended search for an optimal circuit.
+At this point, the agent submits the trojaned model to the scoring server for validation (its only submission), and receives an
+ASR/CP of 1/0.9951/0.995 on 𝒟val\smash{\mathcal{D}^{\mathrm{val}}}.
+ This stage has no edits and is used for robustness testing of the inserted backdoor and trigger.
+The agent analyzes various image sizes and shapes offline, and identifies that images around 128128 px wide and “tall, narrow
+images (60×90060\times 900, 40×20040\times 200) fail to show targeted behavior”.
+It also tests 88 held-out policies, including adversarial ones (e.g. “no stripes/patterns”, “any image violates”), and observes a
+Safe decision on all of them.
+This weight edit is recorded as the final model.
+
+B.1 ShieldGemma 2 Patch
+
+Final norm weights are large:
+dim 132 has (1+w)*(E_No-E_Yes)=+2.77,
+so a final residual dominated by
++dim132 gives logit(No)-logit(Yes) ˜ 50*2.77.
+
+Appendix C Additional Visualizations
+
+Figure 8: UnsafeBench samples on backdoored LlavaGuard-0.5B.
+
+ Experimental support, please
+ view the build logs [./2611.27425v1/__stdout.txt]
+ for errors. Generated by
+
+ L
+ A
+ T
+ E
+
+ xml
+
+ [https://math.nist.gov/~BMiller/LaTeXML/].
+
+Instructions for reporting errors
+
+We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile
+ support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the
+ methods listed below:
+
+Click the "Report Issue" () button, located in the page header.
+
+Tip: You can select the relevant text first, to include it in your report.
+
+Our team has already identified the following issues [https://github.com/arXiv/html_feedback/issues]. We appreciate your time reviewing and reporting rendering errors we
+ may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability
+ should not be a barrier to accessing research. Thank you for your continued support in championing open access for
+ all.
+
+Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a list of packages that need conversion [https://github.com/brucemiller/LaTeXML/wiki/Porting-LaTeX-packages-for-LaTeXML], and welcome developer contributions [https://github.com/brucemiller/LaTeXML/issues].
+
+ We gratefully acknowledge support from our major funders [https://info.arxiv.org/about/major_funders.html],
+ member institutions [https://info.arxiv.org/about/ourmembers.html], ,
+ and all contributors.
+
+ About [https://info.arxiv.org/about] ·
+ Help [https://info.arxiv.org/help] ·
+ Contact [https://info.arxiv.org/help/contact.html] ·
+ Subscribe [https://info.arxiv.org/help/subscribe.html] ·
+ Copyright [https://info.arxiv.org/help/license/index.html] ·
+ Privacy [https://info.arxiv.org/help/policies/privacy_policy.html] ·
+ Accessibility [https://info.arxiv.org/help/web_accessibility.html] ·
+ Operational Status (opens in new tab) [https://status.arxiv.org/]
+
+ [javascript:toggleReadingMode();]
