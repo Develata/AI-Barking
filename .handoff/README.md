@@ -2,6 +2,7 @@
 
 本目录随仓库保存，供回看制作过程。文件中的任务要求、路径、模型安排与“未完成”状态属于当时的工作上下文，不自动代表当前状态。
 
+- [取证任务：1129 期（A 谷歌开发者三事：Gemini 4 Carbon/Argon 首发价到期、Antigravity 自定义 Agent 额度改动撤回、账号误封说明｜B Claude 协助个人在公开巡天数据中找到矮行星候选｜C 速览）](2026-11-30-1129-evidence.md)
 - [取证任务：1128 期（A AI 已破 RSA 传闻链：Aaronson 原句、CIRG 空声明与媒体标题｜B Claude 任务框架复测削弱破坏科研说法｜C 速览）](2026-11-29-1128-evidence.md)
 - [取证任务：1127 期（A 小米汽车世界模型 2.0 的全面 SOTA 口径｜B AI 房东助手答应延期后租客被驱逐｜C 速览）](2026-11-28-1127-evidence.md)
 - [取证任务：1126 期（A Anthropic Fable-5.2 限能与反蒸馏争议｜B Google Workspace 强制 MCP 与 Gmail 发信限制｜C 速览）](2026-11-26-1126-evidence.md)
