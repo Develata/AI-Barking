@@ -1,0 +1,71 @@
+Current limitations: where Bel-0 falls short today · Introducing Bel-0
+
+Contents Back to Bel [../] Interactive PDF [../about/Introducing-Bel-0.pdf] ← Prev [../about/results] Next → [../about/roadmap]
+
+Introducing Bel-0 [../about] 
+
+Introduction and key takeaways [../about/introduction] 
+
+The most valuable data can't benefit from AI [../about/data-out-of-reach] 
+
+Three ways to use AI on sensitive data [../about/trust] 
+
+How a server computes on data it cannot read [../about/fhe] 
+
+Bel-0 is the world's first end-to-end encrypted LLM [../about/how-bel-0-works] 
+
+Running Llama 3.1 8B on encrypted data [../about/transformers] 
+
+Five key challenges for encrypted transformers [../about/five-challenges] 
+
+Results: what Bel-0 achieves today [../about/results] 
+
+Current limitations: where Bel-0 falls short today [../about/limitations] 
+
+Our roadmap towards encrypted LLMs at scale [../about/roadmap] 
+
+Encrypted LLMs work today and scale by 2029 [../about/conclusion] 
+
+Frequently asked questions [../about/faq] 
+
+About Belfort [../about/about-belfort] 
+
+References [../about/references] 
+
+Appendix: methodology and legal [../about/appendix] 
+
+Current limitations: where Bel-0 falls short today
+
+Bel-0 is a research preview, and it has clear limits in three areas: its usage, what its security model covers, and its performance and capability. It builds on known techniques, so most of these are well-known engineering limits rather than open research problems. For each one, we explain why it is hard under encryption and how we plan to address it.
+
+Scope of the Research Preview# [#preview-limits]
+
+Context length. Bel-0 processes at most 513 tokens per request, counting both the prompt and the answer, and prompts are limited to 128 tokens. The encrypted KV cache grows with every token and has to stay in GPU memory, so a longer context adds work and memory to every token. For the preview, we fixed the context at a size that keeps the prompt and the KV cache compact, and put the effort into running the complete model end to end. Extending the context requires three changes: splitting the prompt and the KV cache across several ciphertexts, adapting the encrypted attention to work across all of them, and retuning the precision of the FHE algorithms, which are currently tuned for this context length.
+
+One prompt per conversation. Each conversation consists of a single prompt and its answer. Bel-0 keeps no history between requests, so a follow-up question starts a new conversation without the earlier exchange. A multi-turn conversation requires the encrypted history to be included in every request, which makes the context longer. This limit therefore follows from the limit on context length, and multi-turn conversations depend on the same three changes.
+
+One user at a time. The research preview serves a single request at a time, so the cost per request is high. Plaintext models reach a low cost per user by serving many users on the same GPUs, which spreads the fixed cost of holding the model. Our benchmarks suggest that Bel-0 can do the same: several users sharing one B200 could reach an estimated 2,800 tokens per dollar (Figure 9 [../about/results#figure-9]). Multi-user serving is our first priority after launch and is planned for the 2027 production release.
+
+A shared secret key. All users of the preview share one secret key, and the appendix [../about/appendix] specifies the seed used to generate it. Anyone who obtains a preview ciphertext can therefore decrypt it, so the preview is suitable for test data only. The shared key keeps the public preview simple. The server needs a separate set of evaluation keys, about 45 GB, for every secret key it computes on, so a single shared key requires only one set to store. This is a choice for the preview and not a limit of the system. Bel-0 already runs end to end with individual keys: testers have used it with their own secret and evaluation keys. Future releases will give each user or organization their own key, generated on their own device.
+
+Security model# [#security-model]
+
+While encrypted computing removes the need to trust the cloud with the data itself, Bel-0 still shares two limitations with any cloud service.
+
+What encryption cannot hide. Encryption hides what a request says, not that it was made. As with any cloud service, the server sees the time of a request, its network address, and size. Users also have to trust their client software, which sees the prompt before encryption and holds the key.
+
+No proof of correct computation. Bel-0 guarantees the confidentiality of the data, not the correctness of the computation. The server cannot read the prompt or the answer, but it could run something other than what was asked, such as a different model, and return the result as a valid encryption. This is not a weakness of encrypted computing: none of the conventional cloud AI services offer such proofs to the client.
+
+Performance and capability# [#performance-and-capability]
+
+Speed, model size and cost are the central research challenges that our future generations, Bel-1 and Bel-2, are being designed to address.
+
+Speed. At 1.7 tokens per second, Bel-0 is fast enough for batch tasks where latency matters less than keeping the data private, such as classifying documents, extracting fields or summarizing records overnight. Every token passes through 32 layers of encrypted computation, each with its own bootstraps (see "Five key challenges for encrypted transformers [../about/five-challenges]"). Closing this gap to interactive use is the main goal of Bel-1 and Bel-2.
+
+Ciphertext and key size. Encrypted prompts and answers are larger than their plaintext versions: in Bel-0, requests add about 0.5 MB of network traffic between client and server, almost all of it the encrypted prompt. Streaming a 100-token answer token by token, as Bel-0 does, raises this to about 1.4 MB. Once each user has their own key, their evaluation keys of about 45 GB also have to be uploaded to the server once.
+
+Model size and capability. Llama 3.1 8B Instruct handles focused tasks well, but it falls far short of today's frontier models in reasoning and knowledge. Bel-0 is therefore proof that encrypted language models work, and not a replacement for frontier models. Narrowing that gap is a goal of Bel-1 and Bel-2, which target models of 27 and 70 billion parameters.
+
+We release Bel-0 now, with its limits stated openly, because we believe the field moves faster with a working system that anyone can test and challenge than with claims about what might be possible later.
+
+← Previous Results: what Bel-0 achieves today [../about/results] Next → Our roadmap towards encrypted LLMs at scale [../about/roadmap]

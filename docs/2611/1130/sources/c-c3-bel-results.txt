@@ -1,0 +1,137 @@
+Results: what Bel-0 achieves today · Introducing Bel-0
+
+Contents Back to Bel [../] Interactive PDF [../about/Introducing-Bel-0.pdf] ← Prev [../about/five-challenges] Next → [../about/limitations]
+
+Introducing Bel-0 [../about] 
+
+Introduction and key takeaways [../about/introduction] 
+
+The most valuable data can't benefit from AI [../about/data-out-of-reach] 
+
+Three ways to use AI on sensitive data [../about/trust] 
+
+How a server computes on data it cannot read [../about/fhe] 
+
+Bel-0 is the world's first end-to-end encrypted LLM [../about/how-bel-0-works] 
+
+Running Llama 3.1 8B on encrypted data [../about/transformers] 
+
+Five key challenges for encrypted transformers [../about/five-challenges] 
+
+Results: what Bel-0 achieves today [../about/results] 
+
+Current limitations: where Bel-0 falls short today [../about/limitations] 
+
+Our roadmap towards encrypted LLMs at scale [../about/roadmap] 
+
+Encrypted LLMs work today and scale by 2029 [../about/conclusion] 
+
+Frequently asked questions [../about/faq] 
+
+About Belfort [../about/about-belfort] 
+
+References [../about/references] 
+
+Appendix: methodology and legal [../about/appendix] 
+
+Results: what Bel-0 achieves today
+
+Prefill
+
+The whole prompt
+
+Parallel across
+tokens
+
+Decode
+
+1.7 tokens per second
+
+One token at a time, parallel within each token
+
+590 ms
+
+…
+
+100 tokens in total
+
+First token, 4.8 s
+
+Last token, about 1 min
+
+0 s
+
+Not to scale
+
+4.8 s
+
+~1 min
+
+Encrypted token
+
+Start 
+ Played at 2× for the first 8 s, then 10×
+
+ Plaintext reference i
+ Simulated time0.0 s
+
+Llama 3.1 8B without encryption, illustrative: near-instant first token, then 20 tokens/s
+
+0 / 100 tokens 
+
+ Bel-0 i
+ Simulated time0.0 s
+
+Llama 3.1 8B, encrypted: first token after 4.8 s, then 1.7 tokens/s. The diagram above follows this lane
+
+0 / 100 tokens Try Bel-0 live↗ [https://bel.belfortlabs.com] 
+
+ Sylph [29] i
+ Simulated time0.0 s
+
+Closest academic result: first token after 20 s, then 12 s per token
+
+0 / 100 tokens Finishes in ~20 min Start Skip to end
+
+Figure 8: Prefill processes the prompt at once and sets the time to first token. Decode adds one token at a time and sets the time to last token. Press Start to stream the same 100-token answer at each system's speed, with the diagram following Bel-0; the plaintext lane is illustrative.
+
+Speed of encrypted inference# [#speed]
+
+At launch, Bel-0 returns the first token 4.8 seconds after receiving the encrypted prompt and then generates close to two tokens per second. A typical answer of a few sentences, around 100 tokens, therefore takes about a minute to produce. These figures are for Llama 3.1 8B running entirely on encrypted data, on eight NVIDIA B200 GPUs, at a security level of 128 bits. They are measured end-to-end on the server, from sending the encrypted prompt to receiving each encrypted token. For comparison, the closest academic result [29] takes 20 seconds to the first token and 12 seconds for each token after it.
+
+MetricBel-0 at launchSylph [29]
+
+Time to first token (prefill), lower is better4.8 s20 s
+
+Generation speed (decode), higher is better1.7 tok/s0.083 tok/s
+
+Generation cost (decode), higher is better2,800 tok/$87 tok/$
+
+Security level128 bits128 bits
+
+Hardware: Bel-0 runs on 8× NVIDIA B200 GPUs, Sylph [29] on 8× NVIDIA RTX PRO 6000 GPUs for prefill and 4× NVIDIA B200 GPUs for decode. Speed figures are taken from each system's fastest configuration, and cost figures from its most cost-effective one.
+
+Accuracy of encrypted inference# [#accuracy]
+
+Bel-0's output matches plaintext Llama 3.1 8B almost exactly. In our experiments, Bel-0 selected a different next token from the plaintext model in only 0.028% of cases. In each of these cases, the two tokens were near-ties, with logits at most 0.015 apart. For comparison, running Llama 3.1 8B in bfloat16, a lower-precision number format widely used for plaintext inference, changes the selected token about 20 times as often.
+
+Costs of encrypted inference# [#costs]
+
+Figure 9: Tokens per dollar of total cost of ownership against interactivity, for Bel-0 and for plaintext in the cloud and on-premise (log scales). Most cost-effective points: an estimated 2,800 tokens per dollar for Bel-0 and 5.6 million for on-premise plaintext on an RTX PRO 6000, 2,000 times more. Fastest points: 1.7 tokens per second for Bel-0 on 8× B200 GPUs and 89 for on-premise plaintext, 52 times more. Bel-0's other points use 1× B200, and the leftmost is an 8-user estimate from one-user benchmarks.
+
+Figure 9 [../about/results#figure-9] shows Bel-0's performance as a trade-off between interactivity and cost. Interactivity is the generation speed that one user sees, in tokens per second. It determines how responsive chat and other interactive applications feel. Tokens per dollar determines the cost of batch work, where throughput counts more than latency.
+
+Bel-0's privacy still comes at a significant cost. At its cheapest, when several users share a single B200, Bel-0 delivers 2,800 output tokens per dollar of total cost of ownership. The same model in plaintext on an on-premise RTX PRO 6000 card delivers 5.6 million: 2,000 times more (Figure 9 [../about/results#figure-9]). At launch, Bel-0 runs as a research preview that serves one user at 1.7 tokens per second on eight B200s, at roughly 440 output tokens per dollar. For large-scale interactive use, the gaps in both speed and cost are therefore still too large today.
+
+Now that encrypted language models work, the task is to make them efficient. Three levers close these gaps, and Belfort is working on all three:
+
+Better FHE algorithms (Bel-0)
+
+A model co-designed for FHE (Bel-1)
+
+Dedicated hardware for FHE (Bel-2)
+
+← Previous Five key challenges for encrypted transformers [../about/five-challenges] Next → Current limitations: where Bel-0 falls short today [../about/limitations]
+ References 1 
+
+[29] J. Park et al., "Scaling up FHE-based Privacy-Preserving ML: Higher Throughput, Longer Inputs for LLama-3-8B," arXiv:2601.18511v2, 2026. arxiv.org/abs/2601.18511v2 [https://arxiv.org/abs/2601.18511v2]
