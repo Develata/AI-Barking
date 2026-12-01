@@ -97,9 +97,9 @@
    - 读者稿检查：按 `templates/style-review.md` 交异家族无工具会话，结果存 `sources/style-review.md` 并附“采纳”节。
    - 第一轮反向核验：`barking review docs/<YYMM>/<MMDD> --reverse --reviewer <异家族> [--run]`。
 5. **封面与卡片**（可与第 4 步并行）：
-   - 封面：`barking cover-draw docs/<YYMM>/<MMDD>` → 生图 A/B 候选 → 逐字与前 3 期对比验收 → 复制至 `images/publish/00-cover.png` 与 `00-cover-wide.png`（速览专帖跳过生图，由 `barking card` 渲模板封面）。
+   - 封面：`barking cover-draw docs/<YYMM>/<MMDD>` → 写 A/B 提示词 → 等读者稿检查与第一轮反向核验回来、标题冻结（见 `EDITORIAL.md`“封面”的时机一条）→ 生图 A/B 候选 → 逐字与前 3 期对比验收 → 复制至 `images/publish/00-cover.png` 与 `00-cover-wide.png`（速览专帖跳过生图，由 `barking card` 渲模板封面）。
    - 卡片：填 `images/cards.toml` → `barking card docs/<YYMM>/<MMDD>` → 打开成图逐张自查。
-6. **二轮复核**：卡片渲染且一轮 BLOCKER 改完后，跑 `barking review docs/<YYMM>/<MMDD> --visual --reviewer <异家族> [--run]`，并视改动情况补一轮 `--reverse` 短审；结论记入 `sources/fact-check.md`。
+6. **二轮复核**：卡片渲染且一轮 BLOCKER 改完后，跑 `barking review docs/<YYMM>/<MMDD> --visual --reviewer <异家族> [--run]`，并视改动情况补一轮 `--reverse` 短审（可与视觉复核同时跑）；结论记入 `sources/fact-check.md`。再往后的轮次按 `EDITORIAL.md` 核验流程第 5 步的“收敛”一条：只为事实性 BLOCKER 开，反向累计最多四轮、视觉最多两轮，到上限的争议写进交付回报，不再循环。
 7. **机械校验**：`barking lint docs/<YYMM>/<MMDD>`，必须 `0 个错误`。
 8. **发布标记与七步检查**：`barking scan-rows docs/<YYMM>/<MMDD>` → 手填 `daily-scan.md`“已发过”摘要替换 `待填` → `barking publish-check docs/<YYMM>/<MMDD>` 全部通过。
 9. **三批提交**：`barking stage docs/<YYMM>/<MMDD>` 查看批次 → 依序 `--batch 1 --add` + `git commit`、`--batch 2 --add` + `git commit`（无新增取证存档可省）、`--batch 3 --add` + `git commit`。
