@@ -1,0 +1,46 @@
+---
+license: cc-by-nc-sa-4.0
+pipeline_tag: robotics
+tags:
+  - pytorch
+  - world-action-model
+  - robot-manipulation
+---
+
+# Motubrain2.0-Nano-Base
+
+Motubrain2.0-Nano-Base is an 8.33B-parameter world–action model. It predicts video latents and a 24-step robot action chunk from synchronized camera observations and a task instruction. The release includes an Astribot S1 deployment profile.
+
+## Inputs and outputs
+
+| | Astribot S1 |
+|---|---|
+| Observation | Head, left-wrist and right-wrist RGB images, 25-channel robot state and head-camera extrinsics |
+| Instruction | The same three-line Chinese template as Base. Send the raw task (for example, `拧开瓶盖，倒水。`) to RealWorldInference. Its adapter applies the template once. |
+| Model action | 24 steps × 55 channels, with 52 active channels in the supplied profile |
+| Controller action | 24 steps × 25 channels covering torso and hand poses, head joints and grippers. Binarize the gripper commands before execution. |
+
+The native policy also returns predicted video latents and a boolean validity mask for the decoded controller action. The [`io_contract` in the sampling configuration](sampling.json) records the exact instruction template, action mask, and file hashes for the [robot profile](astribot_s1_profile.json) and [normalization statistics](astribot_s1_action_stats.json).
+
+For direct native inference, pass the complete rendered prompt to the text encoder. The template is
+
+```text
+指令：{instruction}
+本体：Astribot S1。
+动作：55维；左臂关节 [0-6]，左末端执行器位姿 [7-15]，左夹爪 [16]，右臂关节 [17-23]，右末端执行器位姿 [24-32]，右夹爪 [33]，躯干关节 [34-40]（激活 [34-37]），躯干末端执行器位姿 [41-49]，头部关节 [50-51]，底盘 [52-54]。其余槽位均为填充。
+```
+
+## Inference
+
+Use the native Motubrain 2.0 implementation with Nano support. Point the policy at the downloaded repository directory and its Astribot S1 profile. The same release contains both weight formats.
+
+| Weights | How to select | Size |
+|---|---|---:|
+| BF16 | Default | 16.68 GB |
+| Standalone MXFP8 | Pass `--mxfp8` | 10.34 GB |
+
+The 26-layer transformer uses ReGLU and assigns time zero to observed conditioning frames. The included Euler recipe runs 30 steps with video shift 6 and action shift 1. The vision and text encoders are external dependencies. See the [native inference guide](https://github.com/shengshu-ai/Motubrain-2.0/blob/main/docs/usage.md) for setup.
+
+## License
+
+The model weights are distributed under [CC BY-NC-SA 4.0](LICENSE).
