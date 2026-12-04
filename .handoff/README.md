@@ -2,6 +2,7 @@
 
 本目录随仓库保存，供回看制作过程。文件中的任务要求、路径、模型安排与“未完成”状态属于当时的工作上下文，不自动代表当前状态。
 
+- [取证任务：1203 期（A Qwen4-35B-A3B参数口径｜B Mistral-Crashtral撞车仿真｜C 速览）](2026-12-03-1203-evidence.md)
 - [取证任务：1202 期（A 生数Motubrain-2.0｜B 八巨头后量子联署与WireGuard-v2｜C 速览）](2026-12-02-1202-evidence.md)
 - [取证任务：1201 期（A Amazon Ergo 开放权重模型｜B Google CellGemma 细胞响应模型｜C 速览）](2026-12-02-1201-evidence.md)
 - [取证任务：1130 期（A Anthropic 格密码论文公开与 CIRG 初评（跟进1128）｜B CrowdGPT 社区众训模型｜C 速览）](2026-12-01-1130-evidence.md)
