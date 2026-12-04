@@ -1,0 +1,383 @@
+阿里开源 Qwen4 首个模型，单卡跑通 100 万上下文 · AFeng Blog
+
+跳到正文 [#main]
+
+AFeng Blog [/]
+
+首页 [/]
+
+文章 [/blog]
+
+Skill [/skills]
+
+专题 [/topics]
+
+分类 [/category]
+
+工具
+
+关于 [/about]
+
+搜索⌘K
+简
+ [/rss.xml]
+
+全部文章 [/blog]/AI 探索 [/category/ai]
+
+阿里开源 Qwen4 首个模型，单卡跑通 100 万上下文
+
+阿里开源的 Qwen4-35B-A3B 采用 Apache 2.0 协议，主体 35B 参数每次只激活约 3B，靠混合注意力与可卸载 N-gram 表把 100 万上下文压到 8 GiB 显存，家用 18GB 内存设备也能跑起来。
+
+AFeng
+
+2026 年 12 月 4 日
+
+复制 Markdown
+
+阅读
+
+13 分钟
+
+字数
+
+3,693
+
+浏览
+
+70
+
+编号
+
+N°050
+
+AI 探索N°050
+
+太长不看
+TL;DR4 条要点
+
+01
+阿里以 Apache 2.0 协议开源 Qwen4-35B-A3B，原生支持文本、图像和视频输入与 100 万 token 上下文
+
+02
+模型主体 35B 参数每次仅激活约 3B，另附 20.5B 可卸载至内存或硬盘的 N-gram 查表和 2B 多步预测模块，总重约 57B
+
+03
+借助 30 层线性注意力、10 层稀疏注意力与原生 NVFP4 缓存，跑满 100 万上下文仅需 8 GiB 显存，Unsloth 量化版在 18GB 内存即可运行
+
+04
+Artificial Analysis 独立智能指数获 25 分居同级开源第一，但 Xhigh 档位输出极长且单任务耗时 14.3 分钟，日常建议保持默认 High 档位
+
+2026 年 12 月 4 日上午，阿里通义千问团队放出了 Qwen4 系列的第一款开源权重模型 Qwen4-35B-A3B，采用允许自由商用的 Apache 2.0 协议，权重同步上线 Hugging Face 和魔搭社区。
+
+这款模型踩在一个很有意思的时间点上。就在前一天，MiniMax 发布了总参数高达 2.74 万亿、主打国产超节点云端部署的开放权重旗舰 MiniMax M4。隔了一天，阿里反手端出的是另一条路线，把 Qwen4 旗舰架构塞进一个小激活、能装进家用电脑和单张显卡的壳子里。
+
+它原生支持文本、图像和视频输入，自带 100 万（1,048,576）token 上下文窗口。
+
+发布当天，它就拿到了 Hugging Face Transformers、vLLM、SGLang、llama.cpp、Unsloth 和 oMLX 的完整支持。把官方模型卡、vLLM 工程博客和第三方评测放在一起对照，会发现这款模型的真实面貌比宣传口径更值得拆开看。
+
+# [#一标称-35b-实重-57b参数藏在哪里]一、标称 35B 实重 57B，参数藏在哪里
+
+光看名字里的 35B-A3B，很多人会以为它就是一款常规的 350 亿总参数、每次激活 30 亿参数的混合专家模型。翻开官方配置和 Artificial Analysis 的规格表就会发现，它的总参数实际在 56B 到 57B 左右。
+
+这多出来的 22B 参数分成两块。大头是一张约 20.5B 参数的逐层 N-gram 嵌入表，挂在解码器第 2 层，词表规模达到 1,000 万条，用来查相邻两三个词的固定搭配。
+
+另外还有 1 层约 2B 参数的多步预测模块（MTP），专门在推理时提前草拟 3 个候选 token 用来加速。
+
+按理说，57B 的体积塞进普通电脑并不轻松。官方 FP8 权重光本体就有 39.7 GB，N-gram 表另占 20.5 GB，BF16 版本更是达到 72.7 GB 本体加 41 GB 查表。
+
+阿里团队敢把它叫作端侧友好模型，核心在于这张 20.5B 的 N-gram 表几乎不耗算力，访问也极度稀疏。每生成一个 token，模型只需要从 1,000 万条记录里随机读取 16 行，其中 8 行对应最近两个 token 的组合，另外 8 行对应最近三个 token 的组合。
+
+正因为访存量极小，推理引擎完全没必要把这 20 多 GB 塞进昂贵的显存里。vLLM 直接把它常驻在主机锁页内存中，跑前一层计算时顺手通过侧流把数据预取过来。
+
+图：Qwen4-35B-A3B 57B 总参数分摊结构，20.5B N-gram 嵌入表卸载至主机内存或 SSD，每个 token 仅随机读取 16 行（数据来源：Hugging Face 官方博客与 vLLM Day-0 博客）
+
+本地运行工具 Unsloth 和苹果芯片上的 oMLX 更彻底，直接把这张表卸载到固态硬盘里，机器内存富余时再自动挪进内存。
+
+去掉这 20 多 GB 的显存包袱，再靠每个 token 只激活 8 个路由专家加 1 个共享专家（官方口径约 3B，Hugging Face 博客细化为约 3.8B），整套模型在本地跑起来的算力开销就降到了很低的水平。
+
+# [#二100-万上下文怎么压缩到-8-gib-显存]二、100 万上下文怎么压缩到 8 GiB 显存
+
+过去一提百万级上下文，大家最头疼的就是 KV 缓存爆炸。如果把 40 层全部做成传统的 BF16 全注意力，单单撑起一条 100 万 token 的上下文，光缓存就要吃掉 80 GiB 显存，普通单卡根本扛不住。
+
+Qwen4-35B-A3B 用了一套 3 比 1 的混合注意力排布，把 40 层解码器拆成了 10 个相同的四层循环。每 4 层里，前 3 层是 Gated DeltaNet 线性注意力，最后 1 层才是 Qwen 稀疏注意力（QSA）。
+
+图源：Hugging Face 官方博客《Welcome Qwen 4: Cutting-edge intelligence on-device》（2026-12-04），展示 10 组线性与稀疏注意力交错主干、512 组稀疏检索及 256 选 8 路由结构
+
+这套组合省显存的逻辑很直接：
+
+30 层线性注意力不涨缓存：Gated DeltaNet 在阅读长文本时只维护一个固定大小的压缩状态，输入是一万字还是一百万字，这 30 层的状态显存都不会随长度膨胀。
+
+10 层稀疏注意力只看重点：真正需要留存 KV 缓存的只有这 10 层 QSA。它会先用一个轻量的索引器，把前面的上下文按每 4 个 token 划成一组打分，每次只挑出最相关的 512 组（2,048 个 token）加上末尾未满的一组来做精确计算。
+
+原生适配 NVFP4 缓存格式：模型在训练阶段就直接针对 NVFP4 精度的 KV 缓存做过适配，体积比 BF16 缩小了 3.6 倍。
+
+三步叠加下来，vLLM 实测跑满 100 万 token 上下文只需要 8 GiB 显存，比传统方案整整省下九成。再加上层间改成了 4 路门控残差流，不同层的特征传递更稳，让它在压缩体积的同时保住了长程推理能力。
+
+# [#三跑分越级独立评测却挑出毛病]三、跑分越级，独立评测却挑出毛病
+
+看官方模型卡放出的 12 项基准对比，Qwen4-35B-A3B 的越级表现确实明显。它不仅在绝大多数项目上拉开 27B 稠密模型 Qwen3.8-27B 一大截，甚至用不到三分之一的体量，在不少核心任务上逼近或反超了 125B 的 Qwen3.8-Flash-Next。
+
+图源：Alibaba Qwen Team Hugging Face 官方模型卡（2026-12-04），展示 Qwen4-35B-A3B 与三款对照模型在 12 项基准上的精确得分
+
+几个最能说明问题的分数对比如下：
+
+评测基准
+考察方向
+Qwen4-35B-A3B
+Qwen3.8-Flash-Next (125B)
+Qwen3.8-27B (稠密)
+
+DeepSWE v1.1
+长周期软件工程
+61.8
+58.7
+42.2
+
+NL2Repo
+代码库级开发
+51.7
+48.1
+42.3
+
+Terminal Bench 4.1
+终端命令行代理
+21.2
+24.2
+5.6
+
+FrontierCode-AA 2.0
+开源仓库编码
+16.1
+27.1
+14.9
+
+AutomationBench-AA
+办公自动化
+57.9
+55.9
+48.2
+
+HealthBench Professional
+医疗专业推理
+47.4
+34.8
+29.8
+
+GPQA
+研究生级科学知识
+86.9
+91.7
+89.2
+
+VideoIndex
+视频理解
+52.9
+51.4
+51.9
+
+短板也能从这张表里一眼看出来。遇到强依赖参数记忆容量的纯科学问答（GPQA 86.9）或超难开源仓库工程题（FrontierCode-AA 2.0 16.1），35B 主体跟 125B 大模型之间依然隔着一道硬差距。
+
+独立评测机构 Artificial Analysis 当天上线的数据，把这款模型的另一面摊在了台面上。在涵盖 9 项综合任务的 Intelligence Index v5.0.2 里，Qwen4-35B-A3B 在最高思考档位（Xhigh）拿到 25 分。
+
+这个分数排在 40B 到 150B 开源权重模型的第 1 名，大幅高出同级 9 分的中位数，离 Mistral Large 4 的 26 分和 Qwen3.8-Flash-Next 的 28 分只差一步。
+
+图源：Artificial Analysis《Qwen4 35B A3B: Intelligence, Performance & Price Analysis》（2026-12-04 网页截图），展示智能指数 25 分与 175M 输出 token 实测
+
+但同一张成绩单上，Artificial Analysis 给它的速度和啰嗦程度亮了红灯。跑完整套指数评测，Qwen4-35B-A3B 吐出了 1.75 亿个输出 token，几乎是同类模型中位数（9,590 万）的两倍。
+
+即便云端吐字速度达到 238 tok/s，单任务平均耗时还是被拖到了 14.3 分钟（同级中位数仅 5.3 分钟），单任务综合成本也跟着涨到了 0.55 美元。
+
+这件事在 Hacker News 上立刻引发了两派讨论。习惯调云端 API 的开发者直接挑刺，说它按单任务算下来性价比不如 MiMo V2.6 系列。
+
+但主攻本地部署的开发者很快反驳，自己拿显卡或 Mac 跑开源模型又不按 token 交钱，能在 24 GB 内存的机器里跑出接近 125B 模型的智商才是关键。
+
+也有实测用户反馈，把思考档位调到 Low 时代码建议偏毛糙，切回默认的 High 档位后表现扎实很多，而且治好了前代模型偶尔循环复读的毛病。
+
+# [#四本地电脑和服务器分别怎么跑]四、本地电脑和服务器分别怎么跑
+
+得益于 Day-0 生态适配，不管是个人电脑还是企业机房，今天就能直接上手。
+
+# [#个人电脑与单卡本地部署]个人电脑与单卡本地部署
+
+通过 Unsloth 发布的 Dynamic v3.1 GGUF 量化版（自动将约 20 GB N-gram 表卸载到 SSD），普通硬件的内存或显存门槛已经很清晰：
+
+18 GB 内存起步：跑 3-bit 量化版（UD-IQ3_XXS，需 17 到 19 GB），适合短上下文日常对话和轻度写代码。
+
+24 GB 内存或显存（推荐甜点）：跑 4-bit 量化版（UD-IQ4_XS，需 21 到 25 GB），刚好装进 24 GB 统一内存的 Mac，或者单张 RTX 4090、RX 7900 XTX。
+
+16 GB 显存显卡：像 RTX 5080 或 RX 9070 XT，可以选择 2-bit（12 到 16 GB）或 3-bit 量化。
+
+如果用 llama.cpp 启动，记得顺手把内置的 MTP 投机解码打开（--spec-type draft-mtp --spec-draft-n-max 3）。Hugging Face 官方博客在 Apple Silicon M5 上实测 4-bit 量化，开完 MTP-3 生成速度直接提升了 22%。
+
+社区里也有人在 RTX 5090 这类高端消费卡上测到了 170 tok/s 左右的生成速度。
+
+# [#企业级部署与云端-api]企业级部署与云端 API
+
+数据中心侧，vLLM 团队在单张 NVIDIA B300 上跑 FP8 权重加 MTP-3，单请求生成速度冲到了 514 tokens/s（中位单字延迟 1.91 毫秒，首字延迟 46 毫秒），4 并发时单路仍有 336 tokens/s。
+
+因为 3B 激活的计算量太小，vLLM 这次甚至专门重写了采样核函数并把 MTP 草拟合并成单个 CUDA Graph，用来削减 CPU 调度和内核启动的空转开销。
+
+硬件支持也不只盯着英伟达。发布当天，vLLM 就同步放出了 AMD MI350X / MI355X（MXFP4 + AITER 内核）的镜像，以及阿里平头哥真武 PPU（单卡 M890 或双卡 810E）的部署方案。
+
+如果不想自己折腾机器，QwenCloud 官方 API 也已上线 qwen4-35b-a3b。新加坡节点标价为输入 0.06 美元 / 百万 token、输出 0.36 美元 / 百万 token，缓存命中读取仅 0.003 美元 / 百万 token（95% 折扣）。
+
+# [#实操建议]实操建议
+
+模型提供了 xhigh、high（默认）、low 和 off 四档思考强度。日常写代码、读长文档或跑 Agent，保持默认的 high 最稳妥。
+
+别为了图快在多轮智能体任务里把思考档位硬压到 low，官方自己都提醒，单轮分析不到位导致的反复报错重试，反而会花掉更多时间和 token。至于 xhigh，除非遇到特别难啃的复杂推理，平时没必要常开。
+
+如果你手头有 24 GB 以上内存的 Mac 或 24 GB 显存显卡，想在本地跑一个能看图读长文档、还能接编程工具的开源主力模型，Qwen4-35B-A3B 值得第一时间拉下来试试。
+
+如果纯走云端 API 跑重度自动化流程，记得盯紧输出 token 账单，别被它的长思考把便宜的单价给吃回去。
+
+# [#常见问题-faq]常见问题 FAQ
+
+Q：18 GB 内存的普通笔记本真的能跑通 Qwen4-35B-A3B 吗？
+
+可以跑起来，但要注意两个前提。必须使用 Unsloth 3-bit 量化版（UD-IQ3_XXS）并开启将约 20 GB N-gram 表卸载到固态硬盘的选项，同时先控制在较短的上下文长度下使用。如果想要更稳的精度和长上下文体验，建议从 24 GB 内存或显存配 4-bit 量化起步。
+
+Q：为什么模型名字叫 35B，Artificial Analysis 却写总参数 57B？
+
+两边统计口径不同。官方命名里的 35B 指的是语言模型主体混合专家参数，另外还有 20.5B 放在第 2 层的 N-gram 嵌入表和 2B 的多步预测模块。由于 N-gram 表可以卸载到内存或硬盘且几乎不增加计算量，官方按主体算 35B，第三方评测机构按权重总和算 57B。
+
+Q：日常使用应该选 xhigh、high 还是 low 思考档位？
+
+绝大多数编程、文档分析和工具调用场景直接用默认的 high 即可。low 档位虽然回复快，但在社区实测中代码质量较粗糙，多轮任务容易返工。xhigh 档位思考极长，适合极少数高难度难题，日常开启会明显拉慢响应速度。
+
+Q：Qwen4-35B-A3B 和前一天发布的 MiniMax M4 该怎么区分？
+
+两者定位完全不同。MiniMax M4 是 2.74 万亿参数、激活 660 亿的超大规模模型，适合机房超节点集群和云端 API 调用。Qwen4-35B-A3B 主打 3B 极小激活、8 GiB 百万上下文显存和消费级单卡本地运行，面向的是端侧、企业私有单机和低成本自托管场景。
+
+# [#参考与信源]参考与信源
+
+Alibaba Qwen Team：Qwen/Qwen4-35B-A3B Hugging Face 官方模型卡与配置（2026-12-04） [https://huggingface.co/Qwen/Qwen4-35B-A3B]
+
+Hugging Face & Alibaba Qwen Team：Welcome Qwen 4: Cutting-edge intelligence on-device（2026-12-04） [https://huggingface.co/blog/qwen4]
+
+vLLM Team & Inferact：Qwen4-35B-A3B on vLLM: Day-0 Support（2026-12-04） [https://vllm.ai/blog/2026-12-04-qwen4-35b-a3b]
+
+Unsloth：Qwen4 35B-A3B 本地运行与 GGUF 量化指南（2026-12-04） [https://unsloth.ai/docs/models/qwen4]
+
+QwenCloud：Qwen4-35B-A3B 官方模型概览与 API 定价（2026-12-04） [https://www.qwencloud.com/models/qwen4-35b-a3b]
+
+Artificial Analysis：Qwen4 35B A3B 独立智能、速度与成本评测（2026-12-04） [https://artificialanalysis.ai/models/qwen4-35b-a3b]
+
+PC Watch (Impress)：Qwen3.8-27B 超え「Qwen4-35B-A3B」無償公開（2026-12-04） [https://pc.watch.impress.co.jp/docs/news/2161928.html]
+
+Hacker News：Qwen4-35B-A3B 开发者实测讨论串（2026-12-04） [https://news.ycombinator.com/item?id=50755448]
+
+MiniMax Open Platform：MiniMax-M4 文本生成文档（2026-12-03） [https://platform.minimax.io/docs/guides/text-generation]
+
+Alibaba Qwen：X 平台 Qwen4-35B-A3B 官方发布公告（2026-12-04） [https://x.com/Alibaba_Qwen/status/2128672205282435077]
+
+# LLM# 开源生态# AI 评测# 端侧 AI# Qwen4
+
+版权与授权声明·License & Attribution
+
+CC BY 4.0 [https://creativecommons.org/licenses/by/4.0/]
+
+原文链接 / Original URL复制 / Copy
+https://afengblog.com/blog/qwen4-35b-a3b-single-gpu-1m-context [https://afengblog.com/blog/qwen4-35b-a3b-single-gpu-1m-context]
+
+中文
+
+原创内容授权：本页中由作者（AFeng）独立创作的原创文字与编排内容，遵循 知识共享署名 4.0 国际许可协议（CC BY 4.0） [https://creativecommons.org/licenses/by/4.0/deed.zh-hans] 授权发布。转载、引用或基于原创文字进行演绎时，请保留作者署名并标注上方原始 URL。
+
+第三方素材除外：上述授权仅适用于作者原创编写的文字部分，不涵盖文中所引用的外部图片、官方配图、网页或软件界面截图（含截图内部展示的文字、商标、图标及界面元素）、外部图表及大段引用文献。此类内容的著作权、商标权及其他合法权益均归原权利人所有，仅作评述、教学或信息展示参考；如需使用、转载或二次分发，请自行向原权利人核实并获取相应授权。
+
+免责声明：文中技术观点、代码示例与操作步骤均按“现状”提供，不作任何明示或默示担保。因使用、依赖或转载本页内容（含第三方材料）所引发的版权争议或任何直接、间接损失，作者及本站不承担责任。
+
+EN
+
+Original Content License: Unless otherwise stated, the original text and editorial arrangement authored by AFeng on this page are licensed under Creative Commons Attribution 4.0 International (CC BY 4.0) [https://creativecommons.org/licenses/by/4.0/]. You may share or adapt the original text provided that you credit the author and include the original URL above.
+
+Third-Party Exclusions: This license applies solely to the author's original writing and excludes all external images, official assets, screenshots (including any text, trademarks, logos, icons, or UI elements contained within them), third-party diagrams, and quoted excerpts. All rights to such materials remain with their respective owners and are included strictly for commentary, instruction, or reference. You must independently verify licensing status and obtain permission from the respective rights holders before reusing or redistributing any third-party content or screenshots.
+
+Disclaimer: All technical notes, code snippets, and instructions are provided “AS IS” without warranty of any kind, express or implied. Neither the author nor this site assumes liability for any copyright claims, damages, or losses arising from the use of, reliance upon, or redistribution of any content on this page.
+
+AFeng
+
+个人开发者，热爱 AI Agent 开发。比起从零构建，更擅长优化现有产品
+
+订阅更新 [/rss.xml]
+
+上一篇Google 搜索上线 Gemini 4 Neon，好用的模型只给付费会员 [/blog/google-search-ai-mode-gemini-4-neon-model-picker]下一篇有了 Ghostty 和 tmux，还要换 Rex 终端吗？ [/blog/rex-terminal-vs-ghostty-tmux]
+
+文章目录
+约 13 分钟读完
+
+一、标称 35B 实重 57B，参数藏在哪里 [#一标称-35b-实重-57b参数藏在哪里]
+
+二、100 万上下文怎么压缩到 8 GiB 显存 [#二100-万上下文怎么压缩到-8-gib-显存]
+
+三、跑分越级，独立评测却挑出毛病 [#三跑分越级独立评测却挑出毛病]
+
+四、本地电脑和服务器分别怎么跑 [#四本地电脑和服务器分别怎么跑]
+
+个人电脑与单卡本地部署 [#个人电脑与单卡本地部署]
+
+企业级部署与云端 API [#企业级部署与云端-api]
+
+实操建议 [#实操建议]
+
+常见问题 FAQ [#常见问题-faq]
+
+参考与信源 [#参考与信源]
+
+继续阅读
+相关文章
+
+AI 探索
+N°048
+
+把 15B 模型塞进手机本地跑，MiniCPM5 到底够不够用？
+
+核对 OpenBMB 官方模型卡、iOS 部署文档与 IMO 复现仓库，拆清 MiniCPM5-15B-A2.5B 在手机端 6.8 GB 量化、8K 窗口、内存速差与双奥数金牌宣传背后的真实表现。
+
+2026.12.04 · 14 分钟
+
+ [/blog/minicpm5-on-iphone-real-limits]
+
+AI 探索
+N°057
+
+阿里开源 Qwen4 小模型，这回直接跑在平头哥真武芯片上
+
+2026 年 12 月 4 日，阿里以 Apache 2.0 协议开源多模态模型 Qwen4-35B-A3B，原生支持百万上下文且 12 项评测 10 胜 27B 稠密模型。模型已上架千问与百炼，由曾跑通超 2 万亿参数模型的平头哥真武芯片超节点提供大规模推理。
+
+2026.12.04 · 21 分钟
+
+ [/blog/alibaba-qwen4-35b-a3b-zhenwu-chip-inference]
+
+AI 探索
+N°044
+
+谷歌医疗开源模型能离线查病历，却强调自己不是医疗器械
+
+Google 发布基于 Gemma 4 的开源医疗模型 MedGemma 2，既能用 26B MoE 在院内服务器串联电子病历，也能用 E4B 在手机端完全断网运行。但在能力升级的同时，官方却比初代更急着强调自己“不是医疗器械”。
+
+2026.12.04 · 17 分钟
+
+ [/blog/google-medgemma-2-offline-clinical-ai-not-medical-device]
+
+AFeng
+
+个人开发者
+
+反过来想，总是反过来想。 —— Charlie Munger
+
+个人开发者，热爱 AI Agent 开发。比起从零构建，更擅长优化现有产品
+
+RSS 订阅 [/rss.xml]
+
+GitHub [https://github.com/magiccodelab]
+
+邮件联系 [mailto:hi@afengblog.com]
+
+外观模式
+浅色深色自动
+
+© 2026 AFeng Blog皖ICP备2022010853号-3 [https://beian.miit.gov.cn]皖公网安备34122502000204号 [https://beian.mps.gov.cn/#/query/webSearch?code=34122502000204]
+
+文章 [/blog]Skill [/skills]专题 [/topics]分类 [/category]工具 [/tools]关于 [/about]llms.txt [/llms.txt]
