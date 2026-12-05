@@ -37,7 +37,7 @@
 
 - 分界写在根目录 `.gitignore`：`images/` 与 `images/publish/` 下所有 png、jpg、jpeg、webp、gif（`*` 不跨目录，所以 `publish/` 单独列了一组），和 `sources/` 下的 PDF、WPS/DOC 文档（2026-10-16 起）、HTML、图片与音视频。0924–1001 期原先已入库的图片与原件，已于 2026-10-02 全部补传 OpenList（417 个文件逐个核对远端大小一致）、记入各期 `offsite.tsv`，并用 `git filter-repo` 从 Git 历史中移出。
 - 没有图片的克隆里，`barking lint` 把 `offsite.tsv` 列出的图片视为存在；重渲卡片前，先从 OpenList 的同一路径取回 `-raw` 底图。
-- OpenList 目标路径：`<OPENLIST_ROOT>/<YYMM>/<MMDD>/<相对期次目录的路径>`，与仓库目录一一对应；1029 期起要上传的图在 `<YYMM>/<MMDD>/images/publish/`，文件名即上传顺序（`00-cover.png`、`00-cover-wide.png`、`01-…`），从网盘取图上传时全选该文件夹、按名称排序即可；取证截图与批注底图在上一级 `images/`，不混在里面。
+- OpenList 目标路径：`<OPENLIST_ROOT>/<YYMM>/<MMDD>/<相对期次目录的路径>`，与仓库目录一一对应；1029 期起要上传的图在 `<YYMM>/<MMDD>/images/publish/`，文件名即上传顺序（`00-cover.png`、`01-…`；1204 及更早期次另有 `00-cover-wide.png`），从网盘取图上传时全选该文件夹、按名称排序即可；取证截图与批注底图在上一级 `images/`，不混在里面。
 - `sources/offsite.tsv` 每行一个存于 OpenList 的文件：相对期次目录的路径、字节数、SHA-256。它入库，用来证明网盘上的原件就是当时取证的那一份。
 - 单文件 1 MB 为提交上限，入库的历史无法靠 `.gitignore` 撤回。超过的文本文件怎么处理见 `AGENTS.md` 提交约定。
 

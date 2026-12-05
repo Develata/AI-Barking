@@ -83,7 +83,7 @@
 
 ## 5. 封面生图运行时
 
-- **默认路径**：按 `templates/codex-cover.md`，先跑 `barking cover-draw <期次目录>` 抽 A、B 两组画风轴，再调用 Codex CLI 内置 `image_generation` 生成 3:4 竖版与 2.35:1 横版候选（看板娘出镜时附 `-i common_images/mascot-reference.png`；抽到“角标”时不附参考图，选定后用 `ffmpeg` 叠 `common_images/profile_picture.png`）。
+- **默认路径**：按 `templates/codex-cover.md`，先跑 `barking cover-draw <期次目录>` 抽 A、B 两组画风轴，再调用 Codex CLI 内置 `image_generation` 生成 3:4 竖版候选（1205 期起不再出 2.35:1 横版，公众号已注销）（看板娘出镜时附 `-i common_images/mascot-reference.png`；抽到“角标”时不附参考图，选定后用 `ffmpeg` 叠 `common_images/profile_picture.png`）。
 - **其他生图工具替代**：当主执行方自带支持参考图输入的生图工具（例如 Antigravity 的 `image-generator` 子代理）或本机无 Codex 生图权限时，可直接用该工具按同一份提示词与硬性要求出图，并严格执行 `templates/codex-cover.md` 第 4 步逐字核对、比例检查与前 3 期对比验收；在 `images/README.md` 封面节写明实际使用的生图工具与模型。
 
 ## 6. 端到端跑通清单（给任意 Agent 的快速索引）
@@ -97,7 +97,7 @@
    - 读者稿检查：按 `templates/style-review.md` 交异家族无工具会话，结果存 `sources/style-review.md` 并附“采纳”节。
    - 第一轮反向核验：`barking review docs/<YYMM>/<MMDD> --reverse --reviewer <异家族> [--run]`。
 5. **封面与卡片**（可与第 4 步并行）：
-   - 封面：`barking cover-draw docs/<YYMM>/<MMDD>` → 写 A/B 提示词 → 等读者稿检查与第一轮反向核验回来、标题冻结（见 `EDITORIAL.md`“封面”的时机一条）→ 生图 A/B 候选 → 逐字与前 3 期对比验收 → 复制至 `images/publish/00-cover.png` 与 `00-cover-wide.png`（速览专帖跳过生图，由 `barking card` 渲模板封面）。
+   - 封面：`barking cover-draw docs/<YYMM>/<MMDD>` → 写 A/B 提示词 → 等读者稿检查与第一轮反向核验回来、标题冻结（见 `EDITORIAL.md`“封面”的时机一条）→ 生图 A/B 候选 → 逐字与前 3 期对比验收 → 复制至 `images/publish/00-cover.png`（速览专帖跳过生图，由 `barking card` 渲模板封面）。
    - 卡片：填 `images/cards.toml` → `barking card docs/<YYMM>/<MMDD>` → 打开成图逐张自查。
 6. **二轮复核**：卡片渲染且一轮 BLOCKER 改完后，跑 `barking review docs/<YYMM>/<MMDD> --visual --reviewer <异家族> [--run]`，并视改动情况补一轮 `--reverse` 短审（可与视觉复核同时跑）；结论记入 `sources/fact-check.md`。再往后的轮次按 `EDITORIAL.md` 核验流程第 5 步的“收敛”一条：只为事实性 BLOCKER 开，反向累计最多四轮、视觉最多两轮，到上限的争议写进交付回报，不再循环。
 7. **机械校验**：`barking lint docs/<YYMM>/<MMDD>`，必须 `0 个错误`。

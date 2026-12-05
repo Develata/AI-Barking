@@ -781,7 +781,13 @@ fn attachments(spec: &Spec, exists: impl Fn(&str) -> bool) -> (Vec<Attachment>, 
     } else {
         ("封面", "宽封面")
     };
-    for (name, label) in [(card::COVER_OUT, cover), (card::COVER_WIDE_OUT, wide)] {
+    let covers = [(card::COVER_OUT, cover), (card::COVER_WIDE_OUT, wide)];
+    let covers = if spec.single_cover {
+        &covers[..1]
+    } else {
+        &covers[..]
+    };
+    for &(name, label) in covers {
         if !add(name, label) && template_covers {
             warns.push(missing(name));
         }

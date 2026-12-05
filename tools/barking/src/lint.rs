@@ -192,6 +192,7 @@ pub fn lint_issue(dir: &Path) -> Vec<Finding> {
         event: key.is_none_or(|k| k >= EVENT_FROM),
         bark_cap: key.is_none_or(|k| k >= BARK_CAP_FROM),
         publish: card::publish_era(key),
+        wechat: card::wide_cover_era(key),
     };
 
     let fc_path = dir.join("sources").join("fact-check.md");
@@ -633,6 +634,9 @@ struct Era {
     bark_cap: bool,
     /// 1029 on: the upload set lives in `images/publish/`, numbered in order.
     publish: bool,
+    /// Through 1204 (`card::WIDE_COVER_UNTIL`): 公众号 was a platform, so a
+    /// 2.35:1 cover was required and 正式配图 said which cards 公众号 skips.
+    wechat: bool,
 }
 
 /// The mechanical parts of EDITORIAL.md 标题 and 文风. All warnings: each
@@ -799,7 +803,7 @@ fn lint_images(
         .filter_map(|l| image_refs_in_line(l).first().map(|f| (*f, l)))
         .collect();
     if era.publish {
-        lint_publish_dir(images, spec, &rows, offsite, &mut sink);
+        lint_publish_dir(images, spec, &rows, offsite, era.wechat, &mut sink);
     } else {
         lint_flat_rows(&rows, era, spec, kind, &mut sink);
     }
@@ -866,7 +870,7 @@ fn lint_flat_rows(
         if last.is_some_and(|l| k < l) {
             sink.warn(None, format!("事件卡 {out} 应按主帖顺序排列"));
         }
-        if !rows[k].1.contains("公众号") {
+        if era.wechat && !rows[k].1.contains("公众号") {
             sink.warn(
                 None,
                 format!("事件卡 {out} 一行须注明公众号不插（读者在读正文）"),
@@ -891,7 +895,7 @@ fn lint_flat_rows(
         if last.is_some_and(|l| k < l) {
             sink.warn(None, format!("吠点卡 {out} 应按主帖顺序排列"));
         }
-        if !rows[k].1.contains("公众号") {
+        if era.wechat && !rows[k].1.contains("公众号") {
             sink.warn(
                 None,
                 format!("吠点卡 {out} 一行须注明公众号不插（读者在读正文）"),
@@ -933,8 +937,9 @@ fn upload_number(name: &str) -> Option<u32> {
         .flatten()
 }
 
-/// 1029 on: `images/publish/` holds exactly the images to upload, the two
-/// covers (`00-cover.*`, `00-cover-wide.*`) and then `01-…`, `02-…` in upload
+/// 1029 on: `images/publish/` holds exactly the images to upload, the
+/// cover `00-cover.*` (through 1204 also `00-cover-wide.*`, for 公众号) and
+/// then `01-…`, `02-…` in upload
 /// order without gaps; 正式配图 lists each of those rows in that order, as
 /// `publish/NN-….png`. Files that offsite.tsv vouches for count as present.
 fn lint_publish_dir(
@@ -942,6 +947,7 @@ fn lint_publish_dir(
     spec: Option<&card::Spec>,
     rows: &[(&str, &str)],
     offsite: &BTreeSet<String>,
+    wechat: bool,
     sink: &mut Sink,
 ) {
     let dir = images.join(card::PUBLISH_DIR);
@@ -961,10 +967,15 @@ fn lint_publish_dir(
             .map(str::to_string),
     );
     let is_cover = |n: &str| n.to_lowercase().starts_with("00-cover");
-    for (stem, what) in [
-        ("00-cover.", "3:4 封面"),
-        ("00-cover-wide.", "2.35:1 横版封面"),
-    ] {
+    let covers: &[(&str, &str)] = if wechat {
+        &[
+            ("00-cover.", "3:4 封面"),
+            ("00-cover-wide.", "2.35:1 横版封面"),
+        ]
+    } else {
+        &[("00-cover.", "3:4 封面")]
+    };
+    for &(stem, what) in covers {
         if !present.iter().any(|f| f.to_lowercase().starts_with(stem)) {
             sink.error(
                 None,
@@ -972,7 +983,20 @@ fn lint_publish_dir(
             );
         }
     }
-    // Byte order of the names is the upload order; the two covers lead.
+    if !wechat {
+        for f in present
+            .iter()
+            .filter(|f| f.to_lowercase().starts_with("00-cover-wide."))
+        {
+            sink.warn(
+                None,
+                format!(
+                    "publish/{f}：1205 期起不再出 2.35:1 横版封面（公众号已注销），删掉以免一起上传"
+                ),
+            );
+        }
+    }
+    // Byte order of the names is the upload order; the covers lead.
     let upload: Vec<&String> = present.iter().filter(|n| !is_cover(n)).collect();
 
     // Rows of 正式配图 must name publish/ files.
@@ -997,7 +1021,7 @@ fn lint_publish_dir(
             .split_once('-')
             .map(|(_, t)| t)
             .is_some_and(|t| t.starts_with("event-") || t.starts_with("bark-"));
-        if card && !line.contains("公众号") {
+        if wechat && card && !line.contains("公众号") {
             sink.warn(
                 None,
                 format!("publish/{name} 一行须注明公众号不插（读者在读正文）"),
@@ -1780,6 +1804,7 @@ mod tests {
         event: true,
         bark_cap: true,
         publish: true,
+        wechat: true,
     };
 
     /// An `images/` directory with these files in `publish/` (and `top` in
@@ -1892,6 +1917,46 @@ mod tests {
             f.contains("缺少3:4 封面") && !f.contains("缺少2.35:1"),
             "{f}"
         );
+    }
+
+    #[test]
+    fn after_wechat_only_the_tall_cover_and_no_account_notes() {
+        let era = Era {
+            wechat: false,
+            ..PUBLISH_ERA
+        };
+        let run = |d: &Path| {
+            let mut out = Vec::new();
+            lint_images(d, era, None, &BTreeSet::new(), &mut out);
+            out.iter()
+                .map(|f| f.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        // No wide cover: no error; 事件卡/吠点卡 rows need no 公众号 note.
+        let rows: Vec<String> = GOOD_ROWS
+            .iter()
+            .map(|r| r.replace("公众号不插", ""))
+            .collect();
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        let tall: Vec<&str> = GOOD
+            .iter()
+            .copied()
+            .filter(|n| !n.starts_with("00-cover-wide"))
+            .collect();
+        let d = publish_images("nowechat", &tall, &[], &rows);
+        let f = run(&d);
+        assert!(!f.contains("横版封面") && !f.contains("公众号"), "{f}");
+        // The 3:4 cover is still required.
+        let d = publish_images("nowechat-nocover", &GOOD[2..], &[], &rows);
+        let f = run(&d);
+        assert!(
+            f.contains("缺少3:4 封面") && !f.contains("缺少2.35:1"),
+            "{f}"
+        );
+        // A leftover wide cover would be uploaded: a warning.
+        let d = publish_images("nowechat-wide", &GOOD, &[], &rows);
+        assert!(run(&d).contains("不再出 2.35:1 横版封面"));
     }
 
     #[test]

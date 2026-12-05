@@ -93,6 +93,10 @@ const EVENT_OUTS: [&str; 6] = [
 ];
 pub const COVER_OUT: &str = "00-cover.png";
 pub const COVER_WIDE_OUT: &str = "00-cover-wide.png";
+/// The last issue with a 2.35:1 cover: it was for 公众号, which Develata
+/// closed on 2026-12-06. Later issues have the 3:4 cover only; earlier ones
+/// keep the wide one they were published with (EDITORIAL.md 纠错: no rewrites).
+pub const WIDE_COVER_UNTIL: u32 = 2612_1204;
 /// Mascot on the template covers, relative to the repo root.
 const AVATAR: &str = "common_images/profile_picture.png";
 /// 速览 entries per issue, main-post entries included (EDITORIAL.md 速览).
@@ -153,6 +157,11 @@ pub struct Spec {
     /// (0) keeps the old floor.
     #[serde(skip)]
     pub roundup_min: usize,
+    /// No 2.35:1 cover (issues after [`WIDE_COVER_UNTIL`]): [`load_spec`]
+    /// sets it from the issue's date. A Spec parsed straight from text keeps
+    /// the wide cover.
+    #[serde(skip)]
+    pub single_cover: bool,
 }
 
 /// An 事件卡 (from 2026-10-29): one main post's fact paragraphs, so a reader
@@ -592,7 +601,9 @@ impl Spec {
             (Job::Picked, Job::Picked)
         };
         items.push((format!("{PUBLISH_DIR}/{COVER_OUT}"), cover));
-        items.push((format!("{PUBLISH_DIR}/{COVER_WIDE_OUT}"), wide));
+        if !self.single_cover {
+            items.push((format!("{PUBLISH_DIR}/{COVER_WIDE_OUT}"), wide));
+        }
         let mut number = 0;
         let mut name = |tail: &str| {
             number += 1;
@@ -862,6 +873,12 @@ pub(crate) fn publish_era(key: Option<u32>) -> bool {
     key.is_none_or(|k| k >= PUBLISH_FROM)
 }
 
+/// Whether an issue (by [`issue_key`]) has a 2.35:1 cover besides the 3:4
+/// one. Unrecognised paths get the current rule (no).
+pub(crate) fn wide_cover_era(key: Option<u32>) -> bool {
+    key.is_some_and(|k| k <= WIDE_COVER_UNTIL)
+}
+
 /// Minimum 速览 entries for an issue (by [`issue_key`]). Unrecognised paths
 /// get the current rule.
 pub(crate) fn roundup_min_for(key: Option<u32>) -> usize {
@@ -889,6 +906,7 @@ pub fn load_spec(images: &Path) -> Result<Option<Spec>, String> {
     let key = issue.as_deref().and_then(issue_key);
     spec.publish = publish_era(key);
     spec.roundup_min = roundup_min_for(key);
+    spec.single_cover = !wide_cover_era(key);
     Ok(Some(spec))
 }
 
@@ -3660,6 +3678,15 @@ note = []
         assert_eq!(items[1].0, "publish/00-cover-wide.png");
         assert!(items[..2].iter().all(|(_, j)| matches!(j, Job::Picked)));
         assert_eq!(items.len(), names(&spec).len() + 2);
+        // After 1204 there is no wide cover to place.
+        let mut single = posts_spec(&annots, true);
+        single.single_cover = true;
+        let items = single.items();
+        assert_eq!(items[0].0, "publish/00-cover.png");
+        assert_eq!(items[1].0, "publish/01-tldr.png");
+        assert_eq!(items.len(), names(&single).len() + 1);
+        assert!(wide_cover_era(Some(WIDE_COVER_UNTIL)) && !wide_cover_era(Some(2612_1205)));
+        assert!(!wide_cover_era(None));
         // A post without a screenshot is a warning, not an error.
         let warns = spec.structure_warnings();
         assert_eq!(warns.len(), 1);
