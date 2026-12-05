@@ -83,6 +83,7 @@ AI 吠点是由 **[Develata](https://github.com/Develata)** 主理的独立内�
 | 2026 / 1201 | [亚马逊发开放模型，自报表里8项输Kimi](docs/2612/1201/doc_1201_publish.txt) | [配图说明](docs/2612/1201/images/README.md) | [来源入口](docs/2612/1201/sources/README.md) |
 | 2026 / 1202 | [生数自测加模型91%，纯代理也78%](docs/2612/1202/doc_1202_publish.txt) | [配图说明](docs/2612/1202/images/README.md) | [来源入口](docs/2612/1202/sources/README.md) |
 | 2026 / 1203 | [千问称总参数350亿，权重有568亿](docs/2612/1203/doc_1203_publish.txt) | [配图说明](docs/2612/1203/images/README.md) | [来源入口](docs/2612/1203/sources/README.md) |
+| 2026 / 1204 | [AI开15家真店全亏，第一名一单没卖](docs/2612/1204/doc_1204_publish.txt) | [配图说明](docs/2612/1204/images/README.md) | [来源入口](docs/2612/1204/sources/README.md) |
 
 正文采用可直接复制的纯文本，图片单独保存。阅读或发布时不需要依赖 Markdown 插图。
 
