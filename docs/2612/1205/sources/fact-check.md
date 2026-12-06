@@ -57,7 +57,7 @@
 | 据 Folha 报道，巴西一审判谷歌赔200万雷亚尔，涉营利 AI 假医生频道 | L4 | ⚠️ | `c-c-pt-folha-eq.txt`、`c-c-folha-replaced.txt` “A São Paulo court ordered Google to pay R$2 million … for keeping monetized YouTube channels in which avatars created with generative artificial intelligence posed as doctors. The ruling can be appealed.” | 一审、可上诉；判决须让政府所列 108 个网址相关内容下线（含 Google 原本保留的 14 个）；原告索赔 1 亿雷亚尔；判决书未取得 |
 | Alpöge 称证明黎曼猜想，克雷研究所称从公告到人类严格理解“必定艰难” | L1 | ✅ | `c-c-clay-update.txt:108` “The announcement by Levent Alpöge on 20 November 2026 that a proof of the Riemann Hypothesis had been found and formally verified …”；“The journey from this announcement to the required state of rigorous human understanding will undoubtedly be arduous.” | CMI 只评“从该公告到人类严格理解”的过程，不是认可证明；12-04 17:23 北京；书面原文无“奖金归属未定”，该说法仅见 IT 之家对播客的转述（未收） |
 
-不收：公安部网安局 AI 大模型监督检查通报（C9，已核原文，待 Develata 决定是否加入）；METR 困惑度断点笔记（C6，圈内；两家 β 用的损失指标不同，WorkBuddy 扫描“差 3.4 倍”的横向比较不成立）；Claude 遥控无人机（C4，个人演示，无成功率）；Mistral Vibe、MiniMax M4 与 FLE、IBM 通用智能体评测、矩阵乘法布尔电路解读、Arena“中美差 90 分”、Meta Muse 分责、Qwen Search-ASR、Antigravity 配额（见派工单“不收”）。
+不收：公安部网安局 AI 大模型监督检查通报（C9，已核原文，Develata 终审决定不收（2026-12-07））；METR 困惑度断点笔记（C6，圈内；两家 β 用的损失指标不同，WorkBuddy 扫描“差 3.4 倍”的横向比较不成立）；Claude 遥控无人机（C4，个人演示，无成功率）；Mistral Vibe、MiniMax M4 与 FLE、IBM 通用智能体评测、矩阵乘法布尔电路解读、Arena“中美差 90 分”、Meta Muse 分责、Qwen Search-ASR、Antigravity 配额（见派工单“不收”）。
 
 ## 四、卡片与批注
 

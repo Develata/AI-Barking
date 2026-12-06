@@ -34,7 +34,7 @@
 - Pipedream 与 Perplexity：状态页 `c-c-pipedream-status.*`、`c-c-perplexity-status.*`
 - 巴西判决：Folha 英文版 `c-c-folha.*`（原页含无效 UTF-8 字节，C 组替换解码后转出 `c-c-folha-replaced.txt`，见 `capture-log-c.md`）、葡文版 `c-c-pt-folha-eq.*`、La Voz de Galicia `c-c-lavoz.*`
 - 克雷研究所：`https://www.claymath.org/news/millennium-prize-problems-update/`（`c-c-clay-update.*`）、`c-c-clay-podcast.*`、`c-c-clay-rules.*`、`c-c-numberphile.*`、腾讯新闻 `c-c-qq-clay.*`
-- 已存档未入选：METR 趋势说明（`c-c-metr.*`，与扫描所给对比口径不一）、Claude 无人机博文（`c-c-drone.*`）、公安部相关报道（`c-c-sina-police.*`，待 Develata 定）
+- 已存档未入选：METR 趋势说明（`c-c-metr.*`，与扫描所给对比口径不一）、Claude 无人机博文（`c-c-drone.*`）、公安部相关报道（`c-c-sina-police.*`，Develata 终审决定不收）
 - 热度：`c-heat.json`、`c2-heat.json`、`c3-heat.json`、`c4-heat.json`、`c-hn-*.json`
 
 ## 隐私处理
