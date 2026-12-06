@@ -1,0 +1,361 @@
+OpenAI perplexity shows a trend break, but we don’t see this in agentic capability measures like ECI and MCI. We present a possible reconciliation: models differ in their ability to utilize multiple output tokens. - METR
+
+ Our Work
+
+ Research [/research]
+
+ Notes [/notes]
+
+ Updates [/blog]
+
+ Risk Assessment [/risk-assessment]
+
+ About [/about]
+
+ Donate [/donate]
+
+ Careers [/careers]
+
+ Search [/search]
+
+ [/]
+
+ Our Work 
+ [#]
+
+Research
+
+ [/research]
+
+Notes
+
+ [/notes]
+
+Updates
+
+ [/blog]
+
+Risk Assessment
+
+ [/risk-assessment]
+
+ About [/about]
+
+ Donate [/donate]
+
+ Careers [/careers]
+
+ Menu
+
+ [#]
+ ×
+
+Research note: OpenAI perplexity shows a trend break, but we don’t see this in agentic capability measures like ECI and MCI. We present a possible reconciliation: models differ in their ability to utilize multiple output tokens.
+
+CONTRIBUTORS
+
+ Megan Kinniment [/team/megan-kinniment/], 
+
+ Manish Shetty [/team/manish-shetty/], 
+
+ and
+
+ Brian Goodrich [/team/brian-goodrich/]
+
+DATE
+
+ December 5, 2026
+
+LISTEN
+
+ Listen to this page
+
+SHARE
+
+ Copy Link
+
+ Citation
+
+ BibTeX Citation
+ ×
+
+@misc{metr-2026-possible-explanation-for-trend-break-discrepancies,
+ title = {OpenAI perplexity shows a trend break, but we don’t see this in agentic capability measures like ECI and MCI. We present a possible reconciliation: models differ in their ability to utilize multiple output tokens.},
+ author = {Megan Kinniment and Manish Shetty and Brian Goodrich},
+ howpublished = {\url{https://metr.org/notes/2026-12-05-possible-explanation-for-trend-break-discrepancies/}},
+ year = {2026},
+ month = {12},
+}
+
+ Copy
+
+ Subscribe
+
+ Note
+ Notes are unpolished research updates directly from METR researchers, and have gone through less review than our research posts [/research/]. They do not necessarily reflect the views of METR as a whole.
+
+In this post we present a possible explanation for why OpenAI’s perplexity data shows a pronounced trend break, whilst some capability metrics like ECI (Epoch Capability Index) and MCI (METR Capability Index [https://metr.org/blog/2026-11-20-q4-2026-capability-update/]) do not. In short, we think that models also differ in their ability to effectively use multiple output tokens, and that improvements in this ability can drive progress on benchmarks, even whilst base-model log-perplexity changes little. We think that OpenAI models have historically differed in the balance of these two factors over time, and that this, combined with ECI and MCI allowing flexible output token use, is a possible explanation for the trend break discrepancy.1 [#fn:1]2 [#fn:2]
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-headline-headline-combined-title.webp]
+
+Base model log-perplexity seems likely to be at least somewhat correlated with various aspects of intelligence.3 [#fn:3] Therefore we might naively expect recent improvement in OpenAI models’ perplexity to be reflected in a similar trend break on various capability benchmarks. However, ECI and MCI, two aggregate capability measures, do not show a trend break at the appropriate time.
+
+We would like to be able to measure and notice sudden AI R&D acceleration. It is therefore somewhat concerning when different measures disagree about whether a trend break occurred or not.
+
+We think differences in models’ ability to utilize multiple output tokens, and differences in benchmark sensitivity to this ability, may explain the discrepancy.
+
+For the purposes of this post, we split model ability into two rough axes:
+
+Within token strength: the quality of computation that can be performed per token.
+
+Across token strength: The ability of the model to utilize multiple tokens effectively to complete tasks, i.e. via reasoning.
+
+We use proxies for these axes:
+
+For within token strength, we use OpenAI’s base-model log-perplexity.4 [#fn:4]5 [#fn:5]
+
+For across token strength, we use a much shakier proxy: the average number of output tokens that the model chooses to use on agentic benchmarks.6 [#fn:6]
+
+There are various reasons to be wary of ‘typical output tokens used on agentic benchmarks’ as a proxy for ‘across token’ strength. Most importantly, it doesn’t capture the ‘quality’ or efficiency of the use of multiple output tokens.7 [#fn:7] This issue is likely to cause ‘typical output tokens’ to especially underestimate the ‘across token’ strength of newer models, which may be more optimized for token efficiency. However, this proxy still seems useful enough: it is a quantitative measure that does in fact correlate with the introduction of reasoning models, and it also seems mechanistically reasonable that ‘more output tokens’ is positively related to ‘amount of computation being done across tokens’.8 [#fn:8]
+
+We can then plot this ‘typical output tokens’ measure against base-model log-perplexity, and see how OpenAI models have changed over time.
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-openai-eci-model-log-ppl-and-tokens-release-path.webp]
+
+A caveat we would like to emphasize about this plot: Although typical output tokens do not continue to increase much beyond GPT-5, we do not think this should be interpreted as OpenAI models not getting any stronger at reasoning across tokens. Instead, we think this is more just a limitation of ‘typical output tokens’ as a proxy for ‘across token’ strength.9 [#fn:9]
+
+We see some ‘sharp turns’ in this space, a first around when OpenAI started releasing reasoning models, and a second around late 2025 and early 2026.
+
+We can use a basic model to try to see how these two factors contribute to downstream capability measures. This model splits out ECI contributions correlated with base-model log-perplexity from ECI contributions correlated with (the log of) typical output tokens10 [#fn:10]:
+
+ECI = α − β log-ppl + γ log₁₀(tokens / 3,000)11 [#fn:11]
+
+We chose this functional form because it was simple.12 [#fn:12]
+
+Below is a contour plot showing what this model looks like when it is fit.13 [#fn:13] It predicts a gain of 10 ECI points for every 0.05 drop in base-model log-perplexity, or for every 4.2x increase in typical output tokens.
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-openai-eci-model-eci-model.webp]
+
+We fit ECI with a model that splits ECI contributions into two components, the component associated with log-perplexity, and the component associated with typical output tokens generated on agentic benchmarks. Each contour line represents the same estimated ECI. See this appendix [#sanity-checks-for-the-eci-estimation-model] for some basic checks that this model is not overparameterized by randomly shuffling its inputs and by holding out later models.
+
+The below figure shows the ECI contributions from each factor per model, and seems to give reasonably sensible splits. For instance, GPT-4.5 and GPT-4.1 have low ECI contributions correlated with typical output tokens, and ECI contributions correlated with log-ppl follow the general shape of the actual log-perplexity trends.
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-openai-eci-model-eci-bars.webp]
+
+ECI contributions from each factor per OpenAI model.
+
+We can also show these two ECI contributions over time.14 [#fn:14]
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-openai-eci-model-eci-over-time.webp]
+
+When reasoning models are introduced our fitted model displays a rapid increase in ECI contributions correlated with typical output tokens. This increase occurs during a plateau in the base-model log-perplexity of OpenAI models. This fitted model also displays a recent acceleration in ECI contributions correlated with base-model log-perplexity, with a slight relative diminishment in ECI contributions correlated with typical output tokens.
+
+For reconciling the difference in agentic performance and perplexity trends, we find it somewhat encouraging that this relatively simple model can approximate the ECI results.
+
+During the writing of this post Anthropic released its own loss metrics.15 [#fn:15] We can apply this same methodology to Anthropic models.
+
+We can see that Anthropic’s loss metrics do not show a very pronounced recent trend break like OpenAI’s perplexity data.
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-side-by-side-log-ppl-over-time.webp]
+
+We also know that we don’t see very large (e.g. >3x) trend breaks in ECI and MCI trends for Anthropic models (similar to OpenAI models). Since Anthropic models show relatively smooth trends on ECI / MCI and their pretraining metric, we might therefore also expect to see smooth changes in ‘typical output tokens’, our proxy of the ‘across token’ component of strength.
+
+And this does seem to be the case. When looking at pretraining loss vs ‘typical output tokens’ over time, we see two relatively abrupt ‘turns’ for OpenAI models but this is less pronounced for Anthropic models.16 [#fn:16]
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-side-by-side-log-ppl-and-tokens-release-path.webp]
+
+This can also be observed in predicted ECI contributions. We can see that the two contributions have a more similar relative share over time for Anthropic models compared to OpenAI models.
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-side-by-side-eci-over-time.webp]
+
+A caveat here is that we think this methodology is somewhat worse for Anthropic models, since the pretraining metric is more highly correlated with ‘typical output tokens’ than it is for OpenAI models. This correlation makes it harder for our fit to distinguish contributions from the two factors for Anthropic models. The relative 95% CI widths of the Anthropic fit parameters are quite a bit larger than for the OpenAI fit.17 [#fn:17] It seems like the relative share of predicted contributions changes less over time for Anthropic models than for OpenAI models, though this is uncertain. We are particularly unconfident about the overall ‘level’ of this predicted relative share for Anthropic models, since it is very sensitive.
+
+Overall, we think that these Anthropic results serve as a rough sanity check of our methods within this post.
+
+Discussion
+
+We think improvements in ‘ability to effectively use multiple output tokens’, which is not well captured by base-model log-perplexity, are a fairly plausible way to account for why OpenAI models have only steadily improved on agentic capability metrics like ECI and MCI, despite recent rapid drops in the base-model log-perplexity of OpenAI models.
+
+However, we emphasize that this work was done in a scrappy fashion, and other explanations are possible. In particular, our use of ‘output tokens that models typically use’ as a proxy for ‘reasoning quality’ seems like it will predictably fail to capture advances in ‘across token quality’, i.e. the ability to harness multiple output tokens to reason better, without just simply using more tokens.
+
+We also want to emphasize that these results don’t preclude seeing a trend break on agentic benchmarks like ECI and MCI in the future. We do (tentatively) think that the current absence of a trend break in ECI and MCI for OpenAI models is the result of combining relative speedups in the growth rate of log-perplexity, with relative18 [#fn:18] slowdowns in the growth rate of capability associated with scaling reasoning and agentic capabilities. However, we do not think we have presented evidence here that implies that this will continue. It seems entirely possible to us that we could see increases in the growth rate of both ‘components’ of strength, and that this could result in much more capable models in the near future.
+
+Finally, during the writing of this post it became clear that it would be useful to have a better proximal measure of ‘post-training associated’ capability. Similar crisp and mechanistically satisfying benchmarks exist for various ‘pre-training associated’ capabilities, like no chain-of-thought factual recall and reasoning benchmarks (e.g. NCKI, NCRI). One for ‘post-training associated’ capability would be helpful.19 [#fn:19]
+
+Appendix
+
+The introduction of reasoning models
+
+We know that using output tokens to reason about problems can improve performance on various downstream tasks. For instance, when OpenAI released o1 they showed that it performs better than GPT-4o on various “reasoning-heavy” tasks, even though the base model log-perplexity of these two models is identical.
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/doc-image4.webp]
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/doc-image15.webp]
+
+Source: Learning to reason with LLMs [https://openai.com/index/learning-to-reason-with-llms/]
+
+Typical output tokens for OpenAI models
+
+Unsurprisingly, when reasoning models were introduced, the number of output tokens that OpenAI models used per benchmark also increased (as shown below). These models continued to score better on benchmarks, despite the log-perplexity of their base models not improving much.
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-openai-output-tokens-output-tokens-over-time.webp]
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-openai-eci-model-typical-output-tokens.webp]
+
+We estimate the typical number of output tokens per model on tasks by averaging across reasoning and agentic benchmarks.20 [#fn:20] We can see that o1, OpenAI’s first public reasoning model, uses many more tokens than previous models. We can also see that the later non-reasoning models, GPT-4.5 and GPT-4.1, use far fewer tokens than typical recent OpenAI models that use reasoning.
+
+Sanity checks for the ECI estimation model
+
+The ECI modeling we do has three fitted parameters and few data points (i.e., OpenAI models), so one concern is that it would fit almost any data. We perform some basic and non-exhaustive sanity checks for this:
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-openai-robustness-checks-shuffle-shuffle.webp]
+
+We randomly shuffled either one input (output tokens or log-ppl) or both between models, and refitted the ECI model on each shuffling. We observe that predictability (as measured by R²) reduces in all 3 conditions. Particularly, with both shuffled, the median R² between estimated and published ECI is 0.10.
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-openai-robustness-checks-holdout-holdout.webp]
+
+We fit our estimation model up to GPT-5.4 and predicted the ECI for models after that point. The error (RMSE) is 2.7 ECI points. Fitting ECI as a straight line in release date on the same 12 models, without log-ppl or tokens as inputs, gives an error of 7.7 points. So while ECI goes up over time, this indicates that our model does better than just extrapolating the time trend.
+
+Token use for various MCI levels
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/pretraining-strength-with-gpt-6-2-astra-react-tokens-to-reach.webp]
+
+The choice of 400 MCI here is fairly arbitrary; the general pattern is similar at other levels. For any given task set and MCI level, we would expect the tokens required to asymptote towards some floor corresponding to the minimum required actions. Here we also see that token efficiency can be significantly improved without large changes in base-model log-perplexity.
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/pretraining-strength-with-gpt-6-2-astra-react-token-levels.webp]
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/pretraining-strength-with-gpt-6-2-astra-react-token-fixed-levels.webp]
+
+Whether we look at the final MCI value for models, or fixed MCI intervals, we typically see that stronger models (in terms of base-model log-perplexity) use fewer tokens to reach it, but the ability to improve token efficiency at similar log-perplexity is also evident.
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/pretraining-strength-tokens-to-reach.webp]
+
+Models require fewer tokens to reach a fixed MCI level on TH2 tasks, as their base-model log-perplexity decreases. Here we use a full calibration of MCI (using TH1.1, TH2, and MirrorCode tasks, and all models that we have data for), but show here the MCI for these models only from their scores on TH2 tasks.
+
+Typical output tokens for Anthropic models
+
+ [/assets/images/possible-explanation-for-trend-break-discrepancies/effective-log-ppl-anthropic-eci-model-typical-output-tokens.webp]
+
+Footnotes
+
+We also apply a similar analysis to Anthropic models, using Anthropic’s recently released pretraining loss data. ↩ [#fnref:1]
+
+This post does not try to explain the cause of the drop in OpenAI's log-perplexity. ↩ [#fnref:2]
+
+OpenAI has recently claimed [https://openai.com/index/people-must-remain-in-control-of-the-future/] that perplexity is their “closest approximation of model IQ”. ↩ [#fnref:3]
+
+And where we analyze Anthropic models, we use their provided pretraining loss. ↩ [#fnref:4]
+
+We also think evaluations like NCRI, and especially NCKI [https://github.com/neelnanda-io/nocot-bench], are good proxies for this, since empirically they are quite well-correlated with base-model log-perplexity for OpenAI models. ↩ [#fnref:5]
+
+Averaging across benchmarks, see this appendix section [#typical-output-tokens-for-openai-models]. ↩ [#fnref:6]
+
+Once a model succeeds on a task, future models often succeed with fewer tokens. See this appendix section [#token-use-for-various-mci-levels] for token efficiency improvements on HCAST tasks. ↩ [#fnref:7]
+
+See this appendix section [#the-introduction-of-reasoning-models]. ↩ [#fnref:8]
+
+For instance, there may be various reasons it is undesirable to continue scaling raw amounts of reasoning tokens indefinitely, and efforts may have instead been focused on improving the models’ quality of use of multiple tokens. ↩ [#fnref:9]
+
+As inputs we use log-perplexity values reported for OpenAI models and the typical output tokens spent by a model over eight benchmark suites. We use token counts at the highest reasoning effort available. Since not every model is run on every benchmark, and benchmarks need different token amounts, we scale all counts to WeirdML-equivalent tokens (using each benchmark’s average ratio to WeirdML). ↩ [#fnref:10]
+
+Where 3,000 is a scaling parameter that is roughly equivalent to the typical tokens that GPT-3.5 uses. Later, when we fit this model to Anthropic models, we use 10,000 instead, which is roughly equivalent to the typical tokens that Claude 3 Opus uses. ↩ [#fnref:11]
+
+Other models or functional forms might well be more accurate, more principled, or better in various ways. We used a simple linear form for this post as a first-pass analysis. ↩ [#fnref:12]
+
+We fit the parameters of our model globally to 15 OAI models and get: α = 308 is the intercept, β = 202 is “how much ECI you gain from 1.0 lower log-ppl”, and γ = 16.0 is “how much ECI you gain from 10x more tokens”. Finally, this also provides us “how much lower would log-ppl have to be to gain the same ECI as 10x more tokens?” to be γ / β ≈ 0.079 (95% CI: 0.057 to 0.106 from a bootstrap over models). ↩ [#fnref:13]
+
+We omit GPT-4.1 and GPT-4.5, since these are non-reasoning models that were released after the introduction of reasoning models (i.e. after o1). ↩ [#fnref:14]
+
+https://www.anthropic.com/research/measuring-capabilities-pacing-frontier [https://www.anthropic.com/research/measuring-capabilities-pacing-frontier] ↩ [#fnref:15]
+
+Note that we drop Claude 2 from this analysis because we only have token data for it from a single benchmark. ↩ [#fnref:16]
+
+For OpenAI, α = 308 (95% CI: 275 to 367), β = 202 (167 to 268), γ = 16.0 (13.4 to 18.4). For Anthropic, α = 324 (251 to 360), β = 685 (434 to 816), γ = 14.2 (7.4 to 25.1). This means the half-width of the 95% CI, relative to the estimate, is very roughly 15% for OpenAI and 17% for Anthropic on α; 25% and 28% on β; and 16% and 62% on γ. ↩ [#fnref:17]
+
+Where relative is with respect to the output capability gains from each component, not prior absolute amounts of capability gain. ↩ [#fnref:18]
+
+Another affordance that would be helpful is being able to run older models. ↩ [#fnref:19]
+
+Since some benchmarks need more tokens than others, and not all models are run on every benchmark, we scale token counts on each benchmark to match a reference benchmark (WeirdML), before averaging across benchmarks. ↩ [#fnref:20]
+
+Cite
+
+@misc{metr-2026-possible-explanation-for-trend-break-discrepancies,
+ title = {OpenAI perplexity shows a trend break, but we don’t see this in agentic capability measures like ECI and MCI. We present a possible reconciliation: models differ in their ability to utilize multiple output tokens.},
+ author = {Megan Kinniment and Manish Shetty and Brian Goodrich},
+ howpublished = {\url{https://metr.org/notes/2026-12-05-possible-explanation-for-trend-break-discrepancies/}},
+ year = {2026},
+ month = {12},
+}
+
+METR studies the most advanced AI agents to understand whether their developers are on track to lose control of them. Subscribe to our newsletter for updates.
+
+ Subscribe
+
+Want to contribute to this work? METR is hiring: View open roles [/careers]
+
+Featured research
+
+METR's research measures what AI agents can do on a computer, and whether they might take actions no human intended.
+
+Measuring the Self-Reported Impact of Early-2026 AI on Technical Worker Productivity
+
+A survey of 349 technical workers finds a median 1.4–2x self-reported change in value of work due to AI tools, expected to grow over time, though there are reasons to be skeptical of the magnitude.
+
+ Read more [/blog/2026-05-11-ai-usage-survey/]
+
+Early Work on Monitorability Evaluations
+
+We show preliminary results on a prototype evaluation that tests monitors' ability to catch AI agents doing side tasks, and AI agents' ability to bypass this monitoring.
+
+ Read more [/blog/2026-01-19-early-work-on-monitorability-evaluations/]
+
+How Does Time Horizon Vary Across Domains?
+
+We build on our time-horizon work and analyze 9 benchmarks for scientific reasoning, math, robotics, computer use, and self-driving in terms of time-horizon trends; we observe generally similar rates of improvement to the 7-month doubling time in our original time-horizon work.
+
+ Read more [/blog/2025-07-14-how-does-time-horizon-vary-across-domains/]
+
+ [/]
+
+METR (pronounced “meter”) is a nonprofit that studies the most advanced AI agents to understand whether their developers are on track to lose control of them.
+
+ Subscribe
+
+Resources
+
+Research [/research]
+
+Notes [/notes]
+
+Updates [/blog]
+
+Frontier AI Safety Policies [/fsp]
+
+Follow METR
+
+ Substack [https://metr.substack.com]
+
+ X (Twitter) [https://x.com/METR_Evals]
+
+ Bluesky [https://bsky.app/profile/metr.org]
+
+ LinkedIn [https://www.linkedin.com/company/metr-evals/]
+
+ GitHub [https://github.com/METR/]
+
+Company
+
+About Us [/about]
+
+Careers [/careers]
+
+Donate [/donate]
+
+Privacy [/privacy]
+
+info@metr.org [mailto:info@metr.org]
+
+press@metr.org [mailto:press@metr.org]
+
+ © 2026 METR. All rights reserved.

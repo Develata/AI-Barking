@@ -1,0 +1,129 @@
+How the NSA Advisory implies 256-bit ECC is broken
+
+ [/]
+
+Dead Neurons [/]
+
+SubscribeSign in
+
+How the NSA Advisory implies 256-bit ECC is broken
+
+Decoding the clues pointing to a classical weakening of 256-bit elliptic curves
+
+ [https://substack.com/@nickfw]
+
+Nick Rogers [https://substack.com/@nickfw]
+
+Dec 04, 2026
+
+14
+
+1
+
+2
+
+Share
+
+Last Saturday, I wrote a piece [https://deadneurons.substack.com/p/is-ai-about-to-break-encryption] trying to make sense of the rumours that frontier AI labs were sitting on a breakthrough in cryptography. On Monday, part of that mystery cleared up when Anthropic published four papers [https://github.com/anthropics/formal-math/blob/main/lattices/papers/01-quasi-polynomial-quantum-algorithms.pdf] describing a quasi-polynomial quantum algorithm against structured module lattices. Both Anthropic and the newly formed Cryptography Incident Review Group [https://cirg.org/statements/1/] quickly confirmed that the attack is strictly quantum and deeply galactic, requiring vastly more than 2^1000 quantum operations even on the smallest standardised parameters.
+
+However, the following day on 1 December, the National Security Agency issued a cybersecurity advisory titled Immediate Actions to Push Toward Post-Quantum [https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF] (PP-26-4956), accompanied the next day by an unusually blunt press release [https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/] instructing operators of national security systems to “immediately accelerate” their migration. The release noted that frontier AI companies (which the administration now refers to as “SI”, for Super Intelligence) had responsibly disclosed discoveries impacting the security of cryptography currently in use, adding that this threat, “alongside the existing concerns about quantum computing”, posed a significant danger.
+
+Hours later, the NSA, CISA, and the White House Office of the National Cyber Director issued a joint statement [https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities] reassuring the public that there is no “immediate and widespread threat”, followed on 3 December by an eight-company statement [https://blog.google/innovation-and-ai/technology/safety-security/post-quantum-cryptography-statement/] from Amazon, Anthropic, Apple, Cloudflare, Google, Microsoft, OpenAI, and Oracle endorsing the urgency. That same afternoon, Google’s Chrome Security Team dropped the most concrete clue of the week: a terse blog post [https://blog.google/security/keeping-https-connections-safe-in-chrome/] announcing that on 15 March 2027, only 102 days away, Chrome will stop trusting Certification Authority (CA) keys using ECDSA P-256, throwing full-page warnings on any site whose certificate chain still depends on one.
+
+None of the underlying research has been published, so the following is an interpretation and there’s no guarantee it’s right. A sceptic can reasonably point out that the NSA has disliked P-256 since it introduced CNSA 1.0 a decade ago, and that more than 99% of affected web certificates expire before March anyway, making Chrome’s deadline easier to absorb than it looks. Future disclosures could easily revise the picture. Even with those caveats in mind, putting the NSA and Google statements side by side narrows the possibilities remarkably tightly, and ironically points to solid reasons for most people to stay calm.
+
+Thanks for reading Dead Neurons! Subscribe for free to receive new posts and support my work.
+
+Subscribe
+
+Reading between the lines
+
+Start with what the primary documents say:
+
+In its 2 December press release [https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/], the NSA warns that the AI disclosures threaten deployed cryptography "alongside the existing concerns about quantum computing", with no mention of any quantum hardware leap. That points to a classical attack running on ordinary computers, not a quantum-only result.
+
+Section 1 of PP-26-4956 [https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF] tells engineers to inventory algorithms outside its approved suites, specifically naming "DSA, elliptic curves other than P-384 or P-521 for ECDH or ECDSA, EdDSA, deprecated Diffie-Hellman groups, pairing-based cryptography". Section 2 adds "Removing all weaker elliptic-curve and deprecated DH options (e.g., IKE groups 22-24)" and, reversing years of NSA opposition to hybrids, allows hybrid key exchange "according to IETF RFC 10024 specifications" (bolting ML-KEM-768 onto X25519).
+
+Section 3 instructs operators setting up root certificates to "Verify the use of RSA 3K or P-384 as the base size for roots", with footnote 3 explicitly adding that "2K may be required for legacy support in certain instances". Meanwhile, the whole advisory and the eight-company statement [https://blog.google/innovation-and-ai/technology/safety-security/post-quantum-cryptography-statement/] prescribe migrating onto ML-KEM, ML-DSA, and AES-256.
+
+On 3 December, the day after the eight-company briefing, Chrome announced [https://blog.google/security/keeping-https-connections-safe-in-chrome/] that "As of March 15, 2027, Chrome intends to stop trusting Certification Authority (CA) keys using ECDSA P-256 (secp256r1)", linking directly to PP-26-4956, leaving RSA-2048, RSA-3072, and P-384 roots completely untouched, and only "strongly encouraging" website operators to rotate their own P-256 server keys.
+
+Lay those statements side by side and they divide modern cryptography cleanly into algorithms still treated as usable and algorithms suddenly flagged to come out:
+
+ [https://substackcdn.com/image/fetch/$s_!Cj3h!,f_auto,q_auto:good,fl_progressive:steep/https%3A%2F%2Fsubstack-post-media.s3.amazonaws.com%2Fpublic%2Fimages%2F82439eba-0786-442b-8797-c3391aa9c11b_1080x483.png]
+
+Every single algorithm in the red rows shares one mathematical backbone: discrete logarithms over roughly 256-bit (or smaller) prime groups, while symmetric ciphers, post-quantum lattices, RSA factoring, and larger 384-bit curves all sit on the green side. Put those pieces together and the likeliest culprit is a concrete classical weakening of 256-bit elliptic-curve cryptography (the family behind P-256 on the web, X25519 and Ed25519 in messaging and SSH, and secp256k1 in Bitcoin and Ethereum), pushing 256-bit curves toward brute-force crackability while leaving RSA and P-384 intact for now.
+
+The public actions even bracket how fast the attack can be. Previously, the best classical way to break a 256-bit elliptic curve was a generic search method called Pollard's rho, which takes roughly the square root of the key space - p^(1/2), or 2^128 operations - safely beyond what any computer on Earth could ever run. If an AI had found an ultra-fast polynomial-time break, or even a Number Field Sieve equivalent (the subexponential L[1/3] speed that governs RSA factoring), then P-384 would collapse to roughly 2^56 operations (or far less in polynomial time) and break easily on a modest server cluster, making both the NSA's and Chrome's endorsement of P-384 nonsensical. Conversely, if the attack were purely theoretical, only winning at astronomically large key sizes like several public preprints this autumn, Chrome wouldn't be breaking websites in March.
+
+That leaves a narrow middle band: a shortcut scaling somewhere around p^(1/3) (my personal best guess, as it leaves P-384 with roughly 128 bits of security), or p^(1/4), or subexponential L[1/2], landing roughly between 2^64 and 2^85 operations on 256-bit curves while keeping P-384 between 2^96 and 2^128. At 2^70 to 2^85 operations, nobody is cracking random website certificates on a laptop, which neatly squares with the government saying there's no "immediate and widespread threat". At the same time, forging a single high-value root certificate moves into nation-state compute range, and the history of cryptanalysis shows that once an algebraic wall cracks, the first paper is rarely the fastest one.
+
+ [https://substackcdn.com/image/fetch/$s_!bOqD!,f_auto,q_auto:good,fl_progressive:steep/https%3A%2F%2Fsubstack-post-media.s3.amazonaws.com%2Fpublic%2Fimages%2Fa1d20249-f554-477a-873e-cbe1ca59b64d_1080x445.png]
+
+The danger of saying too much and too little at the same time
+
+You can guess the government's rationale for hinting so loudly without actually saying what broke. If frontier models have found an algebraic shortcut against 256-bit curves, publishing the paper would hand adversaries a live weapon before CAs and vendors finish rotating keys. Keeping the technical details quiet is meant to buy time and make it harder for others to replicate the break quickly.
+
+In practice, secrecy by breadcrumb is fairly foolish because it delivers the worst of both worlds. Any rival intelligence agency or overseas AI lab just received the single most valuable hint in mathematical research: near-certain confirmation that a practical classical shortcut against 256-bit curves exists, paired with an exact map of which neighbouring problems still hold. Knowing a theorem is true and knowing its rough scaling already collapses most of the search space for a frontier model running automated proof search.
+
+Meanwhile, the people left genuinely blind are the defenders, enterprises, and ordinary citizens. Vague federal alarms followed by ominous social-media posts from briefed executives create a vacuum that markets inevitably fill with worst-case fantasies. Within 24 hours of the statements, Bitcoin plunged 12% to 14% toward $51,000 [https://www.cnbc.com/2026/12/03/bitcoin-btc-crypto-quantum-security-risks.html], wiping out billions in leveraged positions on sheer conjecture. Security teams across thousands of companies are now scrambling to triage an unnamed threat without knowing whether they have 100 days or 10 years. Simply naming the affected primitive and rough security margin, while withholding the algorithm itself until mitigations land, would have calmed the panic without giving adversaries a single line of maths they haven't already deduced anyway.
+
+Why it's not an apocalypse
+
+In last weekend's framework [https://deadneurons.substack.com/p/is-ai-about-to-break-encryption], this lands squarely in World 1: specific 1980s curve maths has sprung a leak without collapsing quantum complexity or breaking everyday symmetric encryption, leaving us with an urgent plumbing job rather than a meltdown. For 15 years, Silicon Valley parked on the 128-bit floor (256-bit curves) because the arithmetic ran 3 to 4 times faster than P-384, relying on an unproven security bound as a law of nature. When the NSA ditched P-256 for P-384 back in 2016, academics mocked it as overkill; a decade later, that margin of safety has bought government roots a clean buffer while the rest of the web is forced into a rush rotation.
+
+Even on the commercial web, over 99% of affected certificates expire before 15 March anyway, CAs can issue P-384 or RSA-3072 replacements immediately while browsers finish rolling out hash-based Merkle Tree Certificates [https://blog.google/security/keeping-https-connections-safe-in-chrome/] early next year, and roughly 73% of human traffic hitting Cloudflare's edge [https://radar.cloudflare.com/post-quantum] already uses post-quantum key exchange. Traditional banking, protected by private networks, symmetric hardware modules, and legal reversibility, barely flinches. The main everyday privacy gap sits in older web links without post-quantum protection and messengers still relying purely on classical 256-bit curves, such as WhatsApp, whereas Signal already mixes post-quantum encryption into its chat protocols [https://signal.org/blog/spqr/].
+
+The sharpest acute pain sits in cryptocurrency, where transactions are irreversible by design. Bitcoin and Ethereum rely on 256-bit secp256k1 (and Solana on 255-bit Ed25519), and roughly 1.1 million early Bitcoin from the Satoshi era have their public keys exposed directly on the ledger, alongside modern Taproot addresses and reused wallets. At 2^85 operations, cracking one key is still a billion-dollar superpower project. The catch is that if the attack uses a technique called index calculus, an attacker would pay the heavy computation once for the entire curve and would then unlock exposed keys in minutes. A credible classical curve break forces an ugly governance fight over emergency upgrades and what to do with unmovable exposed coins.
+
+The catch in the rush to ML-KEM
+
+Every official statement this week steers the world toward the same shelter: bolt NIST's flagship post-quantum lattice standard (ML-KEM) onto today's web traffic, then migrate signatures to its sister algorithm, ML-DSA. In the short term, that's completely sensible advice. Yet two uncomfortable ironies sit underneath it. First, hybrid web encryption was sold as belt-and-braces protection, forcing an attacker to crack both classical elliptic curves and post-quantum lattices. If 256-bit curves have been weakened, then that classical belt has quietly snapped, turning hybrid web traffic into a 100% single-point bet on ML-KEM.
+
+Second, that stampede arrives in the exact same week Claude showed that the tidy algebraic rings behind ML-KEM and ML-DSA admit a faster quantum shortcut. To be completely fair, Anthropic's paper poses zero practical threat to ML-KEM today: it needs a massive quantum computer, its operation count sits far past 2^1000, and independent cryptographers still consider ML-KEM and ML-DSA the strongest public-key algorithms ready to deploy.
+
+Still, step back and look at the bigger picture. Earlier this year, researchers also found classical shortcuts against Classic McEliece [https://eprint.iacr.org/2026/1630], a 1970s code-based system long treated as cryptography's safest bunker, with follow-on work [https://eprint.iacr.org/2026/1984.pdf] cutting key recovery below every claimed NIST security tier. Frontier AI has inverted the basic clock that kept modern encryption stable for 40 years: the half-life of an unproven piece of clever algebra is now shorter than the time it takes to replace a root certificate or upgrade a blockchain.
+
+Swapping an elliptic-curve monoculture for a lattice monoculture puts out this quarter's fire while setting up the sequel. We should instead pursue post-quantum hybrids pairing genuinely unrelated mathematics such as ML-KEM alongside error-correcting codes like HQC [https://www.nist.gov/news-events/news/2025/03/nist-selects-hqc-fifth-algorithm-post-quantum-encryption] or unstructured lattices like FrodoKEM, and long-lived roots anchored in pure hash-based signatures (SLH-DSA and Merkle Tree Certificates) where almost no algebraic structure exists for AI to pull apart. Even if this week's undisclosed paper turns out to be milder than implied, the era of betting the internet on any single cryptographic family should end.
+
+Thanks for reading Dead Neurons! Subscribe for free to receive new posts and support my work.
+
+Subscribe
+
+14
+
+1
+
+2
+
+Share
+
+Discussion about this post
+
+CommentsRestacks
+
+ [https://substack.com/profile/429430193-future-cognitive-capital?utm_source=comment]
+
+Future Cognitive Capital [https://substack.com/profile/429430193-future-cognitive-capital?utm_source=substack-feed-item]
+
+2d [https://deadneurons.substack.com/p/interpreting-the-nsa-advisory/comment/403885098]
+
+On the edge-to-origin hop behind many CDNs: Cloudflare has put a number on it. Only about 18.3% of its connections to customers' own servers used post-quantum key exchange.
+
+Like
+
+Reply
+
+Share
+
+TopLatestDiscussions
+
+Ready for more?
+
+Subscribe
+
+© 2026 Dead Neurons · Privacy [https://substack.com/privacy] ∙ Terms [https://substack.com/tos] ∙ Collection notice [https://substack.com/ccpa#personal-data-collected]
+
+ Start your Substack [https://substack.com/signup?utm_source=substack&utm_medium=web&utm_content=footer]Get the app [https://substack.com/app/app-store-redirect?utm_campaign=app-marketing&utm_content=web-footer-button]
+
+Substack [https://substack.com] is the home for writing, [https://substack.com/get-started] podcasting, [https://substack.com/podcasts] and media founders. [https://substack.com/startups]
