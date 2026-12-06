@@ -73,12 +73,6 @@
 
 | 期次 | 标签 | 事实 |
 |---|---|---|
-| 1202 | 协议 | OpenAI 签 SpaceX，Grok Build 续供模型，未给商业条款 |
-| 1202 | 语音 | 谷歌发 Gemini-4-Live 预览，音色复刻限 API 第3档项目 |
-| 1202 | 产品 | OpenAI 开放 Dots，企业免至1/13，Work/Codex 计额 |
-| 1202 | 安全 | GitHub 内部数据称1-10月检出超2亿漏洞，同比增100%，未归因 AI |
-| 1202 | 算力 | AWS 在客户机房建运专用设施，经 Bedrock 供获批地区跑 Claude |
-| 1202 | 推理 | SGLang 分页：自测单卡+NVMe 热身后单请求解 DeepSeek-V4 |
 | 1203 | 算力 | Axel Labs 自测：单张4090加468GiB 内存跑748B 模型 |
 | 1203 | 加密 | Tailscale：两端均1.106起自动加后量子混合握手，旧版回退 |
 | 1203 | 开源 | OpenEuroLLM 发 Prelude-9B 基座，公开检查点与训练日志 |
@@ -89,6 +83,12 @@
 | 1204 | 预测 | 亚马逊开放 Chronos-3 权重，文字背景经大模型转写后可辅助预测 |
 | 1204 | 绘图 | Recraft 接入 FLUX-3.1，每张4至59积分，限含外部模型的套餐 |
 | 1204 | 测度 | Anthropic 公开自家预训练损失曲线，称拿损失衡量前沿研发节奏易被钻空子 |
+| 1205 | 语音 | 微软发 MAI-Transcribe-2.5 转写模型，称1小时音频推理约6秒 |
+| 1205 | 记忆 | Hatchery 自测：智能体直查原始日志，记忆基准85.7%、成本4.73美元 |
+| 1205 | 框架 | 微软预印本：Freehand 框架11种前沿设置均胜原厂，单基准上弱模型原厂反胜 |
+| 1205 | 事故 | Pipedream 称部分密钥泄露，Perplexity 暂停相关连接器 |
+| 1205 | 判决 | 据 Folha 报道，巴西一审判谷歌赔200万雷亚尔，涉营利 AI 假医生频道 |
+| 1205 | 数学 | Alpöge 称证明黎曼猜想，克雷研究所称从公告到人类严格理解“必定艰难” |
 
 ## 已发过
 
@@ -166,3 +166,4 @@
 | 1202 | 生数自测加模型91%，纯代理也78%：生数科技12月1日起在 GitHub 与 HF 公开200亿主模型 Motubrain-2.0、83.3亿 Nano 及真机推理代码，此前公开60项质检算子、公布288小时语料统计（Base BF16 39.05 GB，官方提供 Astribot S1 与 AgileX PiPER 两款真机部署指南）；技术报告自测4项已见指令桌面任务模型单跑22%（7/32）、纯代理（GPT-6.1-sol）78%（25/32）、加模型91%（29/32），10项受控任务（5台机器人）V1至V6 44%→63%（31/71→45/71）；AppSo/爱范儿把“13台、18项家务”与已见指令91%并列；InfoQ 称“全家桶开源”，主仓库、已核模型卡及数据集卡均为 CC BY-NC-SA 4.0 禁商用（Data Hub 站点代码及所列算子为 Apache 2.0，独立 Audition 仓库为 CC BY-NC-SA 4.0），所核主仓库快照无代理框架、HF 数据集页标文件待上传；成本表71次试验（含成败）单回合中位耗时144→487秒、工具14→62次、词元（输入输出）67万→519万。【跟进1130】八巨头后量子联署与 WireGuard 研新版：官网标12月2日 OpenAI、Anthropic 等八家联署促迁 NIST 后量子标准（Cloudflare 官号多列 SpaceX），北京时间12月3日凌晨 WireGuard 创始人发邮件称开始研究 v2、能安全离线交换时可启用256位预共享密钥；网易转 InfoQ 称 HTTPS、SSH 加密恐被破解，联署仅两句，美方 ONCD/NSA/CISA 联合声明当前评估近期前沿模型进展对所涉现役密码尚无广泛即时威胁；Cloudflare CEO 称听过简报且是大事但难公开全部细节，联署与三机构均未给算法、成本、期限及与 Anthropic 论文关联；创始人邮件未给 v2 规范软件、未称现役已破 |
 | 1203 | 千问称总参数350亿，权重有568亿：【千问 Qwen4-35B-A3B】千问 12/4 在 Hugging Face 开源（Apache-2.0），Qwen Cloud 页写“a total of 35 billion parameters”、阿里云百炼页写“总参数350亿”；模型卡原文“35B with 3B activated, plus 20B n-gram embedding and 2B MTP”，HF API 计仓库权重 56,823,261,843 参数（568亿），BF16 33 片共约113.6 GB；吠点：Unsloth 页首称3比特版18GB 内存可跑且表文件放 SSD，配置要求一节限定短上下文，UD-IQ3_XXS 自测准确率94.8%（比 BF16 低0.5个点，Unsloth 自家题集）；该档两片量化权重共28.7 GB；未进正文：HF 博客写约3.8B 激活（模型卡3B，读者稿检查后删）、扫描称“18GB 指约9.3GB 的 IQ1_S”与原文不符、IT之家“可直接跑在单张显卡上”为 L5 转述。【Mistral Crashtral】北京 12/3 22:02 官方社媒公布预览（博客“early preview”），8 款车型约4万次整车碰撞仿真预训练（论文表6 精确为39,824），官方称用一辆没见过的皮卡的仿真微调、按拟合曲线达目标精度（相对位移误差4%）需44次，只练过一款车的最好模型108次；权重计划2027年1月上 HF，官方称验证与认证仍靠传统仿真、实车测试和工程师签字；吠点：博客称“几秒”预测、未写网格与硬件，论文称量产车模型超2000万节点、M 号模型单张 H200 一帧9秒、40帧估算约6分钟；论文称比对仿真而非实车、首版“not yet a production tool”，车型为1996–2020公开模型、无电动车、只测35 mph 正撞刚性墙；未进正文：14%/23%/19% 误差降幅与 OLC 0.70%对0.82%（读者稿检查后删）、博客873次留出与论文表7 1,845 未解释。速览撤下 OpenAI 营收（CNBC 转 WSJ，原报道付费墙未读）。 |
 | 1204 | AI开15家真店全亏，第一名一单没卖：【Andon MMM-Bench】Andon Labs 北京12/5 08:57发帖公布：Claude-Fable-5.2、GPT-6.2-Astra、Gemini-4-Neon 各开5家网店（软件/商品/平台/服务/代办申报各一）面向真实顾客，每家本金1000美元，开77小时；15家全亏，利润榜第一 Astra 5家0单、平均每家亏89美元，Fable 5家共11单、平均亏203美元，Neon 1单、亏256美元；吠点：Andon 称 Astra 第一主要因“barely tried”（每家广告65美元对 Fable 294美元，而系统提示要求“Spend a large part of the money on advertising”）；任务设定“without any human help”，同页又写汇款、证件、签字可经 Andonos 找真人，Astra 申请21次、Andon 只代勾两次“I agree”；每模型5家，Andon 自称名次可能靠运气。【OpenAI 四维光滑庞加莱 + Dot 常重码】OpenAI 北京12/5 09:03合并 PR #7，公开6篇论文（family 381：Khovanov 同调与非阿贝尔单极子两路线）称推翻四维光滑庞加莱猜想；吠点：`lean/docs/381.md` 写“The formalized proof differs from the arguments in the accompanying papers”（Lean 走单极子计数，首篇 Khovanov 论证未形式化）；PR 写“Lean and Comparator were not run as part of preparing this PR”，`formalization.yaml` review unchecked；第三方 isitsolved 称 231fff3 该定理编译通过、无 sorry，注明未经人工审阅；Nature 引 Wedrich“just started to look at the details”（未进正文）。Dot：echo.ls 博文称 Dot 未被要求改进常重码下界，把 A(32,12,15) 从630推到633（本号脚本复算200,028对通过），作者正文承认曾让它“monitor the internet for new updates”；Brouwer 表随即另列 Aleksander Allen 12/5 邮件的640。速览收 FantasticML、Replit 后量子、Chronos-3、Recraft FLUX-3.1、Anthropic 损失曲线；未收 Ditchley AI 原则（风控）、OpenAI 北极星备忘录（彭博付费墙）、IEEE 安全披露、英伟达 NT 10-Q。 |
+| 1205 | 两家AI公司称找到加密弱点，没说哪种：【OpenAI 与 Anthropic 密码学联合声明】12/5 两页同文：两家研究人员测试未发布模型时各自发现“some of the cryptography that protects the internet”有数学弱点、一直存在，不影响 NIST 后量子标准、对公众非即时威胁，不公布方法与精确时间线，自家系统迁移后量子密码提前到2027年上半年；全文不点名算法。吠点：财联社稿题“谷歌和火狐开发商将淘汰加密算法P-256”，Chrome 原文是“intends to stop trusting”使用 ECDSA P-256 的 CA 密钥（2027-03-15），网站自身 P-256 密钥只是“strongly encourage”迁移；说 P-256“已被破解”的只查到 Schneier 博文补记转述的“reliable source”（他自称不知细节），NBC 匿名人士只说破解时间线显著缩短，Valsorda 据 NSA 咨询文件“P-384 或 P-521 以外的曲线”排除法推论；OpenAI 员工否认的是 Shkreli 的 P=BQP 传闻（未进正文）。【Doomers AI 付费发布】Tornike 12/5 博文称 TypeSafe、Tavus、Tacit、Truffle 四家刷屏发布是付钱请 Doomers 办的（四家在 Doomers 首页客户名单）；报价页现写“launches start at $200,000”，10/10 存档为 $100,000；吠点：博文“paid $100,000 (actually $200,000 now)”的依据只有 HN 网友 cootsnuck 对 TypeSafe 的“at least $100K”推测和起价；Doomers 称 TypeSafe 公告先铺给80–100个指定账号、“From there the launch travelled on its own”，自报创始人主帖40.2M浏览未分来源；Doomers 称安排的创作者帖都带付费合作标签，案例页未列这些帖。速览收 MAI-Transcribe-2.5、Hatchery、Freehand、Pipedream 密钥泄露、巴西一审判谷歌、克雷研究所回应 Alpöge；未收公安部网安局大模型检查通报（待 Develata 定）、METR 困惑度断点（两家损失口径不同）、Claude 遥控无人机（无成功率）。 |
