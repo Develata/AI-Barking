@@ -2,6 +2,7 @@
 
 本目录随仓库保存，供回看制作过程。文件中的任务要求、路径、模型安排与“未完成”状态属于当时的工作上下文，不自动代表当前状态。
 
+- [取证任务：1206 期（A Writer论文Claude静默改写企业指令｜B OpenRouter真实会话成本DeepSeek对Claude｜C 速览）](2026-12-06-1206-evidence.md)
 - [取证任务：1205 期（A AI实验室密码学联合声明与P-256传闻｜B Doomers付费刷屏发布｜C 速览）](2026-12-06-1205-evidence.md)
 - [取证任务：1204 期（A OpenAI数学双案（四维庞加莱/Dot常重码）｜B Andon-MMM-Bench真店经营｜C 速览）](2026-12-05-1204-evidence.md)
 - [取证任务：1203 期（A Qwen4-35B-A3B参数口径｜B Mistral-Crashtral撞车仿真｜C 速览）](2026-12-03-1203-evidence.md)
