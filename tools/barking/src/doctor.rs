@@ -360,4 +360,11 @@ mod tests {
             "OPENLIST_URL：.env，BARKING_IDENTITY_HANDLES：环境变量"
         );
     }
+
+    #[test]
+    fn reported_keys_are_known_machine_keys() {
+        for (key, _) in ENV_KEYS {
+            assert!(crate::config::MACHINE_KEYS.contains(&key), "{key}");
+        }
+    }
 }

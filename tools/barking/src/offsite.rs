@@ -1553,6 +1553,53 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_pinned_root_is_not_doubled_on_the_wire() {
+        let (url, log) = fake(|line| match line {
+            "POST /api/auth/login" => ok(json!({ "token": "t" })),
+            "GET /api/me" => ok(json!({ "base_path": "/team" })),
+            "POST /api/fs/list" => ok(json!({ "content": null })),
+            _ => ok(Value::Null),
+        });
+        let mut s = fake_settings(&url, true);
+        s.pinned = Some(Pinned {
+            rules: OffsiteRules {
+                pinned_root: "/team/radar".into(),
+                ..radar_rules()
+            },
+            account: Some("/team".into()),
+        });
+        check_remote(&s).unwrap();
+        let client = OpenList::connect(&s, 1).unwrap();
+        client
+            .put(&format!("{}/2612/a.png", client.root), b"x")
+            .unwrap();
+        let log = log.lock().unwrap();
+        assert!(
+            log.contains(&"POST /api/fs/list /radar".to_string()),
+            "{log:?}"
+        );
+        assert!(
+            log.contains(&"PUT /api/fs/put /radar/2612/a.png".to_string()),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn an_issue_in_another_repository_uses_that_repository() {
+        // The tests run inside AI-Barking, whose rules would write
+        // `offsite.tsv` on a bare listing.
+        let root = archive_repo(
+            "elsewhere",
+            "[offsite]\nverified_manifest = true\n[publish]\nsteps = [\"outputs\"]\n",
+        );
+        let dir = root.join("docs/2612/1206");
+        assert_eq!(run(&[dir.display().to_string()]), ExitCode::SUCCESS);
+        assert!(dir.join("sources/offsite-local.tsv").is_file());
+        assert!(!dir.join("sources/offsite.tsv").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_reply_without_a_listing_is_an_error() {
         for data in [
             Value::Null,

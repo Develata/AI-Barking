@@ -18,7 +18,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::Instant;
 
 use crate::card::{self, Job, Kind, Spec};
-use crate::config::AnnotPost;
+use crate::config::{AnnotPost, Config};
 use crate::offsite;
 use crate::repo::Issue;
 
@@ -237,23 +237,39 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--reverse" => reverse = true,
             "--style" => style = true,
             "--run" => run = true,
+            // An empty value counts as not given, here and below.
             "--executor" => {
                 let v = it.next().ok_or("--executor 缺少取值")?;
-                executor = Some(Family::parse(v)?);
+                if let Some(v) = given(v) {
+                    executor = Some(Family::parse(v)?);
+                }
             }
             s if s.starts_with("--executor=") => {
-                executor = Some(Family::parse(&s["--executor=".len()..])?);
+                if let Some(v) = given(&s["--executor=".len()..]) {
+                    executor = Some(Family::parse(v)?);
+                }
             }
             "--full" => full = true,
             "--reviewer" => {
                 let v = it.next().ok_or("--reviewer 缺少取值")?;
-                reviewer = Reviewer::parse(v)?;
+                if let Some(v) = given(v) {
+                    reviewer = Reviewer::parse(v)?;
+                }
             }
             s if s.starts_with("--reviewer=") => {
-                reviewer = Reviewer::parse(&s["--reviewer=".len()..])?;
+                if let Some(v) = given(&s["--reviewer=".len()..]) {
+                    reviewer = Reviewer::parse(v)?;
+                }
             }
-            "--effort" => effort = Some(it.next().ok_or("--effort 缺少取值")?.clone()),
-            s if s.starts_with("--effort=") => effort = Some(s["--effort=".len()..].to_string()),
+            "--effort" => {
+                let v = it.next().ok_or("--effort 缺少取值")?;
+                effort = given(v).map(str::to_string).or(effort);
+            }
+            s if s.starts_with("--effort=") => {
+                effort = given(&s["--effort=".len()..])
+                    .map(str::to_string)
+                    .or(effort);
+            }
             s if s.starts_with("--") => return Err(format!("未知选项 {s}")),
             _ => {
                 if dir.replace(PathBuf::from(a)).is_some() {
@@ -331,7 +347,14 @@ struct Review {
     scope: String,
 }
 
+fn given(value: &str) -> Option<&str> {
+    Some(value).filter(|v| !v.trim().is_empty())
+}
+
 fn execute(opts: &Opts) -> Result<ExitCode, String> {
+    // Executor, models, templates and scratch all come from the issue's
+    // repository.
+    let config = crate::config::for_issue(&opts.dir)?;
     // The family gate runs before anything else is spawned (git ls-files in
     // the reverse plan); print-only runs nothing, so it ignores the executor.
     let gate = if opts.reviewer == Reviewer::PrintOnly {
@@ -339,7 +362,7 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     } else {
         let executor = match opts.executor {
             Some(f) => Some(f),
-            None => match crate::config::get("BARKING_EXECUTOR")? {
+            None => match config.get("BARKING_EXECUTOR") {
                 Some(v) => Some(
                     Family::parse(&v)
                         .map_err(|e| format!("BARKING_EXECUTOR（环境变量或 .env）：{e}"))?,
@@ -351,9 +374,9 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     };
     let issue = Issue::resolve(&opts.dir)?;
     let review = match opts.mode {
-        Mode::Visual => plan_visual(&issue)?,
-        Mode::Reverse => plan_reverse(&issue, opts.full)?,
-        Mode::Style => plan_style(&issue)?,
+        Mode::Visual => plan_visual(&config, &issue)?,
+        Mode::Reverse => plan_reverse(&config, &issue, opts.full)?,
+        Mode::Style => plan_style(&config, &issue)?,
     };
     for img in &review.images {
         if !safe_arg(img) {
@@ -365,7 +388,7 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
 
     // Prompt and report stay out of the repo (reports are drafts, see
     // fact-check.md "未入库"); a finished report is never overwritten.
-    let work = crate::config::scratch("review").join(&issue.mmdd);
+    let work = config.scratch("review").join(&issue.mmdd);
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let (prompt_path, report_path) = claim_serial(&work, opts.mode, &review.prompt)?;
 
@@ -401,15 +424,18 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     let secs = timeout_secs(&opts.effort);
     let invocation = match opts.reviewer {
         Reviewer::Codex => {
-            let model = crate::config::get("BARKING_CODEX_MODEL")?
+            let model = config
+                .get("BARKING_CODEX_MODEL")
                 .unwrap_or_else(|| DEFAULT_CODEX_MODEL.into());
             if !safe_arg(&model) {
                 return Err(format!("BARKING_CODEX_MODEL「{model}」含非法字符"));
             }
             let (host, binary, timeout_bin) = if cfg!(windows) {
-                let distro = crate::config::get("BARKING_WSL_DISTRO")?
+                let distro = config
+                    .get("BARKING_WSL_DISTRO")
                     .unwrap_or_else(|| DEFAULT_DISTRO.into());
-                let codex = crate::config::get("BARKING_WSL_CODEX")?
+                let codex = config
+                    .get("BARKING_WSL_CODEX")
                     .unwrap_or_else(|| DEFAULT_WSL_CODEX.into());
                 if !codex.starts_with('/') {
                     return Err(format!(
@@ -418,7 +444,8 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
                 }
                 (Host::Wsl { distro }, codex, Some("timeout".to_string()))
             } else {
-                let codex = crate::config::get("BARKING_CODEX")?
+                let codex = config
+                    .get("BARKING_CODEX")
                     .unwrap_or_else(|| DEFAULT_NATIVE_CODEX.into());
                 (Host::Native, codex, find_timeout())
             };
@@ -439,13 +466,15 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
             }
         }
         Reviewer::Claude => {
-            let model = crate::config::get("BARKING_CLAUDE_MODEL")?
+            let model = config
+                .get("BARKING_CLAUDE_MODEL")
                 .unwrap_or_else(|| DEFAULT_CLAUDE_MODEL.into());
             if !safe_arg(&model) {
                 return Err(format!("BARKING_CLAUDE_MODEL「{model}」含非法字符"));
             }
-            let binary =
-                crate::config::get("BARKING_CLAUDE")?.unwrap_or_else(|| DEFAULT_CLAUDE.into());
+            let binary = config
+                .get("BARKING_CLAUDE")
+                .unwrap_or_else(|| DEFAULT_CLAUDE.into());
             let host = Host::Native;
             let tools = match opts.mode {
                 Mode::Reverse => CLAUDE_REVERSE_TOOLS,
@@ -613,7 +642,7 @@ fn timeout_secs(effort: &str) -> u32 {
 
 // ---- prompts ----------------------------------------------------------
 
-fn plan_visual(issue: &Issue) -> Result<Review, String> {
+fn plan_visual(config: &Config, issue: &Issue) -> Result<Review, String> {
     let images = issue.images();
     let spec = card::load_spec(&images)?.ok_or_else(|| {
         format!(
@@ -633,7 +662,7 @@ fn plan_visual(issue: &Issue) -> Result<Review, String> {
         warnings.push("缺的图片若登记在 sources/offsite.tsv，可从 OpenList 同一路径取回".into());
     }
     let editorial = read_lf(&issue.root.join("EDITORIAL.md"))?;
-    let prompt = visual_prompt(&issue.rel(), &attachments, &editorial)?;
+    let prompt = visual_prompt(config, &issue.rel(), &attachments, &editorial)?;
     Ok(Review {
         prompt,
         scope: format!("附图：{} 张", attachments.len()),
@@ -644,7 +673,7 @@ fn plan_visual(issue: &Issue) -> Result<Review, String> {
     })
 }
 
-fn plan_reverse(issue: &Issue, full: bool) -> Result<Review, String> {
+fn plan_reverse(config: &Config, issue: &Issue, full: bool) -> Result<Review, String> {
     let files = text_files(issue)?;
     if files.is_empty() {
         return Err(format!("{} 下没有可审的文本文件", issue.dir.display()));
@@ -668,7 +697,7 @@ fn plan_reverse(issue: &Issue, full: bool) -> Result<Review, String> {
         let rest = files.len() - focus.len();
         (focus, Scope::Focused { rest })
     };
-    let prompt = reverse_prompt(&issue.rel(), &issue.mmdd, &listed, scope)?;
+    let prompt = reverse_prompt(config, &issue.rel(), &issue.mmdd, &listed, scope)?;
     let scope_line = match scope {
         Scope::Full => format!(
             "审查范围：全部 {} 个文本文件（--full），不带图片",
@@ -689,7 +718,7 @@ fn plan_reverse(issue: &Issue, full: bool) -> Result<Review, String> {
     })
 }
 
-fn plan_style(issue: &Issue) -> Result<Review, String> {
+fn plan_style(config: &Config, issue: &Issue) -> Result<Review, String> {
     let publish = read_lf(&issue.publish_txt())?;
     let titles_path = issue.sources().join("titles.md");
     let titles = title_candidates(&read_lf(&titles_path)?);
@@ -699,9 +728,10 @@ fn plan_style(issue: &Issue) -> Result<Review, String> {
             titles_path.display()
         ));
     }
-    let prompt = style_prompt(&titles, &publish)?;
+    let prompt = style_prompt(config, &titles, &publish)?;
     // An empty working directory: the lay reader gets no repo and no tools.
-    let cwd = crate::config::scratch("review")
+    let cwd = config
+        .scratch("review")
         .join(&issue.mmdd)
         .join("style-empty");
     fs::create_dir_all(&cwd).map_err(|e| format!("{}: {e}", cwd.display()))?;
@@ -739,8 +769,8 @@ fn title_candidates(md: &str) -> Vec<String> {
 
 /// The lay-reader prompt: template body (between the `---` lines) with the
 /// titles and the publish text minus its title line.
-fn style_prompt(titles: &[String], publish: &str) -> Result<String, String> {
-    let body = template_body(&crate::config::current()?.template(STYLE_TEMPLATE)?)?;
+fn style_prompt(config: &Config, titles: &[String], publish: &str) -> Result<String, String> {
+    let body = template_body(&config.template(STYLE_TEMPLATE)?)?;
     let body = body
         .strip_suffix("---")
         .unwrap_or(&body)
@@ -822,12 +852,12 @@ fn check_filled(body: &str) -> Result<(), String> {
 /// the name is an example the template shows to humans), then append the
 /// EDITORIAL.md sections the reviewer judges by.
 fn visual_prompt(
+    config: &Config,
     issue_rel: &str,
     attachments: &[Attachment],
     editorial: &str,
 ) -> Result<String, String> {
-    let body = template_body(&crate::config::current()?.template(VISUAL_TEMPLATE)?)?
-        .replace("{期次目录}", issue_rel);
+    let body = template_body(&config.template(VISUAL_TEMPLATE)?)?.replace("{期次目录}", issue_rel);
     let start = body
         .find("{附图清单")
         .ok_or("视觉复核模板缺少 {附图清单…} 占位符")?;
@@ -845,7 +875,6 @@ fn visual_prompt(
 
     let mut out = body;
     out.push_str("\n\n---\n\n以下是 EDITORIAL.md 中与卡片有关的两节原文（规则依据）：\n");
-    let config = crate::config::current()?;
     for title in &config.review().visual_sections {
         let sec = section(editorial, title)
             .ok_or_else(|| format!("EDITORIAL.md 里找不到“## {title}”一节"))?;
@@ -855,13 +884,14 @@ fn visual_prompt(
 }
 
 fn reverse_prompt(
+    config: &Config,
     issue_rel: &str,
     mmdd: &str,
     files: &[String],
     scope: Scope,
 ) -> Result<String, String> {
     let list: String = files.iter().map(|f| format!("- {f}\n")).collect();
-    let body = template_body(&crate::config::current()?.template(REVERSE_TEMPLATE)?)?
+    let body = template_body(&config.template(REVERSE_TEMPLATE)?)?
         .replace("{范围说明}", &scope_note(issue_rel, scope))
         .replace("{期次目录}", issue_rel)
         .replace("{MMDD}", mmdd)
@@ -1555,6 +1585,14 @@ gloss = "g"
             Some(Family::Gpt)
         );
         assert!(a(&["d", "--reverse", "--executor", "llama"]).is_err());
+        // An empty value is not given: the environment or `.env` then decides.
+        for empty in [
+            &["d", "--reverse", "--executor="][..],
+            &["d", "--reverse", "--executor", " "],
+            &["d", "--reverse", "--effort=", "--reviewer="],
+        ] {
+            assert!(a(empty).unwrap().executor.is_none(), "{empty:?}");
+        }
     }
 
     #[test]
@@ -1580,14 +1618,24 @@ gloss = "g"
         let md = "# x\n\n| # | 候选标题 | 字数 |\n|---|---|---|\n| 1 | **甲标题** | 3 |\n| 2 | 乙标题 | 3 |\n";
         let t = title_candidates(md);
         assert_eq!(t, ["甲标题", "乙标题"]);
-        let p = style_prompt(&t, "标题行\n正文第一段\n正文第二段\n").unwrap();
+        let p = style_prompt(
+            &crate::config::current().unwrap(),
+            &t,
+            "标题行\n正文第一段\n正文第二段\n",
+        )
+        .unwrap();
         assert!(p.contains("=== 标题候选 ===\n甲标题\n乙标题"));
         assert!(p.contains("正文第一段\n正文第二段"));
         assert!(!p.contains("标题行"));
         assert!(!p.contains("{正文}") && !p.trim_end().ends_with("---"));
         assert!(!p.contains("codex exec"));
         // Inserted text is not substituted again.
-        let q = style_prompt(&["含{正文}的标题".to_string()], "t\nbody\n").unwrap();
+        let q = style_prompt(
+            &crate::config::current().unwrap(),
+            &["含{正文}的标题".to_string()],
+            "t\nbody\n",
+        )
+        .unwrap();
         assert!(q.contains("含{正文}的标题") && q.matches("body").count() == 1);
     }
 
@@ -1650,8 +1698,14 @@ gloss = "g"
             "doc_1018_publish.txt".to_string(),
             "sources/fact-check.md".to_string(),
         ];
-        let p =
-            reverse_prompt("docs/2610/1018", "1018", &files, Scope::Focused { rest: 7 }).unwrap();
+        let p = reverse_prompt(
+            &crate::config::current().unwrap(),
+            "docs/2610/1018",
+            "1018",
+            &files,
+            Scope::Focused { rest: 7 },
+        )
+        .unwrap();
         assert!(p.contains("本段优先于上文“审查对象”"));
         assert!(p.contains("另有 7 个入库文本文件"));
         assert!(p.contains(
@@ -1659,7 +1713,14 @@ gloss = "g"
         ));
         assert!(!p.contains("全部在审查范围内"));
         assert!(!p.contains('{'), "{p}");
-        let full = reverse_prompt("docs/2610/1018", "1018", &files, Scope::Full).unwrap();
+        let full = reverse_prompt(
+            &crate::config::current().unwrap(),
+            "docs/2610/1018",
+            "1018",
+            &files,
+            Scope::Full,
+        )
+        .unwrap();
         assert!(full.contains(
             "本期入库的文本文件（路径相对 `docs/2610/1018`），全部在审查范围内：\n\n- doc_1018_publish.txt"
         ));
@@ -1895,7 +1956,13 @@ text = "a"
                 label: "批注图",
             },
         ];
-        let p = visual_prompt("docs/2610/1009", &att, EDITORIAL).unwrap();
+        let p = visual_prompt(
+            &crate::config::current().unwrap(),
+            "docs/2610/1009",
+            &att,
+            EDITORIAL,
+        )
+        .unwrap();
         assert!(p.contains("期次目录：`docs/2610/1009`"), "{p}");
         assert!(p.contains("附图依次为：images/00-tldr.png（省流卡）；images/41-x.png（批注图）"));
         // The human-facing example inside the placeholder is gone.
@@ -1911,7 +1978,15 @@ text = "a"
         // The reviewer's checklist survived the cut.
         assert!(p.contains("逐张检查"));
         // A document without the sections is an error, not a silent omission.
-        assert!(visual_prompt("docs/2610/1009", &att, "# T\n").is_err());
+        assert!(
+            visual_prompt(
+                &crate::config::current().unwrap(),
+                "docs/2610/1009",
+                &att,
+                "# T\n"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1921,7 +1996,14 @@ text = "a"
             "images/cards.toml".to_string(),
             "sources/fact-check.md".to_string(),
         ];
-        let p = reverse_prompt("docs/2610/1009", "1009", &files, Scope::Full).unwrap();
+        let p = reverse_prompt(
+            &crate::config::current().unwrap(),
+            "docs/2610/1009",
+            "1009",
+            &files,
+            Scope::Full,
+        )
+        .unwrap();
         for ph in PLACEHOLDERS {
             assert!(!p.contains(ph), "{ph} left in prompt");
         }

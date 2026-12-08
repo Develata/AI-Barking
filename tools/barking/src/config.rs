@@ -649,6 +649,16 @@ pub fn find_root(dir: &Path) -> Result<PathBuf, String> {
         })
 }
 
+/// For a command given an issue directory: the rules of the repository that
+/// holds it, wherever the command runs; of the current one when `dir` is in
+/// none (the command then reports the bad path itself).
+pub fn for_issue(dir: &Path) -> Result<Arc<Config>, String> {
+    match find_root(dir) {
+        Ok(_) => for_dir(dir),
+        Err(_) => current(),
+    }
+}
+
 /// The configuration of the repository holding `dir`, loaded once per root.
 pub fn for_dir(dir: &Path) -> Result<Arc<Config>, String> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<Config>>>> = OnceLock::new();

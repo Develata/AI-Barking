@@ -268,7 +268,8 @@ fn ship(opts: &Opts) -> Result<(), String> {
     let mmdd = issue.mmdd.clone();
 
     // Refused before the fetch: `ship` commits and pushes on the strength of
-    // these gates.
+    // these gates, as committed.
+    publish::policy_committed(&root)?;
     let missing = publish::missing_ship_gates(crate::config::for_dir(&root)?.publish());
     if !missing.is_empty() {
         return Err(format!(

@@ -25,10 +25,10 @@
 
 为账号矩阵准备：同一个引擎服务多个内容仓库，各仓库的差异写成数据，不写成代码分支或命令行开关。
 
-- **两类设置分开**。机器键（程序路径、凭据、执行方家族、OpenList 根目录等）按“命令行参数 > 进程环境变量 > 仓库根 `.env` > `barking.toml` 的 `[machine]` > 内置默认”取值，空值视为未设。编辑规则只写在入库的 `barking.toml`（`[lint]`、`[cards]` 等节随规则从代码里抽出来逐步加入），环境变量与 `.env` 不能覆盖规则：定时任务换一台机器跑，套用的仍是仓库里审过的那套。
-- **没有 `barking.toml` 就是 AI-Barking 自己的默认行为**；文件里有拼错的节名或键名直接报错，不会悄悄退回默认规则。
+- **两类设置分开**。机器键（程序路径、凭据、执行方家族、OpenList 根目录等）按“命令行参数 > 进程环境变量 > 仓库根 `.env` > `barking.toml` 的 `[machine]` > 内置默认”取值，空值视为未设（命令行的 `--executor=` 等空值也一样）。仓库根是最近的、带 `.git` 且有 `barking.toml` 或 `EDITORIAL.md` 的上级目录，子目录里的 `barking.toml` 不算；整条路径上都没有 `.git` 时（测试、临时副本）取最近的有这两个文件之一的目录。带期次目录的 `review`、`status`、`ship`、`offsite` 用期次所在仓库的配置。编辑规则只写在入库的 `barking.toml`（`[lint]`、`[cards]` 等节随规则从代码里抽出来逐步加入），环境变量与 `.env` 不能覆盖规则：定时任务换一台机器跑，套用的仍是仓库里审过的那套。
+- **没有 `barking.toml` 就是 AI-Barking 自己的默认行为**；文件里有拼错的节名或键名（含 `[machine]` 里的未知键）直接报错，不会悄悄退回默认规则。`.env` 或 `barking.toml` 不存在与读不了分开处理：读不了是错误。仓库外读机器键只看进程环境变量。
 - **键名与环境变量同名**（`BARKING_CHROME`、`OPENLIST_ROOT`）。`[app] env_prefix = "RADAR"` 时，`BARKING_X` 在每一层都先找 `RADAR_X`、再找 `BARKING_X`。
-- **模板运行时读取**：`[templates] dir`（默认 `templates/`）下的 `cards/*.html`、`reverse-review.md`、`style-review.md`、`cards/visual-review.md`、`handoff-evidence.md`。缺哪个，用到它的命令就报错并给出路径，不会退回 AI-Barking 的模板。
+- **模板运行时读取**：`[templates] dir`（默认 `templates/`）下的 `cards/*.html`、`reverse-review.md`、`style-review.md`、`cards/visual-review.md`、`handoff-evidence.md`。缺哪个，用到它的命令就报错并给出路径，不会退回 AI-Barking 的模板。`[app] name` 须是单个路径段；模板目录与模板文件不得越出仓库根（含符号链接）。卡片模板按原始字节使用，提示词与派工模板仍把 CRLF 归一。
 - **`.env` 语法**：`KEY=VALUE`，可带 `export ` 前缀与一对引号，`#` 注释；不展开 `$VAR`，不执行任何内容。值从不打印，`barking doctor` 只报每个必填键来自哪一层。
 - `barking.toml` 例：
 
@@ -110,7 +110,7 @@ roundup_item = "cards/roundup-item.html"
   固定归档根按账号基本路径换算：基本路径是固定根的前几段时去掉这几段（`/team` + `/team/radar` → `/radar`）；本机用 `OPENLIST_ACCOUNT_BASE_PATH` 指明的其它基本路径视为固定根的上级目录；位于固定根之内的基本路径拒绝。
   `barking offsite --check-remote`（任何仓库可用）：登录并列一次归档目录，不上传、不写文件。
 
-- **`[publish]`**：`steps` 是 `publish-check` 依次执行、遇错即停的步骤，默认 `["lint", "markers", "oxipng", "offsite", "size", "identity", "secrets"]`；另有 `"outputs"`（卡片配置检查、标题不超过 `[lint] title_max`、`sources/fact-check.md` 非空、底图可读、成图 1080×1440、`images/publish/` 没有多余 PNG）。步骤里缺 `lint`、`markers`、`size`、`identity`、`secrets` 任一项时 `ship` 拒绝运行（它靠这些门禁提交与推送）。`scan_rows = "tables"`（默认，写 README 与 daily-scan 的行）或 `"print"`（只打印速览条目作去重索引）。
+- **`[publish]`**：`steps` 是 `publish-check` 依次执行、遇错即停的步骤，默认 `["lint", "markers", "oxipng", "offsite", "size", "identity", "secrets"]`；另有 `"outputs"`（卡片配置检查、标题不超过 `[lint] title_max`、`sources/fact-check.md` 非空、底图可读、成图 1080×1440、`images/publish/` 没有多余 PNG）。步骤里缺 `lint`、`markers`、`offsite`、`size`、`identity`、`secrets` 任一项时 `ship` 拒绝运行（它靠这些门禁提交、上传与推送）；`verified_manifest` 与 `offsite` 步骤互斥，所以那样的仓库用不了 `ship`。`publish-check` 与 `ship` 要求 `barking.toml`（若有）已提交且无改动。`outputs` 按交付清单逐张完整解码：渲染卡 1080×1440，人工竖版封面 3:4，旧期次的横版封面只解码。身份命中只报模式序号与 handle 序号，文件名里的命中部分显示为 `***`。`scan_rows = "tables"`（默认，写 README 与 daily-scan 的行）或 `"print"`（只打印速览条目作去重索引）。
 - **`[review]`**：`visual_sections` 是视觉复核提示词里引用的 EDITORIAL.md 小节，默认 `["省流卡与批注截图", "速览"]`。
 
   AI4Edu Radar 的写法：

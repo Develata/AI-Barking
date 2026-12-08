@@ -59,14 +59,16 @@ pub(crate) fn patterns(root: &Path) -> (Vec<String>, Vec<String>) {
         let mut cache = load_cache(&path);
         let now = unix_now();
         let mut changed = false;
-        for h in &handles {
+        // Notes name a handle by its place in the list, never by value.
+        for (n, h) in handles.iter().enumerate() {
             let h = h.trim_start_matches('@').to_string();
+            let n = n + 1;
             let entry = cache.handles.get(&h).cloned();
             let fresh = entry
                 .as_ref()
                 .is_some_and(|e| now.saturating_sub(e.fetched_unix) < MAX_AGE_SECS);
             let entry = if fresh {
-                notes.push(format!("handle「{h}」：用缓存（不满一天）"));
+                notes.push(format!("handle #{n}：用缓存（不满一天）"));
                 entry
             } else {
                 match fetch(&h) {
@@ -82,22 +84,22 @@ pub(crate) fn patterns(root: &Path) -> (Vec<String>, Vec<String>) {
                         cache.handles.insert(h.clone(), e.clone());
                         changed = true;
                         notes.push(format!(
-                            "handle「{h}」：已刷新，累计 {} 个模式",
+                            "handle #{n}：已刷新，累计 {} 个模式",
                             e.patterns.len()
                         ));
                         Some(e)
                     }
-                    Err(err) => match entry {
-                        Some(e) => {
+                    Err(err) => match (entry, err.replace(&h, "***")) {
+                        (Some(e), err) => {
                             notes.push(format!(
-                                "warn: handle「{h}」刷新失败（{err}），用 {} 的缓存",
+                                "warn: handle #{n} 刷新失败（{err}），用 {} 的缓存",
                                 e.fetched_bj
                             ));
                             Some(e)
                         }
-                        None => {
+                        (None, err) => {
                             notes.push(format!(
-                                "warn: handle「{h}」无法解析且没有缓存（{err}）：只按 handle 本身检查"
+                                "warn: handle #{n} 无法解析且没有缓存（{err}）：只按 handle 本身检查"
                             ));
                             Some(Handle {
                                 patterns: vec![h.to_lowercase()],

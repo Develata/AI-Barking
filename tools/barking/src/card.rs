@@ -507,6 +507,9 @@ impl Spec {
     fn annot_errors(&self) -> Vec<String> {
         let mut errs = Vec::new();
         if !self.publish {
+            for a in self.annot.iter().filter(|a| a.out.contains(['/', '\\'])) {
+                errs.push(format!("{}：out 是 images/ 下的文件名，不含路径", a.out));
+            }
             for a in self.annot.iter().filter(|a| a.post.is_some()) {
                 errs.push(format!(
                     "{} 写了 post：1029 期之前的 cards.toml 不用 post（out 是 images/ 下的文件名）",
@@ -544,7 +547,11 @@ impl Spec {
                 (Kind::Roundup, Some(_)) => errs.push(at("速览专帖没有主帖，不写 post")),
                 _ => {}
             }
-            errs.extend(out_name_problems(&a.out).into_iter().map(|e| at(&e)));
+            errs.extend(
+                out_name_problems(&a.out, &self.layout)
+                    .into_iter()
+                    .map(|e| at(&e)),
+            );
             let low = a.out.to_lowercase();
             if seen.contains(&low) {
                 errs.push(at("out 与前面的重复（文件名不分大小写）"));
@@ -825,12 +832,16 @@ impl Spec {
     /// output's name plus `-raw` (old layout, `41-x.png` -> `41-x-raw.png`), or
     /// the bare `out` plus `-raw` (`x-raw.png`), which carries no number
     /// because the tool numbers the output.
+    ///
+    /// `None` for an `out` that could name a file outside `images/`: no path is
+    /// built from it, and [`Spec::annot_errors`] reports it.
     pub fn raw_file(&self, a: &Annot) -> Option<String> {
         if self.publish {
-            Some(format!("{}-raw.png", a.out))
+            is_short_name(&a.out).then(|| format!("{}-raw.png", a.out))
         } else {
             a.out
                 .strip_suffix(".png")
+                .filter(|stem| !stem.contains(['/', '\\']))
                 .map(|stem| format!("{stem}-raw.png"))
         }
     }
@@ -902,8 +913,10 @@ impl Spec {
     /// Hash of everything that determines `job`'s image except Chrome and the
     /// system fonts. `tool` is the hash of this executable; `ocr` identifies
     /// the Tesseract build and model an annotated screenshot is located with
-    /// (see [`ocr_identity`]). Unreadable files hash as missing; rendering
-    /// then fails, and failures are never cached.
+    /// (see [`ocr_identity`]). An unreadable base image or avatar hashes as
+    /// missing; rendering then fails, and failures are never cached. A
+    /// template that cannot be read is an error: an empty one would hash like
+    /// "no theme" and let an old image pass as current.
     fn fingerprint(
         &self,
         job: &Job,
@@ -911,7 +924,7 @@ impl Spec {
         avatar: Option<&Path>,
         tool: &str,
         ocr: &str,
-    ) -> String {
+    ) -> Result<String, String> {
         let mut hasher = Sha256::new();
         let mut part = |bytes: &[u8]| {
             // Length-prefixed, so adjacent parts cannot run together.
@@ -921,46 +934,41 @@ impl Spec {
         let file = |p: Option<&Path>| p.and_then(|p| fs::read(p).ok()).unwrap_or_default();
         part(tool.as_bytes());
         part(&json(&(self.kind, &self.date)));
-        let template = |rel: &str| self.template(rel).unwrap_or_default();
-        part(
-            self.optional_template(&self.layout.theme)
-                .unwrap_or_default()
-                .as_bytes(),
-        );
+        let template = |rel: &str| self.template(rel);
+        part(self.optional_template(&self.layout.theme)?.as_bytes());
         match job {
             Job::Picked => {}
             Job::Cover((w, h)) => {
-                part(template(COVER_TEMPLATE).as_bytes());
+                part(template(COVER_TEMPLATE)?.as_bytes());
                 part(&json(&(w, h, &self.roundup)));
                 part(&file(avatar));
             }
             Job::Tldr => {
-                part(template(TLDR_TEMPLATE).as_bytes());
+                part(template(TLDR_TEMPLATE)?.as_bytes());
                 part(&json(&self.tldr));
             }
             Job::Roundup => {
-                part(template(ROUNDUP_TEMPLATE).as_bytes());
+                part(template(ROUNDUP_TEMPLATE)?.as_bytes());
                 part(&json(&self.roundup));
                 part(
-                    self.optional_template(&self.layout.roundup_item)
-                        .unwrap_or_default()
+                    self.optional_template(&self.layout.roundup_item)?
                         .as_bytes(),
                 );
             }
             Job::Event(i) => {
                 // The index sets the colour; the heading comes from 速览.
                 let e = &self.event[*i];
-                part(template(EVENT_TEMPLATE).as_bytes());
+                part(template(EVENT_TEMPLATE)?.as_bytes());
                 part(&json(&(i, e, self.event_heading(e))));
             }
             Job::Bark(i) => {
                 // The index sets the colour; the heading comes from 速览.
                 let b = &self.bark[*i];
-                part(template(BARK_TEMPLATE).as_bytes());
+                part(template(BARK_TEMPLATE)?.as_bytes());
                 part(&json(&(i, b, self.bark_heading(b))));
             }
             Job::Annot(a) => {
-                part(template(ANNOT_TEMPLATE).as_bytes());
+                part(template(ANNOT_TEMPLATE)?.as_bytes());
                 part(&json(a));
                 if self.layout.annot_post == AnnotPost::Roundup {
                     part(&json(&self.story_label(a)));
@@ -969,7 +977,7 @@ impl Spec {
                 part(ocr.as_bytes());
             }
         }
-        hex(&hasher.finalize())
+        Ok(hex(&hasher.finalize()))
     }
 }
 
@@ -980,9 +988,17 @@ pub fn leaf_name(name: &str) -> &str {
         .unwrap_or(name)
 }
 
+/// Plain ASCII letters, digits, `-` and `_`: nothing a path can be made of.
+fn is_short_name(out: &str) -> bool {
+    !out.is_empty()
+        && out
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// Why an `[[annot]]` `out` is not a valid short name (2026-10-29 on), if it
 /// is not: no number, no extension, plain ASCII, nothing the tool names itself.
-fn out_name_problems(out: &str) -> Vec<String> {
+fn out_name_problems(out: &str, layout: &CardRules) -> Vec<String> {
     let mut errs = Vec::new();
     let digits = out.bytes().take_while(u8::is_ascii_digit).count();
     if out.trim().is_empty() {
@@ -999,17 +1015,25 @@ fn out_name_problems(out: &str) -> Vec<String> {
             "out 不带序号前缀（序号由工具按主帖顺序编，如 03-）：「{out}」"
         ));
     }
-    if !out
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
+    if !is_short_name(out) {
         errs.push(format!("out 只用英文字母、数字、- 和 _：「{out}」"));
     }
     let low = out.to_lowercase();
-    let reserved = ["tldr", "roundup", "cover", "cover-wide"].contains(&low.as_str())
-        || ["event-", "bark-"].iter().any(|p| {
-            low.strip_prefix(p)
-                .is_some_and(|k| k.bytes().all(|b| b.is_ascii_digit()))
+    // A name is taken only while the layout makes that kind of card.
+    let cover = layout.cover == Cover::Picked;
+    let fixed = [
+        (layout.tldr, "tldr"),
+        (layout.roundup, "roundup"),
+        (cover, "cover"),
+        (cover, "cover-wide"),
+    ];
+    let numbered = [(PostCard::Event, "event-"), (PostCard::Bark, "bark-")];
+    let reserved = fixed.iter().any(|&(on, n)| on && low == n)
+        || numbered.iter().any(|(card, prefix)| {
+            layout.post_cards.contains(card)
+                && low
+                    .strip_prefix(prefix)
+                    .is_some_and(|k| k.bytes().all(|b| b.is_ascii_digit()))
         });
     if reserved {
         errs.push(format!("out「{out}」是工具自己用的名字，换一个"));
@@ -1238,7 +1262,8 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
         // No fingerprint, no caching: the card always renders.
         let fp = (tool.as_deref())
             .zip(ocr)
-            .map(|(t, ocr)| spec.fingerprint(&job, &images, avatar.as_deref(), t, ocr));
+            .map(|(t, ocr)| spec.fingerprint(&job, &images, avatar.as_deref(), t, ocr))
+            .transpose()?;
         let png = images.join(&out);
         let unchanged = fp.is_some() && cache.get(&out) == fp.as_ref() && png.is_file();
         if only.is_empty() && !all && unchanged {
@@ -2150,14 +2175,22 @@ fn esc(s: &str) -> String {
     out
 }
 
-/// Width and height from a PNG's IHDR chunk.
+/// Width and height of a PNG that decodes to the end: a truncated file still
+/// carries a correct header, and these sizes are what gates a hand-over.
 pub(crate) fn png_size(path: &Path) -> Result<(u32, u32), String> {
     let bytes = fs::read(path).map_err(|e| format!("底图 {}: {e}", path.display()))?;
     if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
         return Err(format!("{} 不是 PNG", path.display()));
     }
-    let be = |i: usize| u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
-    Ok((be(16), be(20)))
+    let broken =
+        |e: png::DecodingError| format!("{} 无法解码（文件损坏或不完整）：{e}", path.display());
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes))
+        .read_info()
+        .map_err(broken)?;
+    let size = reader.info().size();
+    while reader.next_row().map_err(broken)?.is_some() {}
+    reader.finish().map_err(broken)?;
+    Ok(size)
 }
 
 pub(crate) fn file_url(path: &Path) -> Result<String, String> {
@@ -2887,6 +2920,21 @@ fn continuity(words: &[Word], idx: &[usize]) -> Result<(), String> {
     }
     Ok(())
 }
+/// A real, decodable grey PNG of this size.
+#[cfg(test)]
+pub(crate) fn test_png(width: u32, height: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_image_data(&vec![128; (width * height) as usize])
+        .unwrap();
+    writer.finish().unwrap();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3007,7 +3055,7 @@ mod tests {
         assert!(first.contains(r#"<span class="n">②</span><div class="tx q">“二”</div>"#));
 
         let images = Path::new("unused");
-        let fp = |s: &Spec, i| s.fingerprint(&Job::Bark(i), images, None, "t", "");
+        let fp = |s: &Spec, i| s.fingerprint(&Job::Bark(i), images, None, "t", "").unwrap();
         // A card follows its own points and its heading in 速览, not the other card's.
         assert_eq!(fp(&spec, 0), fp(&ab("四", "乙标题"), 0));
         assert_ne!(fp(&spec, 1), fp(&ab("四", "乙标题"), 1));
@@ -3084,7 +3132,10 @@ mod tests {
         assert!(!first.contains(r#"class="n""#));
 
         let images = Path::new("unused");
-        let fp = |s: &Spec, i| s.fingerprint(&Job::Event(i), images, None, "t", "");
+        let fp = |s: &Spec, i| {
+            s.fingerprint(&Job::Event(i), images, None, "t", "")
+                .unwrap()
+        };
         assert_eq!(fp(&spec, 0), fp(&ab("四", "乙标题"), 0));
         assert_ne!(fp(&spec, 1), fp(&ab("四", "乙标题"), 1));
         assert_ne!(fp(&spec, 1), fp(&ab("三", "丙标题"), 1));
@@ -3498,7 +3549,7 @@ note = []
         let fps_ocr = |spec: &Spec, tool: &str, ocr: &str| -> Vec<String> {
             spec.jobs()
                 .iter()
-                .map(|(_, job)| spec.fingerprint(job, &images, None, tool, ocr))
+                .map(|(_, job)| spec.fingerprint(job, &images, None, tool, ocr).unwrap())
                 .collect()
         };
         let fps = |spec: &Spec, tool: &str| fps_ocr(spec, tool, "tess 5\neng:aa");
@@ -4307,14 +4358,65 @@ note = []
             "<style>{{THEME}}</style><body class=\"tone-{{TONE}}\">{{CATEGORY}}|{{INDEX}}|{{TITLE}}|{{SOURCE}}\n[{{OVERLAYS}}]\n{{NOTES}}",
         );
         write(images.join(SPEC_FILE), spec);
-        // `png_size` reads the IHDR only.
-        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
-        png.extend(800u32.to_be_bytes());
-        png.extend(600u32.to_be_bytes());
+        let png = test_png(800, 600);
         for name in ["a", "b", "c"] {
             fs::write(images.join(format!("{name}-raw.png")), &png).unwrap();
         }
         (root, images)
+    }
+
+    #[test]
+    fn a_truncated_png_has_no_size() {
+        let path = std::env::temp_dir().join(format!("barking-trunc-{}.png", std::process::id()));
+        let png = test_png(8, 6);
+        fs::write(&path, &png).unwrap();
+        assert_eq!(png_size(&path).unwrap(), (8, 6));
+        // The header alone, a cut in the pixels, a missing IEND.
+        for len in [24, png.len() / 2, png.len() - 12, png.len() - 1] {
+            fs::write(&path, &png[..len]).unwrap();
+            assert!(png_size(&path).is_err(), "{len} / {}", png.len());
+        }
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn out_names_cannot_leave_images_and_follow_the_layout() {
+        let all = CardRules::default();
+        let none = CardRules {
+            cover: Cover::None,
+            tldr: false,
+            post_cards: Vec::new(),
+            ..CardRules::default()
+        };
+        for n in [
+            "tldr",
+            "cover",
+            "Cover-Wide",
+            "event-1",
+            "bark-2",
+            "roundup",
+        ] {
+            assert!(!out_name_problems(n, &all).is_empty(), "{n}");
+            let free = n != "roundup";
+            assert_eq!(out_name_problems(n, &none).is_empty(), free, "{n}");
+        }
+        for bad in ["../x", "a/b", "a\\b", "a.b", ""] {
+            assert!(!is_short_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_missing_theme_is_not_a_cache_hit() {
+        let (root, images) = radar_repo(
+            "theme-gone",
+            "date = \"2026-12-06\"\n[[roundup]]\ntag = \"t\"\ntext = \"x\"\n",
+        );
+        let spec = load_spec(&images).unwrap().unwrap();
+        let job = Job::Roundup;
+        assert!(spec.fingerprint(&job, &images, None, "t", "").is_ok());
+        fs::remove_file(root.join("templates/cards/theme.css")).unwrap();
+        assert!(spec.fingerprint(&job, &images, None, "t", "").is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 
     fn radar_page(out: &str, post: usize, note: &str) -> String {

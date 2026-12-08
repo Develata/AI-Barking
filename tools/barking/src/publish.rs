@@ -14,7 +14,7 @@ use std::process::{Command, ExitCode};
 
 use sha2::{Digest, Sha256};
 
-use crate::card::{self, Kind};
+use crate::card::{self, Job, Kind};
 use crate::config::{self, PublishRules, PublishStep};
 use crate::lint::{self, Level};
 use crate::offsite;
@@ -114,6 +114,10 @@ pub(crate) fn check(issue: &Issue) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Err(e) = policy_committed(&issue.root) {
+        eprintln!("error: {e}");
+        return ExitCode::FAILURE;
+    }
     let steps = &config.publish().steps;
     let total = steps.len();
     for (i, &id) in steps.iter().enumerate() {
@@ -146,15 +150,39 @@ pub(crate) fn check(issue: &Issue) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// A hand-over is judged by the rules git holds: a `barking.toml` that is
+/// untracked, edited or deleted could switch gates off for this run alone.
+pub(crate) fn policy_committed(root: &Path) -> Result<(), String> {
+    const FILE: &str = "barking.toml";
+    let changed = !repo::git(root, &["status", "--porcelain", "--", FILE])?
+        .trim()
+        .is_empty();
+    let untracked =
+        root.join(FILE).is_file() && offsite::git_ls_files(root, &["--cached"], FILE)?.is_empty();
+    if changed || untracked {
+        return Err(format!(
+            "{FILE} 未提交（未跟踪、有改动或被删除）：发布规则以提交过的版本为准，先提交它"
+        ));
+    }
+    Ok(())
+}
+
 /// The gates `ship` relies on before it commits and pushes; those a
 /// repository's step list lacks.
 pub(crate) fn missing_ship_gates(rules: &PublishRules) -> Vec<&'static str> {
     use PublishStep as S;
-    [S::Lint, S::Markers, S::Size, S::Identity, S::Secrets]
-        .into_iter()
-        .filter(|g| !rules.steps.contains(g))
-        .map(|g| step(g).0)
-        .collect()
+    [
+        S::Lint,
+        S::Markers,
+        S::Offsite,
+        S::Size,
+        S::Identity,
+        S::Secrets,
+    ]
+    .into_iter()
+    .filter(|g| !rules.steps.contains(g))
+    .map(|g| step(g).0)
+    .collect()
 }
 
 fn step_outputs(issue: &Issue) -> Step {
@@ -193,21 +221,39 @@ fn check_outputs(issue: &Issue) -> Result<usize, String> {
         let path = images.join(name);
         card::png_size(&path).map_err(|e| format!("{}：{e}", path.display()))?;
     }
-    let expected = spec.outputs();
-    for name in &expected {
+    // Every delivered image, a hand-picked cover included.
+    let items = spec.items();
+    for (name, job) in &items {
         let path = images.join(name);
-        if card::png_size(&path).map_err(|e| format!("{}：{e}", path.display()))? != (1080, 1440) {
-            return Err(format!("{}：尺寸应为 1080×1440", path.display()));
-        }
+        let size = card::png_size(&path).map_err(|e| format!("{}：{e}", path.display()))?;
+        check_size(name, job, size).map_err(|e| format!("{}：{e}", path.display()))?;
     }
+    let expected: Vec<&String> = items.iter().map(|(name, _)| name).collect();
     for path in top_level_pngs(&images.join(card::PUBLISH_DIR))? {
         let file = path.file_name().unwrap_or_default().to_string_lossy();
         let name = format!("{}/{file}", card::PUBLISH_DIR);
-        if !expected.contains(&name) {
+        if !expected.contains(&&name) {
             return Err(format!("成图目录有不属于本期配置的图片：{name}"));
         }
     }
     Ok(expected.len())
+}
+
+/// What size a delivered image must have. A picked cover comes from an image
+/// model at its own resolution: the tall one must be 3:4, the wide one of the
+/// older issues has no fixed shape.
+fn check_size(name: &str, job: &Job, (w, h): (u32, u32)) -> Result<(), String> {
+    let want = match job {
+        Job::Picked if card::leaf_name(name) == card::COVER_WIDE_OUT => return Ok(()),
+        Job::Picked if u64::from(w) * 4 == u64::from(h) * 3 => return Ok(()),
+        Job::Picked => return Err(format!("封面应为 3:4，实际 {w}×{h}")),
+        Job::Cover(size) => *size,
+        _ => (1080, 1440),
+    };
+    if (w, h) != want {
+        return Err(format!("尺寸应为 {}×{}", want.0, want.1));
+    }
+    Ok(())
 }
 
 /// Strip the repository root from the paths lint prints.
@@ -676,6 +722,37 @@ fn identity_hits(rel: &str, content: &str, patterns: &[String], allow: &[String]
     hits
 }
 
+/// `text` with every identity pattern (lower-case) in it, in any case, shown
+/// as `***`.
+fn mask(text: &str, patterns: &[String]) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let lower: Vec<char> = chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    let mut hidden = vec![false; chars.len()];
+    for p in patterns {
+        let p: Vec<char> = p.chars().collect();
+        if p.is_empty() {
+            continue;
+        }
+        for (i, w) in lower.windows(p.len()).enumerate() {
+            if w == p.as_slice() {
+                hidden[i..i + p.len()].fill(true);
+            }
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    for (i, c) in chars.iter().enumerate() {
+        match (hidden[i], i > 0 && hidden[i - 1]) {
+            (false, _) => out.push(*c),
+            (true, false) => out.push_str("***"),
+            (true, true) => {}
+        }
+    }
+    out
+}
+
 fn step_identity(issue: &Issue) -> Step {
     let (patterns, mut notes) = crate::identity::patterns(&issue.root);
     if patterns.is_empty() {
@@ -696,9 +773,10 @@ fn step_identity(issue: &Issue) -> Step {
     for rel in &files {
         let content = match fs::read(issue.root.join(rel)) {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-            Err(e) => return Step::fail(vec![format!("{rel}: {e}")]),
+            Err(e) => return Step::fail(vec![format!("{}: {e}", mask(rel, &patterns))]),
         };
         for h in identity_hits(rel, &content, &patterns, &allow) {
+            let rel = mask(rel, &patterns);
             hits.push(match h.line {
                 Some(n) => format!("{rel}:{n}（模式 #{}）", h.pattern + 1),
                 None => format!("{rel}（文件名，模式 #{}）", h.pattern + 1),
@@ -1743,6 +1821,54 @@ images/00-cover.png\t10\taa\n";
         let mut rules = PublishRules::default();
         assert!(missing_ship_gates(&rules).is_empty());
         rules.steps = vec![PublishStep::Outputs];
-        assert_eq!(missing_ship_gates(&rules).len(), 5);
+        assert_eq!(missing_ship_gates(&rules).len(), 6);
+    }
+
+    #[test]
+    fn identity_patterns_are_masked_in_paths() {
+        let p = vec!["alice".to_string(), "吠点".to_string()];
+        assert_eq!(mask("a/Alice-吠点.md", &p), "a/***-***.md");
+        assert_eq!(mask("a/bob.md", &p), "a/bob.md");
+    }
+
+    #[test]
+    fn delivered_sizes_follow_the_kind() {
+        let wide = format!("publish/{}", card::COVER_WIDE_OUT);
+        assert!(check_size("publish/00-cover.png", &Job::Picked, (1086, 1448)).is_ok());
+        assert!(check_size("publish/00-cover.png", &Job::Picked, (1080, 1080)).is_err());
+        assert!(check_size(&wide, &Job::Picked, (1600, 681)).is_ok());
+        assert!(check_size(&wide, &Job::Cover((900, 383)), (900, 383)).is_ok());
+        assert!(check_size("publish/01-tldr.png", &Job::Tldr, (1086, 1448)).is_err());
+    }
+
+    #[test]
+    fn an_uncommitted_barking_toml_stops_a_handover() {
+        let root = std::env::temp_dir().join(format!("barking-policy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .current_dir(&root)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "{args:?}");
+        };
+        git(&["init", "-q"]);
+        policy_committed(&root).unwrap();
+        let toml = root.join("barking.toml");
+        fs::write(&toml, "# a\n").unwrap();
+        assert!(policy_committed(&root).is_err());
+        git(&["add", "barking.toml"]);
+        assert!(policy_committed(&root).is_err());
+        git(&["commit", "-qm", "t"]);
+        policy_committed(&root).unwrap();
+        fs::write(&toml, "# b\n").unwrap();
+        assert!(policy_committed(&root).is_err());
+        fs::remove_file(&toml).unwrap();
+        assert!(policy_committed(&root).is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 }
