@@ -1513,6 +1513,25 @@ gloss = "g"
     }
 
     #[test]
+    fn a_rejected_model_or_executor_is_not_echoed() {
+        let root = std::env::temp_dir().join(format!("barking-model-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("barking.toml"),
+            "[machine]\nBARKING_CODEX_MODEL = \"sk secret\"\n",
+        )
+        .unwrap();
+        let config = crate::config::for_dir(&root).unwrap();
+        let err = model_name(&config, "BARKING_CODEX_MODEL", "d").unwrap_err();
+        // The environment may carry a real setting; only the layer differs.
+        assert!(!err.contains("secret"), "{err}");
+        assert!(err.starts_with("BARKING_CODEX_MODEL（来自"), "{err}");
+        assert!(!Family::parse("sk-secret").unwrap_err().contains("secret"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn args_need_exactly_one_mode_and_one_directory() {
         let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         let ok = a(&["docs/2610/1009", "--visual"]).unwrap();

@@ -1919,6 +1919,15 @@ mod tests {
     }
 
     #[test]
+    fn an_unwritable_verified_manifest_is_refused_before_any_request() {
+        let root = archive_repo("manifest-dir", "[offsite]\nverified_manifest = true\n");
+        let dir = root.join("docs/2612/1206");
+        fs::create_dir_all(dir.join("sources/offsite.tsv")).unwrap();
+        assert!(prepare(&root, &dir, true).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn one_refused_issue_stops_a_whole_upload() {
         // The settings point nowhere: reaching the network would say so.
         let root = archive_repo("several", "");

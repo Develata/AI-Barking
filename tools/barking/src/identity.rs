@@ -44,7 +44,8 @@ struct Handle {
 /// come from `BARKING_IDENTITY_HANDLES` (resolved and cached) and from
 /// `BARKING_IDENTITY_PATTERNS` (manual extras); both `;`-separated, the
 /// environment overriding `.env`. The values themselves never go into notes.
-pub(crate) fn patterns(root: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+/// With `save` false (a rehearsal) the handle cache is read but not written.
+pub(crate) fn patterns(root: &Path, save: bool) -> Result<(Vec<String>, Vec<String>), String> {
     let cfg = config_of(root)?;
     let read = |key: &str| cfg.as_ref().and_then(|c| c.get(key)).unwrap_or_default();
     let mut notes = Vec::new();
@@ -117,7 +118,10 @@ pub(crate) fn patterns(root: &Path) -> Result<(Vec<String>, Vec<String>), String
                 }
             }
         }
-        if changed && let Err(e) = save_cache(&path, &cache) {
+        if save
+            && changed
+            && let Err(e) = save_cache(&path, &cache)
+        {
             notes.push(format!("warn: 身份缓存未能写入 {}：{e}", path.display()));
         }
     }

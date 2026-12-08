@@ -106,8 +106,8 @@ fn step(id: PublishStep) -> (&'static str, StepFn) {
 /// The steps of `[publish] steps` run in order and stop at the first failure:
 /// later steps (the manifest, the size and identity scans) are only meaningful
 /// on files that earlier steps have already settled.
-/// With `write` false (the `ship` rehearsal) the two steps that change files
-/// only report what they would do.
+/// With `write` false (the `ship` rehearsal) nothing is written: the steps
+/// that change files only report, and the identity cache is not saved.
 pub(crate) fn check(issue: &Issue, write: bool) -> ExitCode {
     let config = match config::for_dir(&issue.root) {
         Ok(c) => c,
@@ -127,6 +127,7 @@ pub(crate) fn check(issue: &Issue, write: bool) -> ExitCode {
         let step = match id {
             PublishStep::Oxipng if !write => oxipng_step(issue, false),
             PublishStep::Offsite if !write => offsite_step(issue, false),
+            PublishStep::Identity if !write => identity_step(issue, false),
             _ => run(issue),
         };
         println!(
@@ -160,9 +161,9 @@ pub(crate) fn check(issue: &Issue, write: bool) -> ExitCode {
 /// untracked, edited or deleted could switch gates off for this run alone.
 pub(crate) fn policy_committed(root: &Path) -> Result<(), String> {
     const FILE: &str = "barking.toml";
-    let changed = !repo::git(root, &["status", "--porcelain", "--", FILE])?
-        .trim()
-        .is_empty();
+    // No index refresh on disk: the `ship` rehearsal calls this.
+    let args = ["--no-optional-locks", "status", "--porcelain", "--", FILE];
+    let changed = !repo::git(root, &args)?.trim().is_empty();
     let untracked =
         root.join(FILE).is_file() && offsite::git_ls_files(root, &["--cached"], FILE)?.is_empty();
     if changed || untracked {
@@ -780,7 +781,11 @@ fn mask(text: &str, patterns: &[String]) -> String {
 }
 
 fn step_identity(issue: &Issue) -> Step {
-    let (patterns, mut notes) = match crate::identity::patterns(&issue.root) {
+    identity_step(issue, true)
+}
+
+fn identity_step(issue: &Issue, write: bool) -> Step {
+    let (patterns, mut notes) = match crate::identity::patterns(&issue.root, write) {
         Ok(found) => found,
         Err(e) => return Step::fail(vec![e]),
     };
