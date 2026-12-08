@@ -51,7 +51,7 @@
   - 反向核验：`--search`（顶层参数，允许联网核查一手来源）+ `exec -m <model> -c 'model_reasoning_effort="<effort>"' -s read-only --skip-git-repo-check --ephemeral -C <仓库根> -o <报告> - < <提示词>`。
   - 视觉复核：不加 `--search`，`-C <期次目录>`，每张图附一个 `--image=<相对路径>`。
   - 限时：`--effort medium` 默认限时 1200 秒（Linux 用 `timeout`，macOS 用 `gtimeout`，见 `docs/workflow/hosts.md`）；`high` / `xhigh` / `max` 不限时；退出码 `124` 表示超时。
-- **环境变量**：`BARKING_CODEX`（Linux/macOS 可执行文件名或路径，默认 `codex`）、`BARKING_CODEX_MODEL`（默认最新 Sol，当前 `gpt-6.2-sol`）、`BARKING_WSL_DISTRO`（Windows 默认 `Debian`）、`BARKING_WSL_CODEX`（Windows 默认 `/home/deve/.bun/bin/codex`）。
+- **环境变量**（也可写进仓库根 `.env`，shell 里 export 的优先；见 `tools/barking/DESIGN.md` 第 0 节）：`BARKING_CODEX`（Linux/macOS 可执行文件名或路径，默认 `codex`）、`BARKING_CODEX_MODEL`（默认最新 Sol，当前 `gpt-6.2-sol`）、`BARKING_WSL_DISTRO`（Windows 默认 `Debian`）、`BARKING_WSL_CODEX`（Windows 默认 `/home/deve/.bun/bin/codex`）。
 
 ### 3.2 `--reviewer claude`（Claude 家族）
 

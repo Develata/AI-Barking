@@ -22,7 +22,8 @@ use crate::card::{self, Kind};
 use crate::offsite::write_if_changed;
 use crate::repo::{self, Date, Issue};
 
-const TEMPLATE: &str = include_str!("../../../templates/handoff-evidence.md");
+/// Read at run time from the repository's template directory.
+const TEMPLATE: &str = "handoff-evidence.md";
 const HANDOFF_DIR: &str = ".handoff";
 const INDEX_FILE: &str = "README.md";
 /// A group whose topic starts with this gathers 速览 entries (`速览`,
@@ -406,7 +407,8 @@ fn has_capture_log(issue: &Issue) -> bool {
 
 /// Pure: the same context always gives the same brief (LF line endings).
 fn render(c: &Ctx) -> Result<String, String> {
-    let (body, main_skeleton, roundup_skeleton) = split_template(TEMPLATE)?;
+    let (body, main_skeleton, roundup_skeleton) =
+        split_template(&crate::config::current()?.template(TEMPLATE)?)?;
     let body = if c.groups.iter().all(Group::is_roundup) {
         without_shots(&body)?
     } else {
@@ -790,9 +792,7 @@ fn write_slices(dir: &str) -> Result<(), String> {
         .and_then(|n| n.to_str())
         .unwrap_or_default()
         .to_string();
-    let out_dir = std::env::temp_dir()
-        .join("barking-handoff")
-        .join(&issue.mmdd);
+    let out_dir = crate::config::scratch("handoff").join(&issue.mmdd);
     fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     println!("派工单：{}（{} 字节）", brief.display(), text.len());
     for (letter, section) in &groups {
@@ -1348,7 +1348,13 @@ mod tests {
 
     #[test]
     fn template_uses_every_placeholder() {
-        let (body, main, roundup) = split_template(TEMPLATE).unwrap();
+        let (body, main, roundup) = split_template(
+            &crate::config::current()
+                .unwrap()
+                .template(TEMPLATE)
+                .unwrap(),
+        )
+        .unwrap();
         let vars = body_vars(&ctx(four_groups()), "S").unwrap();
         for (name, _) in &vars {
             assert!(body.contains(&format!("{{{name}}}")), "{name} unused");
@@ -1719,7 +1725,13 @@ mod tests {
 
     #[test]
     fn template_is_split_into_three_parts() {
-        let (body, main, roundup) = split_template(TEMPLATE).unwrap();
+        let (body, main, roundup) = split_template(
+            &crate::config::current()
+                .unwrap()
+                .template(TEMPLATE)
+                .unwrap(),
+        )
+        .unwrap();
         assert!(body.starts_with("# 取证任务：{MMDD} 期"));
         assert!(body.trim_end().ends_with("{GROUP_SECTIONS}"));
         assert!(main.starts_with("# {GROUP} 组：{TOPIC}"));

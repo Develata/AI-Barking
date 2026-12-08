@@ -503,12 +503,9 @@ pub(crate) struct OpenList {
 
 impl OpenList {
     fn login(repo: &Path, jobs: usize) -> Result<Self, String> {
-        let file = load_env(repo);
+        let cfg = crate::config::for_dir(repo)?;
         let get = |k: &str| {
-            std::env::var(k)
-                .ok()
-                .or_else(|| file.get(k).cloned())
-                .filter(|v| !v.is_empty())
+            cfg.get(k)
                 .ok_or_else(|| format!("缺少 {k}（写入 .env，键名见 .env.example）"))
         };
         let base = get("OPENLIST_URL")?.trim_end_matches('/').to_string();
@@ -636,44 +633,9 @@ fn encode_path(p: &str) -> String {
     s
 }
 
-/// `KEY=VALUE` lines from the repo's `.env`; `#` comments and blank lines are
-/// skipped, one pair of matching surrounding quotes (`"` or `'`) is stripped.
-pub(crate) fn load_env(root: &Path) -> HashMap<String, String> {
-    fs::read_to_string(root.join(".env"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| {
-            let l = l.trim();
-            if l.is_empty() || l.starts_with('#') {
-                return None;
-            }
-            let (k, v) = l.split_once('=')?;
-            Some((k.trim().to_string(), unquote(v.trim()).to_string()))
-        })
-        .collect()
-}
-
-/// Strips one pair of matching surrounding quotes; no escape processing.
-fn unquote(v: &str) -> &str {
-    ['"', '\'']
-        .into_iter()
-        .find_map(|q| v.strip_prefix(q)?.strip_suffix(q))
-        .unwrap_or(v)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unquote_strips_one_matching_pair() {
-        assert_eq!(unquote("\"a b\""), "a b");
-        assert_eq!(unquote("'a\"b'"), "a\"b");
-        assert_eq!(unquote("plain"), "plain");
-        assert_eq!(unquote("'mixed\""), "'mixed\"");
-        assert_eq!(unquote("'"), "'");
-        assert_eq!(unquote("''"), "");
-    }
 
     #[test]
     fn encodes_non_ascii_and_spaces() {

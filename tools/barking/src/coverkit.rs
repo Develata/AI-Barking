@@ -185,8 +185,8 @@ pub fn run_compare(args: &[String]) -> ExitCode {
     let before = images.len();
     images.extend(rest[1..].iter().cloned());
     let out = out.unwrap_or_else(|| {
-        std::env::temp_dir().join(format!(
-            "barking-cover-compare-{}-{}.png",
+        crate::config::scratch(&format!(
+            "cover-compare-{}-{}.png",
             issue.mmdd,
             std::process::id()
         ))

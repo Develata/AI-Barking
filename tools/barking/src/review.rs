@@ -21,9 +21,12 @@ use crate::card::{self, Job, Kind, Spec};
 use crate::offsite;
 use crate::repo::Issue;
 
-const VISUAL_TEMPLATE: &str = include_str!("../../../templates/cards/visual-review.md");
-const REVERSE_TEMPLATE: &str = include_str!("../../../templates/reverse-review.md");
-const STYLE_TEMPLATE: &str = include_str!("../../../templates/style-review.md");
+/// Read at run time from the repository's template directory.
+const VISUAL_TEMPLATE: &str = "cards/visual-review.md";
+/// Read at run time from the repository's template directory.
+const REVERSE_TEMPLATE: &str = "reverse-review.md";
+/// Read at run time from the repository's template directory.
+const STYLE_TEMPLATE: &str = "style-review.md";
 const USAGE: &str = "用法：barking review <期次目录> (--visual | --reverse [--full] | --style) [--reviewer codex|claude|print-only] [--executor claude|gpt|gemini|deepseek] [--effort medium|high|xhigh|max] [--run]";
 
 /// Default GPT model for `--reviewer codex` (override via `BARKING_CODEX_MODEL`);
@@ -335,15 +338,12 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     } else {
         let executor = match opts.executor {
             Some(f) => Some(f),
-            None => match std::env::var("BARKING_EXECUTOR") {
-                Ok(v) if !v.trim().is_empty() => {
-                    Some(Family::parse(&v).map_err(|e| format!("环境变量 BARKING_EXECUTOR：{e}"))?)
-                }
-                Ok(_) => None,
-                Err(std::env::VarError::NotPresent) => None,
-                Err(std::env::VarError::NotUnicode(_)) => {
-                    return Err("环境变量 BARKING_EXECUTOR 不是 UTF-8".into());
-                }
+            None => match crate::config::get("BARKING_EXECUTOR") {
+                Some(v) => Some(
+                    Family::parse(&v)
+                        .map_err(|e| format!("BARKING_EXECUTOR（环境变量或 .env）：{e}"))?,
+                ),
+                None => None,
             },
         };
         family_gate(opts.reviewer, executor, opts.run)?
@@ -364,9 +364,7 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
 
     // Prompt and report stay out of the repo (reports are drafts, see
     // fact-check.md "未入库"); a finished report is never overwritten.
-    let work = std::env::temp_dir()
-        .join("barking-review")
-        .join(&issue.mmdd);
+    let work = crate::config::scratch("review").join(&issue.mmdd);
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let (prompt_path, report_path) = claim_serial(&work, opts.mode, &review.prompt)?;
 
@@ -402,16 +400,16 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     let secs = timeout_secs(&opts.effort);
     let invocation = match opts.reviewer {
         Reviewer::Codex => {
-            let model =
-                std::env::var("BARKING_CODEX_MODEL").unwrap_or_else(|_| DEFAULT_CODEX_MODEL.into());
+            let model = crate::config::get("BARKING_CODEX_MODEL")
+                .unwrap_or_else(|| DEFAULT_CODEX_MODEL.into());
             if !safe_arg(&model) {
                 return Err(format!("BARKING_CODEX_MODEL「{model}」含非法字符"));
             }
             let (host, binary, timeout_bin) = if cfg!(windows) {
-                let distro =
-                    std::env::var("BARKING_WSL_DISTRO").unwrap_or_else(|_| DEFAULT_DISTRO.into());
-                let codex =
-                    std::env::var("BARKING_WSL_CODEX").unwrap_or_else(|_| DEFAULT_WSL_CODEX.into());
+                let distro = crate::config::get("BARKING_WSL_DISTRO")
+                    .unwrap_or_else(|| DEFAULT_DISTRO.into());
+                let codex = crate::config::get("BARKING_WSL_CODEX")
+                    .unwrap_or_else(|| DEFAULT_WSL_CODEX.into());
                 if !codex.starts_with('/') {
                     return Err(format!(
                         "BARKING_WSL_CODEX 应为 WSL 内的绝对路径，现在是「{codex}」（Git Bash 会改写以 / 开头的变量值，设置时加 MSYS_NO_PATHCONV=1）"
@@ -419,8 +417,8 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
                 }
                 (Host::Wsl { distro }, codex, Some("timeout".to_string()))
             } else {
-                let codex =
-                    std::env::var("BARKING_CODEX").unwrap_or_else(|_| DEFAULT_NATIVE_CODEX.into());
+                let codex = crate::config::get("BARKING_CODEX")
+                    .unwrap_or_else(|| DEFAULT_NATIVE_CODEX.into());
                 (Host::Native, codex, find_timeout())
             };
             Invocation {
@@ -440,12 +438,13 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
             }
         }
         Reviewer::Claude => {
-            let model = std::env::var("BARKING_CLAUDE_MODEL")
-                .unwrap_or_else(|_| DEFAULT_CLAUDE_MODEL.into());
+            let model = crate::config::get("BARKING_CLAUDE_MODEL")
+                .unwrap_or_else(|| DEFAULT_CLAUDE_MODEL.into());
             if !safe_arg(&model) {
                 return Err(format!("BARKING_CLAUDE_MODEL「{model}」含非法字符"));
             }
-            let binary = std::env::var("BARKING_CLAUDE").unwrap_or_else(|_| DEFAULT_CLAUDE.into());
+            let binary =
+                crate::config::get("BARKING_CLAUDE").unwrap_or_else(|| DEFAULT_CLAUDE.into());
             let host = Host::Native;
             let tools = match opts.mode {
                 Mode::Reverse => CLAUDE_REVERSE_TOOLS,
@@ -701,8 +700,7 @@ fn plan_style(issue: &Issue) -> Result<Review, String> {
     }
     let prompt = style_prompt(&titles, &publish)?;
     // An empty working directory: the lay reader gets no repo and no tools.
-    let cwd = std::env::temp_dir()
-        .join("barking-review")
+    let cwd = crate::config::scratch("review")
         .join(&issue.mmdd)
         .join("style-empty");
     fs::create_dir_all(&cwd).map_err(|e| format!("{}: {e}", cwd.display()))?;
@@ -741,7 +739,7 @@ fn title_candidates(md: &str) -> Vec<String> {
 /// The lay-reader prompt: template body (between the `---` lines) with the
 /// titles and the publish text minus its title line.
 fn style_prompt(titles: &[String], publish: &str) -> Result<String, String> {
-    let body = template_body(STYLE_TEMPLATE)?;
+    let body = template_body(&crate::config::current()?.template(STYLE_TEMPLATE)?)?;
     let body = body
         .strip_suffix("---")
         .unwrap_or(&body)
@@ -827,7 +825,8 @@ fn visual_prompt(
     attachments: &[Attachment],
     editorial: &str,
 ) -> Result<String, String> {
-    let body = template_body(VISUAL_TEMPLATE)?.replace("{期次目录}", issue_rel);
+    let body = template_body(&crate::config::current()?.template(VISUAL_TEMPLATE)?)?
+        .replace("{期次目录}", issue_rel);
     let start = body
         .find("{附图清单")
         .ok_or("视觉复核模板缺少 {附图清单…} 占位符")?;
@@ -860,7 +859,7 @@ fn reverse_prompt(
     scope: Scope,
 ) -> Result<String, String> {
     let list: String = files.iter().map(|f| format!("- {f}\n")).collect();
-    let body = template_body(REVERSE_TEMPLATE)?
+    let body = template_body(&crate::config::current()?.template(REVERSE_TEMPLATE)?)?
         .replace("{范围说明}", &scope_note(issue_rel, scope))
         .replace("{期次目录}", issue_rel)
         .replace("{MMDD}", mmdd)
@@ -1672,14 +1671,24 @@ gloss = "g"
         assert!(template_body("没有分隔线").is_err());
         // The real templates split too, and keep their placeholders.
         assert!(
-            template_body(VISUAL_TEMPLATE)
-                .unwrap()
-                .contains("{期次目录}")
+            template_body(
+                &crate::config::current()
+                    .unwrap()
+                    .template(VISUAL_TEMPLATE)
+                    .unwrap()
+            )
+            .unwrap()
+            .contains("{期次目录}")
         );
         assert!(
-            template_body(REVERSE_TEMPLATE)
-                .unwrap()
-                .contains("{文件清单}")
+            template_body(
+                &crate::config::current()
+                    .unwrap()
+                    .template(REVERSE_TEMPLATE)
+                    .unwrap()
+            )
+            .unwrap()
+            .contains("{文件清单}")
         );
     }
 

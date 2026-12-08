@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
-use crate::{card, offsite, shot};
+use crate::{card, shot};
 
 /// Install hint for the current OS: (windows, macos, linux).
 fn hint(w: &str, m: &str, l: &str) -> String {
@@ -72,13 +72,23 @@ const ENV_KEYS: [(&str, &str); 5] = [
     ("BARKING_IDENTITY_HANDLES", "publish-check 身份检查"),
 ];
 
-/// Missing keys among `ENV_KEYS` (empty values count as missing).
-fn missing_env(env: &std::collections::HashMap<String, String>) -> Vec<&'static str> {
-    ENV_KEYS
+/// Keys among `found` with no value in any layer.
+fn missing_keys<'a>(found: &[(&'a str, Option<crate::config::Layer>)]) -> Vec<&'a str> {
+    found
         .iter()
-        .filter(|(k, _)| env.get(*k).is_none_or(|v| v.trim().is_empty()))
+        .filter(|(_, l)| l.is_none())
         .map(|(k, _)| *k)
         .collect()
+}
+
+/// `KEY 来自 层` for each found key, so a value set in the shell that masks
+/// `.env` is visible (values are never printed).
+fn layer_summary(found: &[(&str, Option<crate::config::Layer>)]) -> String {
+    found
+        .iter()
+        .filter_map(|(k, l)| l.map(|l| format!("{k}：{}", l.label())))
+        .collect::<Vec<_>>()
+        .join("，")
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -208,7 +218,7 @@ pub fn run(args: &[String]) -> ExitCode {
         &["--version"],
         "bun add -g @jackwener/opencli".into(),
     ));
-    let codex = std::env::var("BARKING_CODEX").unwrap_or_else(|_| "codex".into());
+    let codex = crate::config::get("BARKING_CODEX").unwrap_or_else(|| "codex".into());
     rows.push(tool(
         "codex",
         "review --reviewer codex、封面生图",
@@ -217,7 +227,7 @@ pub fn run(args: &[String]) -> ExitCode {
         &["--version"],
         "bun add -g @openai/codex，或设 BARKING_CODEX".into(),
     ));
-    let claude = std::env::var("BARKING_CLAUDE").unwrap_or_else(|_| "claude".into());
+    let claude = crate::config::get("BARKING_CLAUDE").unwrap_or_else(|| "claude".into());
     rows.push(tool(
         "claude",
         "review --reviewer claude",
@@ -249,24 +259,40 @@ pub fn run(args: &[String]) -> ExitCode {
         ),
     ));
 
-    let env_path = root.join(".env");
-    let env = offsite::load_env(&root);
-    let missing = missing_env(&env);
+    let cfg = match crate::config::for_dir(&root) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let found: Vec<(&str, Option<crate::config::Layer>)> = ENV_KEYS
+        .iter()
+        .map(|(k, _)| (*k, cfg.lookup(k).map(|(_, l)| l)))
+        .collect();
+    let missing = missing_keys(&found);
     rows.push(Row {
         name: ".env",
         used_by: "offsite 上传、publish-check 身份检查",
         required: true,
-        result: if !env_path.is_file() {
-            Err("缺 .env：照 .env.example 建，值从旧主机拷，不入库、不贴进对话".into())
-        } else if missing.is_empty() {
-            Ok(format!("{} 个必填键均已设置", ENV_KEYS.len()))
+        result: if missing.is_empty() {
+            Ok(format!(
+                "{} 个必填键均已设置（{}）",
+                ENV_KEYS.len(),
+                layer_summary(&found)
+            ))
+        } else if !root.join(".env").is_file() {
+            Err(format!(
+                "缺 .env：照 .env.example 建，值从旧主机拷，不入库、不贴进对话；未设置：{}",
+                missing.join("、")
+            ))
         } else {
             Err(format!("未设置：{}", missing.join("、")))
         },
     });
     // Only whether it is a known family is printed, never the raw value.
-    match std::env::var("BARKING_EXECUTOR") {
-        Ok(v) if !v.trim().is_empty() => {
+    match cfg.get("BARKING_EXECUTOR") {
+        Some(v) => {
             let known = [
                 "claude",
                 "anthropic",
@@ -313,20 +339,19 @@ pub fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     #[test]
-    fn env_keys_missing_or_blank() {
-        let mut env = HashMap::new();
-        for (k, _) in ENV_KEYS {
-            env.insert(k.to_string(), "x".to_string());
-        }
-        assert!(missing_env(&env).is_empty());
-        env.insert("OPENLIST_ROOT".into(), "  ".into());
-        env.remove("BARKING_IDENTITY_HANDLES");
+    fn env_keys_missing_and_layers() {
+        use crate::config::Layer;
+        let found = [
+            ("OPENLIST_URL", Some(Layer::DotEnv)),
+            ("OPENLIST_ROOT", None),
+            ("BARKING_IDENTITY_HANDLES", Some(Layer::Env)),
+        ];
+        assert_eq!(missing_keys(&found), ["OPENLIST_ROOT"]);
         assert_eq!(
-            missing_env(&env),
-            ["OPENLIST_ROOT", "BARKING_IDENTITY_HANDLES"]
+            layer_summary(&found),
+            "OPENLIST_URL：.env，BARKING_IDENTITY_HANDLES：环境变量"
         );
     }
 }

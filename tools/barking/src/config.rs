@@ -1,0 +1,350 @@
+//! Layered configuration for one repository.
+//!
+//! Two kinds of setting, kept apart on purpose:
+//!
+//! * **Machine keys** (program paths, credentials, the executor family, the
+//!   OpenList root …) resolve, highest first: command-line flag (handled by
+//!   the caller) > process environment > the repo's `.env` > `[machine]` in
+//!   `barking.toml` > the caller's built-in default.
+//! * **Editorial rules** (`[lint]`, `[cards]`, … added as they are lifted out
+//!   of the code) live only in `barking.toml`, which is committed. Neither the
+//!   environment nor `.env` can override them, so an unattended run on any
+//!   machine applies the rules the repository was reviewed with.
+//!
+//! A repository without `barking.toml` gets the built-in defaults, which are
+//! AI-Barking's own behaviour.
+//!
+//! Keys are named as in the environment (`BARKING_CHROME`, `OPENLIST_ROOT`).
+//! With `[app] env_prefix = "RADAR"`, a `BARKING_X` key is looked up as
+//! `RADAR_X` first and `BARKING_X` second, in each layer.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use serde::Deserialize;
+
+pub const FILE: &str = "barking.toml";
+const DEFAULT_NAME: &str = "barking";
+const DEFAULT_PREFIX: &str = "BARKING";
+const DEFAULT_TEMPLATES: &str = "templates";
+
+#[derive(Deserialize, Default, Debug)]
+#[serde(deny_unknown_fields)]
+struct FileConfig {
+    #[serde(default)]
+    app: AppSection,
+    #[serde(default)]
+    templates: TemplatesSection,
+    /// Per-repository defaults for machine keys (lowest layer but one).
+    #[serde(default)]
+    machine: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, Default, Debug)]
+#[serde(deny_unknown_fields)]
+struct AppSection {
+    /// Program name shown in help and used for temporary directories.
+    name: Option<String>,
+    /// Prefix of this repository's environment keys (`RADAR` → `RADAR_CHROME`).
+    env_prefix: Option<String>,
+}
+
+#[derive(Deserialize, Default, Debug)]
+#[serde(deny_unknown_fields)]
+struct TemplatesSection {
+    /// Template directory, relative to the repository root.
+    dir: Option<String>,
+}
+
+/// Where a machine key's value came from (for `doctor`; values are never shown).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layer {
+    Env,
+    DotEnv,
+    File,
+}
+
+impl Layer {
+    pub fn label(self) -> &'static str {
+        match self {
+            Layer::Env => "环境变量",
+            Layer::DotEnv => ".env",
+            Layer::File => FILE,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Config {
+    name: String,
+    prefix: String,
+    templates: PathBuf,
+    machine: BTreeMap<String, String>,
+    dotenv: HashMap<String, String>,
+}
+
+impl Config {
+    /// Reads `barking.toml` and `.env` under `root`. A malformed
+    /// `barking.toml` is an error (a typo must not silently fall back to
+    /// AI-Barking's rules); a missing one means the defaults.
+    pub fn load(root: &Path) -> Result<Config, String> {
+        let path = root.join(FILE);
+        let file: FileConfig = match fs::read_to_string(&path) {
+            Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileConfig::default(),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let name = nonempty(file.app.name).unwrap_or_else(|| DEFAULT_NAME.into());
+        let prefix = nonempty(file.app.env_prefix).unwrap_or_else(|| DEFAULT_PREFIX.into());
+        if !prefix
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        {
+            return Err(format!(
+                "{}: [app] env_prefix 只能用大写字母、数字与下划线",
+                path.display()
+            ));
+        }
+        let templates =
+            root.join(nonempty(file.templates.dir).unwrap_or_else(|| DEFAULT_TEMPLATES.into()));
+        Ok(Config {
+            name,
+            prefix,
+            templates,
+            machine: file.machine,
+            dotenv: parse_dotenv(&fs::read_to_string(root.join(".env")).unwrap_or_default()),
+        })
+    }
+
+    /// Program name, for help text and temporary directories.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// `$TMPDIR/<name>-<what>`.
+    pub fn scratch(&self, what: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("{}-{what}", self.name))
+    }
+
+    /// The names a key is looked up under, in order.
+    fn aliases(&self, key: &str) -> Vec<String> {
+        match key.strip_prefix("BARKING_") {
+            Some(rest) if self.prefix != DEFAULT_PREFIX => {
+                vec![format!("{}_{rest}", self.prefix), key.to_string()]
+            }
+            _ => vec![key.to_string()],
+        }
+    }
+
+    /// A machine key's value and its layer; empty values count as unset.
+    pub fn lookup(&self, key: &str) -> Option<(String, Layer)> {
+        let names = self.aliases(key);
+        let env = names
+            .iter()
+            .find_map(|n| std::env::var(n).ok().filter(|v| !v.trim().is_empty()));
+        if let Some(v) = env {
+            return Some((v, Layer::Env));
+        }
+        let dot = names
+            .iter()
+            .find_map(|n| self.dotenv.get(n).filter(|v| !v.trim().is_empty()).cloned());
+        if let Some(v) = dot {
+            return Some((v, Layer::DotEnv));
+        }
+        names
+            .iter()
+            .find_map(|n| {
+                self.machine
+                    .get(n)
+                    .filter(|v| !v.trim().is_empty())
+                    .cloned()
+            })
+            .map(|v| (v, Layer::File))
+    }
+
+    pub fn get(&self, key: &str) -> Option<String> {
+        self.lookup(key).map(|(v, _)| v)
+    }
+
+    /// A template file's text, relative to the template directory.
+    pub fn template(&self, rel: &str) -> Result<String, String> {
+        let path = self.templates.join(rel);
+        fs::read_to_string(&path)
+            .map(|t| t.replace("\r\n", "\n"))
+            .map_err(|e| {
+                format!(
+                    "模板 {}: {e}（模板目录由 {FILE} 的 [templates] dir 指定）",
+                    path.display()
+                )
+            })
+    }
+}
+
+fn nonempty(s: Option<String>) -> Option<String> {
+    s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// `KEY=VALUE` lines; `#` comments, blank lines and an optional leading
+/// `export ` are skipped; one pair of matching surrounding quotes (`"` or `'`)
+/// is stripped. No `$VAR` expansion and nothing is executed.
+pub fn parse_dotenv(text: &str) -> HashMap<String, String> {
+    text.lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            if l.is_empty() || l.starts_with('#') {
+                return None;
+            }
+            let l = l.strip_prefix("export ").unwrap_or(l);
+            let (k, v) = l.split_once('=')?;
+            Some((k.trim().to_string(), unquote(v.trim()).to_string()))
+        })
+        .collect()
+}
+
+/// Strips one pair of matching surrounding quotes; no escape processing.
+fn unquote(v: &str) -> &str {
+    ['"', '\'']
+        .into_iter()
+        .find_map(|q| v.strip_prefix(q)?.strip_suffix(q))
+        .unwrap_or(v)
+}
+
+/// The repository root: the nearest ancestor of `dir` holding `barking.toml`
+/// or `EDITORIAL.md`.
+pub fn find_root(dir: &Path) -> Result<PathBuf, String> {
+    let abs = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    abs.ancestors()
+        .find(|p| p.join(FILE).is_file() || p.join("EDITORIAL.md").is_file())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            format!(
+                "{} 不在内容仓库内（找不到 {FILE} 或 EDITORIAL.md）",
+                dir.display()
+            )
+        })
+}
+
+/// The configuration of the repository holding `dir`, loaded once per root.
+pub fn for_dir(dir: &Path) -> Result<Arc<Config>, String> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<Config>>>> = OnceLock::new();
+    let root = find_root(dir)?;
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = cache.lock().map_err(|_| "配置缓存损坏".to_string())?;
+    if let Some(c) = map.get(&root) {
+        return Ok(Arc::clone(c));
+    }
+    let c = Arc::new(Config::load(&root)?);
+    map.insert(root, Arc::clone(&c));
+    Ok(c)
+}
+
+/// The configuration of the repository holding the current directory.
+pub fn current() -> Result<Arc<Config>, String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("当前目录：{e}"))?;
+    for_dir(&cwd)
+}
+
+/// `$TMPDIR/<program name>-<what>` for the current repository (`barking-…`
+/// outside one).
+pub fn scratch(what: &str) -> PathBuf {
+    current()
+        .map(|c| c.scratch(what))
+        .unwrap_or_else(|_| std::env::temp_dir().join(format!("{DEFAULT_NAME}-{what}")))
+}
+
+/// A machine key from the current repository's layers; `None` outside a
+/// repository or when unset everywhere.
+pub fn get(key: &str) -> Option<String> {
+    current().ok()?.get(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo(tag: &str, toml: Option<&str>, dotenv: Option<&str>) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("barking-config-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        if let Some(t) = toml {
+            fs::write(dir.join(FILE), t).unwrap();
+        }
+        if let Some(d) = dotenv {
+            fs::write(dir.join(".env"), d).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn defaults_without_file() {
+        let dir = repo("defaults", None, None);
+        let c = Config::load(&dir).unwrap();
+        assert_eq!(c.name(), "barking");
+        assert_eq!(c.templates, dir.join("templates"));
+        assert!(c.scratch("review").ends_with("barking-review"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn layers_resolve_in_order_and_prefix_wins() {
+        let dir = repo(
+            "layers",
+            Some(
+                "[app]\nname = \"radar\"\nenv_prefix = \"RADAR\"\n[machine]\nBARKING_ZZ_A = \"file\"\nBARKING_ZZ_B = \"file\"\nOPENLIST_ZZ_ROOT = \"/radar\"\n",
+            ),
+            Some("# c\nexport RADAR_ZZ_B='dot'\nBARKING_ZZ_C=\"dot-generic\"\nBARKING_ZZ_EMPTY=\n"),
+        );
+        let c = Config::load(&dir).unwrap();
+        assert_eq!(c.lookup("BARKING_ZZ_A"), Some(("file".into(), Layer::File)));
+        assert_eq!(
+            c.lookup("BARKING_ZZ_B"),
+            Some(("dot".into(), Layer::DotEnv))
+        );
+        assert_eq!(
+            c.lookup("BARKING_ZZ_C"),
+            Some(("dot-generic".into(), Layer::DotEnv))
+        );
+        assert_eq!(c.get("OPENLIST_ZZ_ROOT").as_deref(), Some("/radar"));
+        assert_eq!(c.get("BARKING_ZZ_EMPTY"), None);
+        assert_eq!(
+            c.aliases("BARKING_CHROME"),
+            ["RADAR_CHROME", "BARKING_CHROME"]
+        );
+        assert_eq!(c.aliases("OPENLIST_URL"), ["OPENLIST_URL"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bad_files_are_errors() {
+        let typo = repo("typo", Some("[lnit]\nx = 1\n"), None);
+        assert!(Config::load(&typo).is_err());
+        let prefix = repo("prefix", Some("[app]\nenv_prefix = \"radar\"\n"), None);
+        assert!(Config::load(&prefix).is_err());
+        let _ = fs::remove_dir_all(&typo);
+        let _ = fs::remove_dir_all(&prefix);
+    }
+
+    #[test]
+    fn dotenv_syntax() {
+        let m = parse_dotenv(
+            "A=1\n  # x\nexport B = \"two words\"\nC='q'\nnot a pair\nD=\"unbalanced\n",
+        );
+        assert_eq!(m["A"], "1");
+        assert_eq!(m["B"], "two words");
+        assert_eq!(m["C"], "q");
+        assert_eq!(m["D"], "\"unbalanced");
+        assert!(!m.contains_key("not a pair"));
+    }
+
+    #[test]
+    fn unquote_strips_one_matching_pair() {
+        assert_eq!(unquote("\"a b\""), "a b");
+        assert_eq!(unquote("'a\"b'"), "a\"b");
+        assert_eq!(unquote("plain"), "plain");
+        assert_eq!(unquote("'mixed\""), "'mixed\"");
+        assert_eq!(unquote("'"), "'");
+        assert_eq!(unquote("''"), "");
+    }
+}

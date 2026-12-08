@@ -55,12 +55,18 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const TLDR_TEMPLATE: &str = include_str!("../../../templates/cards/tldr.html");
-const ANNOT_TEMPLATE: &str = include_str!("../../../templates/cards/annot.html");
-const ROUNDUP_TEMPLATE: &str = include_str!("../../../templates/cards/roundup.html");
-const COVER_TEMPLATE: &str = include_str!("../../../templates/cards/cover.html");
-const BARK_TEMPLATE: &str = include_str!("../../../templates/cards/bark.html");
-const EVENT_TEMPLATE: &str = include_str!("../../../templates/cards/event.html");
+/// Read at run time from the repository's template directory ([`tpl`]).
+const TLDR_TEMPLATE: &str = "cards/tldr.html";
+/// Read at run time from the repository's template directory ([`tpl`]).
+const ANNOT_TEMPLATE: &str = "cards/annot.html";
+/// Read at run time from the repository's template directory ([`tpl`]).
+const ROUNDUP_TEMPLATE: &str = "cards/roundup.html";
+/// Read at run time from the repository's template directory ([`tpl`]).
+const COVER_TEMPLATE: &str = "cards/cover.html";
+/// Read at run time from the repository's template directory ([`tpl`]).
+const BARK_TEMPLATE: &str = "cards/bark.html";
+/// Read at run time from the repository's template directory ([`tpl`]).
+const EVENT_TEMPLATE: &str = "cards/event.html";
 pub const SPEC_FILE: &str = "cards.toml";
 /// Issues dated on or after this `YYMM_MMDD` put the images to upload in
 /// `images/publish/`, numbered in upload order (EDITORIAL.md 省流卡与批注截图,
@@ -750,32 +756,32 @@ impl Spec {
         match job {
             Job::Picked => {}
             Job::Cover((w, h)) => {
-                part(COVER_TEMPLATE.as_bytes());
+                part(tpl(COVER_TEMPLATE).unwrap_or_default().as_bytes());
                 part(&json(&(w, h, &self.roundup)));
                 part(&file(avatar));
             }
             Job::Tldr => {
-                part(TLDR_TEMPLATE.as_bytes());
+                part(tpl(TLDR_TEMPLATE).unwrap_or_default().as_bytes());
                 part(&json(&self.tldr));
             }
             Job::Roundup => {
-                part(ROUNDUP_TEMPLATE.as_bytes());
+                part(tpl(ROUNDUP_TEMPLATE).unwrap_or_default().as_bytes());
                 part(&json(&self.roundup));
             }
             Job::Event(i) => {
                 // The index sets the colour; the heading comes from 速览.
                 let e = &self.event[*i];
-                part(EVENT_TEMPLATE.as_bytes());
+                part(tpl(EVENT_TEMPLATE).unwrap_or_default().as_bytes());
                 part(&json(&(i, e, self.event_heading(e))));
             }
             Job::Bark(i) => {
                 // The index sets the colour; the heading comes from 速览.
                 let b = &self.bark[*i];
-                part(BARK_TEMPLATE.as_bytes());
+                part(tpl(BARK_TEMPLATE).unwrap_or_default().as_bytes());
                 part(&json(&(i, b, self.bark_heading(b))));
             }
             Job::Annot(a) => {
-                part(ANNOT_TEMPLATE.as_bytes());
+                part(tpl(ANNOT_TEMPLATE).unwrap_or_default().as_bytes());
                 part(&json(a));
                 part(&file(self.raw_path(a, images).as_deref()));
                 part(ocr.as_bytes());
@@ -1072,9 +1078,7 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
 
     let chrome = find_chrome()?;
     // Per-process scratch, so concurrent runs don't overwrite each other.
-    let work = std::env::temp_dir()
-        .join("barking-card")
-        .join(std::process::id().to_string());
+    let work = crate::config::scratch("card").join(std::process::id().to_string());
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let out_dir = spec.out_dir(&images);
     fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
@@ -1363,8 +1367,7 @@ fn cache_path(images: &Path) -> Option<PathBuf> {
         .ok()?;
     let key = hex(&Sha256::digest(abs.to_string_lossy().as_bytes()));
     Some(
-        std::env::temp_dir()
-            .join("barking-card")
+        crate::config::scratch("card")
             .join("cache")
             .join(format!("{}.json", &key[..16])),
     )
@@ -1629,7 +1632,7 @@ fn tldr_html(spec: &Spec) -> Result<String, String> {
             esc(&t.fact)
         );
     }
-    Ok(TLDR_TEMPLATE
+    Ok(tpl(TLDR_TEMPLATE)?
         .replace("{{DATE}}", &esc(date))
         .replace("{{ITEMS}}", &items))
 }
@@ -1655,7 +1658,7 @@ fn roundup_html(spec: &Spec) -> Result<String, String> {
             esc(&r.text)
         );
     }
-    Ok(ROUNDUP_TEMPLATE
+    Ok(tpl(ROUNDUP_TEMPLATE)?
         .replace("{{DATE}}", &esc(date))
         .replace("{{ITEMS}}", &items))
 }
@@ -1680,7 +1683,7 @@ fn event_html(spec: &Spec, i: usize) -> Result<String, String> {
             esc(p.trim())
         );
     }
-    Ok(EVENT_TEMPLATE
+    Ok(tpl(EVENT_TEMPLATE)?
         .replace("{{CLASS}}", &format!("c{}", i % MAX_NOTES + 1))
         .replace("{{DATE}}", &esc(date))
         .replace("{{TAG}}", &esc(&e.tag))
@@ -1709,7 +1712,7 @@ fn bark_html(spec: &Spec, i: usize) -> Result<String, String> {
             esc(p.trim())
         );
     }
-    Ok(BARK_TEMPLATE
+    Ok(tpl(BARK_TEMPLATE)?
         .replace("{{CLASS}}", &format!("c{}", i % MAX_NOTES + 1))
         .replace("{{DATE}}", &esc(date))
         .replace("{{TAG}}", &esc(&b.tag))
@@ -1751,7 +1754,7 @@ fn cover_html(spec: &Spec, (w, h): (u32, u32), avatar: &str) -> Result<String, S
         .map(|t| format!("<span>{}</span>", esc(t)))
         .collect();
     let class = if w > h { "wide" } else { "tall" };
-    Ok(COVER_TEMPLATE
+    Ok(tpl(COVER_TEMPLATE)?
         .replace("{{CLASS}}", class)
         .replace("{{W}}", &w.to_string())
         .replace("{{H}}", &h.to_string())
@@ -1761,13 +1764,26 @@ fn cover_html(spec: &Spec, (w, h): (u32, u32), avatar: &str) -> Result<String, S
         .replace("{{AVATAR}}", &esc(avatar)))
 }
 
-/// The repository root: the nearest ancestor of `dir` holding EDITORIAL.md.
+/// A template's text from the current repository's template directory
+/// (`barking.toml` `[templates] dir`, default `templates/`), read once per
+/// process. The text is leaked: a handful of small files, alive until exit.
+fn tpl(rel: &'static str) -> Result<&'static str, String> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<&'static str, &'static str>>,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let mut map = cache.lock().map_err(|_| "模板缓存损坏".to_string())?;
+    if let Some(t) = map.get(rel) {
+        return Ok(t);
+    }
+    let text: &'static str = Box::leak(crate::config::current()?.template(rel)?.into_boxed_str());
+    map.insert(rel, text);
+    Ok(text)
+}
+
+/// The repository root: the nearest ancestor of `dir` holding `barking.toml` or EDITORIAL.md.
 pub(crate) fn repo_root(dir: &Path) -> Result<PathBuf, String> {
-    let abs = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    abs.ancestors()
-        .find(|p| p.join("EDITORIAL.md").is_file())
-        .map(Path::to_path_buf)
-        .ok_or_else(|| format!("{} 不在 AI-Barking 仓库内", dir.display()))
+    crate::config::find_root(dir)
 }
 
 fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<String, String> {
@@ -1868,7 +1884,7 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
     }
     // Every inserted value is escaped (braces included), so no value can
     // smuggle in a later placeholder.
-    Ok(ANNOT_TEMPLATE
+    Ok(tpl(ANNOT_TEMPLATE)?
         .replace("{{TITLE}}", &esc(&a.title))
         .replace("{{IMG}}", &file_url(&raw)?)
         .replace("{{W}}", &w.to_string())
@@ -1934,7 +1950,7 @@ pub(crate) fn file_url(path: &Path) -> Result<String, String> {
 }
 
 pub(crate) fn find_chrome() -> Result<PathBuf, String> {
-    if let Some(p) = std::env::var_os("BARKING_CHROME") {
+    if let Some(p) = crate::config::get("BARKING_CHROME") {
         return Ok(PathBuf::from(p));
     }
     [

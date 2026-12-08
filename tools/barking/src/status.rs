@@ -168,9 +168,7 @@ fn gather(issue: &Issue) -> Result<Facts, String> {
 
     // Reports live in $TMPDIR/barking-review/<MMDD>/, shared by every year's
     // issue of that MMDD; count only those whose prompt names this issue.
-    let work = std::env::temp_dir()
-        .join("barking-review")
-        .join(&issue.mmdd);
+    let work = crate::config::scratch("review").join(&issue.mmdd);
     let names = list_dir(&work);
     let count = |mode: &str| {
         names

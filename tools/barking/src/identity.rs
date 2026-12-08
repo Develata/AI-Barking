@@ -14,8 +14,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::offsite;
-
 /// Public user lookup, no login (FixTweet API).
 const USER_API: &str = "https://api.fxtwitter.com/";
 /// Cached values are re-fetched after this long; a rename shows up within a day.
@@ -47,14 +45,8 @@ struct Handle {
 /// `BARKING_IDENTITY_PATTERNS` (manual extras); both `;`-separated, the
 /// environment overriding `.env`. The values themselves never go into notes.
 pub(crate) fn patterns(root: &Path) -> (Vec<String>, Vec<String>) {
-    let env = offsite::load_env(root);
-    let read = |key: &str| {
-        std::env::var(key)
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .or_else(|| env.get(key).cloned())
-            .unwrap_or_default()
-    };
+    let cfg = crate::config::for_dir(root).ok();
+    let read = |key: &str| cfg.as_ref().and_then(|c| c.get(key)).unwrap_or_default();
     let mut notes = Vec::new();
     let mut out: Vec<String> = split(&read("BARKING_IDENTITY_PATTERNS"));
     let manual = out.len();
@@ -151,11 +143,9 @@ pub(crate) fn patterns(root: &Path) -> (Vec<String>, Vec<String>) {
 /// identity fragment never enters the repository. A phrase equal to a pattern
 /// would switch that pattern off entirely, so it is dropped with a warning.
 pub(crate) fn allowed(root: &Path, patterns: &[String]) -> (Vec<String>, Vec<String>) {
-    let env = offsite::load_env(root);
-    let raw = std::env::var("BARKING_IDENTITY_ALLOW")
+    let raw = crate::config::for_dir(root)
         .ok()
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| env.get("BARKING_IDENTITY_ALLOW").cloned())
+        .and_then(|c| c.get("BARKING_IDENTITY_ALLOW"))
         .unwrap_or_default();
     let (bad, ok): (Vec<String>, Vec<String>) =
         split(&raw).into_iter().partition(|a| patterns.contains(a));

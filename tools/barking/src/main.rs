@@ -1,5 +1,6 @@
 mod archive;
 mod card;
+mod config;
 mod cover;
 mod coverkit;
 mod dedup;
@@ -72,7 +73,14 @@ fn main() -> ExitCode {
         Some((cmd, _)) if cmd == "html2txt" || cmd == "heat" => fetch::run(&args),
         Some((cmd, rest)) if cmd == "review" => review::run(rest),
         _ => {
-            eprintln!("{USAGE}");
+            // The help names the program as this repository's barking.toml does.
+            let name = config::current().map(|c| c.name().to_string());
+            match name {
+                Ok(n) if n != "barking" => {
+                    eprintln!("{}", USAGE.replace("  barking ", &format!("  {n} ")))
+                }
+                _ => eprintln!("{USAGE}"),
+            }
             ExitCode::from(2)
         }
     }
@@ -119,10 +127,7 @@ fn run_lint(args: &[String]) -> ExitCode {
 /// The repo root is found by walking up from the current directory to `EDITORIAL.md`.
 fn repo_root() -> io::Result<PathBuf> {
     let cwd = std::env::current_dir()?;
-    cwd.ancestors()
-        .find(|p| p.join("EDITORIAL.md").is_file())
-        .map(Path::to_path_buf)
-        .ok_or_else(|| io::Error::other("当前目录不在 AI-Barking 仓库内"))
+    config::find_root(&cwd).map_err(io::Error::other)
 }
 
 fn is_four_digits(name: &str) -> bool {

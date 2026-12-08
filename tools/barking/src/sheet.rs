@@ -222,7 +222,7 @@ fn make(o: &Opts) -> Result<(), String> {
             ));
         }
     }
-    let work = std::env::temp_dir().join(format!("barking-sheet-{}", std::process::id()));
+    let work = crate::config::scratch(&format!("sheet-{}", std::process::id()));
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let sheets = layout(
         &sizes,

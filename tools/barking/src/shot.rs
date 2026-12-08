@@ -1282,7 +1282,7 @@ fn cut_warnings(lines: &[Line], rect: Rect) -> Vec<String> {
 
 pub(crate) fn poppler_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(d) = std::env::var_os("BARKING_POPPLER") {
+    if let Some(d) = crate::config::get("BARKING_POPPLER") {
         dirs.push(PathBuf::from(d));
     }
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {

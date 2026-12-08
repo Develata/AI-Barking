@@ -11,7 +11,8 @@
   - `crate::repo::Issue::resolve(&Path)` → `Issue { root, dir, yymm, mmdd }`，方法 `rel()`（`docs/2610/1008`）、`key()`、`date()`（`Date`）、`images()`、`sources()`、`publish_txt()`、`title()`、`Issue::all(root)`。
   - `crate::repo::Date`（`new`、`from_mmdd(year, "1008")`、`days()`、`from_days()`、`plus_days(n)`、`mmdd()`、`yymm()`、`iso()`）；`crate::repo::beijing_now()`（`2026-10-10T12:34:56+08:00`）、`beijing_today()`；`crate::repo::git(root, &[..]) -> Result<String>`；`crate::repo::git_status(root) -> Vec<(XY, path)>`；`crate::repo::human_size(bytes)`。
   - `crate::card::{repo_root(dir), find_chrome(), chrome_cmd(chrome, work, (w,h)), file_url(path), png_size(path), run_ocr(raw, width, lang, work) -> Vec<Word>, Word{text,left,top,right,bottom,conf,line}, load_spec(images) -> Option<Spec>, Spec{kind, date, tldr, roundup, event, bark, annot}, Spec::outputs(), Spec::items(), Spec::event_outputs(), Spec::bark_outputs(), Spec::main_entries(), Spec::other_entries(), Kind}`。1029 期起（`card::PUBLISH_FROM`）`Spec.publish` 为真：输出名带 `publish/` 前缀与按上传顺序编的序号（`Spec::items()` 给全集：两张封面在最前，`Job::Picked` 表示生图后复制进来、不由 card 渲染；`outputs()` 只含 card 渲染的那部分），批注图的 `out` 是不带序号的短名、`post` 指所属主帖，底图 `images/<out>-raw.png`（`Spec::raw_file`）；1028 及更早期次保持平铺旧名，`load_spec` 按期次目录的日期定版（`card::publish_era`）。
-  - `crate::offsite::{process(root, dir, upload, jobs, &mut client) -> Result<usize>, ignored_files(root, yymm, mmdd) -> Vec<Entry{rel,abs,size,sha256}>, git_ls_files(root, flags, pathspec), load_env(root) -> HashMap, write_if_changed(path, text, what), parse_manifest(text) -> Vec<(path, size, sha)>, MANIFEST}`。
+  - `crate::offsite::{process(root, dir, upload, jobs, &mut client) -> Result<usize>, ignored_files(root, yymm, mmdd) -> Vec<Entry{rel,abs,size,sha256}>, git_ls_files(root, flags, pathspec), write_if_changed(path, text, what), parse_manifest(text) -> Vec<(path, size, sha)>, MANIFEST}`。
+  - `crate::config`：`get(key)` 取机器键（命令行参数由调用方先处理，其后依次是环境变量、`.env`、`barking.toml` 的 `[machine]`），`for_dir(dir)` / `current()` 取整份配置（`lookup(key)` 同时给出来源层、`template(rel)` 读模板、`name()` 程序名），`scratch(what)` 给 `$TMPDIR/<程序名>-<what>`，`find_root(dir)` 找仓库根（含 `barking.toml` 或 `EDITORIAL.md` 的最近上级）。不要再直接读 `std::env::var("BARKING_…")`、自己解析 `.env` 或 `include_str!` 模板。
   - `crate::lint::{lint_issue(dir) -> Vec<Finding{level,path,line,msg}>, Level, normalize(raw), char_count, blocked_platforms(line)}`。
 - 依赖：不新增 crate（`png`、`serde`、`serde_json`、`sha2`、`toml`、`ureq` 已在 Cargo.toml）。外部程序通过 `std::process::Command` 调用：`git`、`oxipng`、`tesseract`、`ffmpeg`、Chrome（`find_chrome`）、poppler（`pdftoppm`/`pdftotext`，优先环境变量 `BARKING_POPPLER` 指定的目录，其次 `~/scoop/apps/poppler/current/bin`，最后 PATH；Git Bash 的 PATH 上有 xpdf 旧版 `pdftotext`，没有 `-bbox-layout`，所以必须按这个顺序找）、`wsl`。
 - 文件写入：仓库里的 markdown 都是 LF 结尾；写回时保持 LF，不要引入 CRLF。写文件前比较内容，未变就不写（可用 `offsite::write_if_changed`）。
@@ -19,6 +20,29 @@
 - 不 commit、不 push、不改 `docs/` 下已有期次文件（除非该子命令的职责就是改它，且在 `--dry-run` 下不写）。你的工作树里没有图片文件（`.gitignore` 排除）；测试需要图片时，从主工作树 `E:\gitclone\AI-Barking\docs\2610\1009\images\`、`E:\gitclone\AI-Barking\docs\2610\1007\images\` 只读取用，输出写到自己的临时目录（`std::env::temp_dir()/barking-<name>/…`）。
 - 质量门槛：`cargo fmt`、`cargo build --release` 无 warning、`cargo clippy --release --all-targets -- -D warnings` 通过、`cargo test --release` 通过；纯逻辑（解析、分区、日期、表格改写）写单元测试；对真实期次目录跑一遍并把实际命令与输出记在回报里。
 - 退出前：`git status --short` 只应有你的新模块、main.rs 的两处改动、以及你新增的模板文件。
+
+## 0. 配置分层（`config.rs`，2026-12-09 起）
+
+为账号矩阵准备：同一个引擎服务多个内容仓库，各仓库的差异写成数据，不写成代码分支或命令行开关。
+
+- **两类设置分开**。机器键（程序路径、凭据、执行方家族、OpenList 根目录等）按“命令行参数 > 进程环境变量 > 仓库根 `.env` > `barking.toml` 的 `[machine]` > 内置默认”取值，空值视为未设。编辑规则只写在入库的 `barking.toml`（`[lint]`、`[cards]` 等节随规则从代码里抽出来逐步加入），环境变量与 `.env` 不能覆盖规则：定时任务换一台机器跑，套用的仍是仓库里审过的那套。
+- **没有 `barking.toml` 就是 AI-Barking 自己的默认行为**；文件里有拼错的节名或键名直接报错，不会悄悄退回默认规则。
+- **键名与环境变量同名**（`BARKING_CHROME`、`OPENLIST_ROOT`）。`[app] env_prefix = "RADAR"` 时，`BARKING_X` 在每一层都先找 `RADAR_X`、再找 `BARKING_X`。
+- **模板运行时读取**：`[templates] dir`（默认 `templates/`）下的 `cards/*.html`、`reverse-review.md`、`style-review.md`、`cards/visual-review.md`、`handoff-evidence.md`。缺哪个，用到它的命令就报错并给出路径，不会退回 AI-Barking 的模板。
+- **`.env` 语法**：`KEY=VALUE`，可带 `export ` 前缀与一对引号，`#` 注释；不展开 `$VAR`，不执行任何内容。值从不打印，`barking doctor` 只报每个必填键来自哪一层。
+- `barking.toml` 例：
+
+```toml
+[app]
+name = "ai4edu-radar"      # 帮助文本与临时目录前缀
+env_prefix = "RADAR"       # RADAR_CHROME 优先于 BARKING_CHROME
+
+[templates]
+dir = "templates"
+
+[machine]                  # 本仓库的机器键默认值（最低一层），凭据不要写在这里
+OPENLIST_ROOT = "/ai4edu-radar"
+```
 
 ## 1. `publish-check`（模块 `publish.rs`，与 `stage` 同一文件）
 
