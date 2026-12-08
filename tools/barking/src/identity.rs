@@ -161,7 +161,10 @@ pub(crate) fn allowed(root: &Path, patterns: &[String]) -> (Vec<String>, Vec<Str
         split(&raw).into_iter().partition(|a| patterns.contains(a));
     let mut notes = Vec::new();
     if !ok.is_empty() {
-        notes.push(format!("误报豁免短语 {} 个（BARKING_IDENTITY_ALLOW）", ok.len()));
+        notes.push(format!(
+            "误报豁免短语 {} 个（BARKING_IDENTITY_ALLOW）",
+            ok.len()
+        ));
     }
     if !bad.is_empty() {
         notes.push(format!(

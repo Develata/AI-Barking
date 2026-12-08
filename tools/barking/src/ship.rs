@@ -314,7 +314,9 @@ fn ship(opts: &Opts) -> Result<(), String> {
         println!("  第 {n} 批 {} 个文件：{msg}", files.len());
     }
     if !opts.go {
-        println!("-- 预演结束：未暂存、未提交、未上传、未推送（publish-check 可能已压缩 PNG、补写 offsite.tsv）。确认无误后加 --go 执行。");
+        println!(
+            "-- 预演结束：未暂存、未提交、未上传、未推送（publish-check 可能已压缩 PNG、补写 offsite.tsv）。确认无误后加 --go 执行。"
+        );
         return Ok(());
     }
     for (n, files, msg) in &commits {

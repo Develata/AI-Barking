@@ -398,7 +398,10 @@ fn draw_report(dir: &Path, pick: Pick) -> Result<String, String> {
     };
     let (a, b) = draw(&deck, &banned, seed);
 
-    let mut s = format!("{} 期封面抽签（{label}，种子 {seed}）\n本期排除：\n", issue.mmdd);
+    let mut s = format!(
+        "{} 期封面抽签（{label}，种子 {seed}）\n本期排除：\n",
+        issue.mmdd
+    );
     for axis in &deck.axis {
         let used: Vec<String> = banned[&axis.key]
             .iter()

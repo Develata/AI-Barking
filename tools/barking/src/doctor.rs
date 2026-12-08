@@ -142,10 +142,22 @@ pub fn run(args: &[String]) -> ExitCode {
                     .arg("-v")
                     .output()
                     .ok()
-                    .map(|o| String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("").to_string())
+                    .map(|o| {
+                        String::from_utf8_lossy(&o.stderr)
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .to_string()
+                    })
                     .filter(|l| !l.is_empty())
             })
-            .ok_or_else(|| hint("scoop install poppler", "brew install poppler", "sudo apt install poppler-utils")),
+            .ok_or_else(|| {
+                hint(
+                    "scoop install poppler",
+                    "brew install poppler",
+                    "sudo apt install poppler-utils",
+                )
+            }),
     });
     let langs = probe(Path::new("tesseract"), &["--version"]).map(|v| {
         let out = Command::new("tesseract").arg("--list-langs").output().ok();
@@ -255,7 +267,17 @@ pub fn run(args: &[String]) -> ExitCode {
     // Only whether it is a known family is printed, never the raw value.
     match std::env::var("BARKING_EXECUTOR") {
         Ok(v) if !v.trim().is_empty() => {
-            let known = ["claude", "anthropic", "gpt", "openai", "codex", "gemini", "google", "antigravity", "deepseek"];
+            let known = [
+                "claude",
+                "anthropic",
+                "gpt",
+                "openai",
+                "codex",
+                "gemini",
+                "google",
+                "antigravity",
+                "deepseek",
+            ];
             if known.contains(&v.trim().to_ascii_lowercase().as_str()) {
                 println!("BARKING_EXECUTOR 已设，取值有效");
             } else {

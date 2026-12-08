@@ -336,9 +336,9 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
         let executor = match opts.executor {
             Some(f) => Some(f),
             None => match std::env::var("BARKING_EXECUTOR") {
-                Ok(v) if !v.trim().is_empty() => Some(
-                    Family::parse(&v).map_err(|e| format!("环境变量 BARKING_EXECUTOR：{e}"))?,
-                ),
+                Ok(v) if !v.trim().is_empty() => {
+                    Some(Family::parse(&v).map_err(|e| format!("环境变量 BARKING_EXECUTOR：{e}"))?)
+                }
                 Ok(_) => None,
                 Err(std::env::VarError::NotPresent) => None,
                 Err(std::env::VarError::NotUnicode(_)) => {
@@ -708,7 +708,11 @@ fn plan_style(issue: &Issue) -> Result<Review, String> {
     fs::create_dir_all(&cwd).map_err(|e| format!("{}: {e}", cwd.display()))?;
     Ok(Review {
         prompt,
-        scope: format!("标题候选 {} 个，正文 {} 字符，不带工具与仓库", titles.len(), publish.chars().count()),
+        scope: format!(
+            "标题候选 {} 个，正文 {} 字符，不带工具与仓库",
+            titles.len(),
+            publish.chars().count()
+        ),
         images: Vec::new(),
         cwd,
         search: false,
@@ -721,7 +725,12 @@ fn plan_style(issue: &Issue) -> Result<Review, String> {
 fn title_candidates(md: &str) -> Vec<String> {
     md.lines()
         .filter_map(|l| {
-            let cells: Vec<&str> = l.trim().strip_prefix('|')?.split('|').map(str::trim).collect();
+            let cells: Vec<&str> = l
+                .trim()
+                .strip_prefix('|')?
+                .split('|')
+                .map(str::trim)
+                .collect();
             let (n, t) = (cells.first()?, cells.get(1)?);
             (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && !t.is_empty())
                 .then(|| t.replace("**", ""))
@@ -733,7 +742,11 @@ fn title_candidates(md: &str) -> Vec<String> {
 /// titles and the publish text minus its title line.
 fn style_prompt(titles: &[String], publish: &str) -> Result<String, String> {
     let body = template_body(STYLE_TEMPLATE)?;
-    let body = body.strip_suffix("---").unwrap_or(&body).trim_end().to_string();
+    let body = body
+        .strip_suffix("---")
+        .unwrap_or(&body)
+        .trim_end()
+        .to_string();
     for p in ["{标题候选}", "{正文}"] {
         if !body.contains(p) {
             return Err(format!("读者稿检查模板缺少占位符 {p}"));
@@ -1522,11 +1535,15 @@ gloss = "g"
         assert_eq!(a(&["d", "--style"]).unwrap().mode, Mode::Style);
         assert!(a(&["d", "--style", "--reverse"]).is_err());
         assert_eq!(
-            a(&["d", "--style", "--executor", "Claude"]).unwrap().executor,
+            a(&["d", "--style", "--executor", "Claude"])
+                .unwrap()
+                .executor,
             Some(Family::Claude)
         );
         assert_eq!(
-            a(&["d", "--reverse", "--executor=openai"]).unwrap().executor,
+            a(&["d", "--reverse", "--executor=openai"])
+                .unwrap()
+                .executor,
             Some(Family::Gpt)
         );
         assert!(a(&["d", "--reverse", "--executor", "llama"]).is_err());
@@ -1542,7 +1559,11 @@ gloss = "g"
         assert!(family_gate(Reviewer::Codex, Some(Claude), true).is_ok());
         assert!(family_gate(Reviewer::Claude, Some(DeepSeek), true).is_ok());
         assert!(family_gate(Reviewer::Codex, None, true).is_err());
-        assert!(family_gate(Reviewer::Codex, None, false).unwrap().starts_with("warn"));
+        assert!(
+            family_gate(Reviewer::Codex, None, false)
+                .unwrap()
+                .starts_with("warn")
+        );
         assert!(family_gate(Reviewer::PrintOnly, Some(Gpt), false).is_ok());
     }
 

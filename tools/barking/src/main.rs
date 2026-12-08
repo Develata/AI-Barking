@@ -1,9 +1,9 @@
 mod archive;
 mod card;
-mod dedup;
-mod doctor;
 mod cover;
 mod coverkit;
+mod dedup;
+mod doctor;
 mod fetch;
 mod handoff;
 mod identity;
@@ -14,9 +14,9 @@ mod repo;
 mod review;
 mod scan;
 mod sheet;
-mod status;
 mod ship;
 mod shot;
+mod status;
 
 use std::io;
 use std::path::{Path, PathBuf};

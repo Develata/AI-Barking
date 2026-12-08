@@ -2112,7 +2112,11 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("common_images")).unwrap();
         fs::write(root.join("EDITORIAL.md"), "x").unwrap();
-        fs::write(root.join("common_images").join("mascot-reference.png"), b"x").unwrap();
+        fs::write(
+            root.join("common_images").join("mascot-reference.png"),
+            b"x",
+        )
+        .unwrap();
         let images = root.join("docs").join("2612").join("1209").join("images");
         fs::create_dir_all(&images).unwrap();
         fs::write(
@@ -2130,7 +2134,10 @@ mod tests {
             .map(|f| f.msg.as_str())
             .filter(|m| m.contains("common_images"))
             .collect();
-        assert_eq!(msgs, ["配图说明提到的仓库素材 common_images/gone.png 不存在"]);
+        assert_eq!(
+            msgs,
+            ["配图说明提到的仓库素材 common_images/gone.png 不存在"]
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

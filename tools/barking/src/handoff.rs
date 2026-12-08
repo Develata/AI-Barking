@@ -619,7 +619,10 @@ fn fill(tpl: &str, vars: &[(&str, &str)]) -> Result<String, String> {
 /// The host's UTC offset in minutes, from `date +%z` (`+0800` → 480). The
 /// brief used to assume US Eastern; hosts move, so it asks the clock.
 fn local_offset_min() -> Option<i32> {
-    let out = std::process::Command::new("date").arg("+%z").output().ok()?;
+    let out = std::process::Command::new("date")
+        .arg("+%z")
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -666,7 +669,9 @@ fn tz_note(offset: Option<i32>) -> String {
         format!("{} 分钟", shift.abs())
     };
     let op = if shift > 0 { '+' } else { '-' };
-    format!("本机时区（生成派工单时）为 {zone}，北京时间 = 本机时间 {op} {amount}；本机有夏令时的，换算跨季节的时间按那个时间自身的偏移算。")
+    format!(
+        "本机时区（生成派工单时）为 {zone}，北京时间 = 本机时间 {op} {amount}；本机有夏令时的，换算跨季节的时间按那个时间自身的偏移算。"
+    )
 }
 
 // --- per-group slices ----------------------------------------------------------
@@ -810,7 +815,11 @@ fn write_slices(dir: &str) -> Result<(), String> {
         let body = slice_text(&brief_name, &common, *letter, section, &excerpts);
         let path = out_dir.join(format!("evidence-{}.md", letter.to_ascii_lowercase()));
         fs::write(&path, &body).map_err(|e| format!("{}: {e}", path.display()))?;
-        println!("  {letter} 组切片：{}（{} 字节）", path.display(), body.len());
+        println!(
+            "  {letter} 组切片：{}（{} 字节）",
+            path.display(),
+            body.len()
+        );
     }
     println!("派各组子代理时只给本组切片路径；切片是派生文件，不入库。");
     Ok(())
@@ -1448,7 +1457,10 @@ mod tests {
             tz_note(Some(480)),
             "本机时区（生成派工单时）就是 UTC+8，北京时间 = 本机时间，不需要换算。"
         );
-        assert!(tz_note(Some(-300)).starts_with("本机时区（生成派工单时）为 UTC-5，北京时间 = 本机时间 + 13 小时；"));
+        assert!(
+            tz_note(Some(-300))
+                .starts_with("本机时区（生成派工单时）为 UTC-5，北京时间 = 本机时间 + 13 小时；")
+        );
         assert!(tz_note(Some(60)).contains("UTC+1，北京时间 = 本机时间 + 7 小时"));
         assert!(tz_note(Some(570)).contains("UTC+9:30，北京时间 = 本机时间 - 90 分钟"));
         assert!(tz_note(None).contains("date +%z"));
@@ -1731,8 +1743,17 @@ mod tests {
         assert_eq!(g.len(), 1);
         assert!(split_brief("# t\n# A 组：一\n# A 组：二\n").is_err());
 
-        let ex = vec![("EDITORIAL.md“事实分级”".to_string(), "## 事实分级\nL1".to_string())];
-        let t = slice_text("2026-12-09-1209-evidence.md", &common, 'A', &groups[0].1, &ex);
+        let ex = vec![(
+            "EDITORIAL.md“事实分级”".to_string(),
+            "## 事实分级\nL1".to_string(),
+        )];
+        let t = slice_text(
+            "2026-12-09-1209-evidence.md",
+            &common,
+            'A',
+            &groups[0].1,
+            &ex,
+        );
         assert!(t.starts_with("# 取证任务：1209 期（A 甲｜B 速览）\n\n> 本文件是"));
         assert!(t.contains("# A 组：甲") && !t.contains("# B 组"));
         assert!(t.contains("# 附：EDITORIAL.md“事实分级”\n\n## 事实分级\nL1"));
