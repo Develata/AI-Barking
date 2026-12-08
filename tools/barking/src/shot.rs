@@ -38,7 +38,7 @@ const USAGE: &str = "\
   barking shot <期次目录> <组前缀> stack   <out.png> --part <png>:<x0>,<y0>,<x1>,<y1> [--part ...]... [--gap 24] [--bg auto|#rrggbb] [--url <url>]
 
 说明：
-  <组前缀>、<name> 只许小写字母、数字与 -。render / pdf 只产生中间图，放在 <临时目录>/barking-shot/<YYMM><MMDD>-<组>/<name>.png；
+  <组前缀>、<name> 只许小写字母、数字与 -。render 的 --no-sandbox 只许用于 file:// 页面。render / pdf 只产生中间图，放在 <临时目录>/barking-shot/<YYMM><MMDD>-<组>/<name>.png；
   先用 lines 找锚点行，再用 crop / cropbox / stack 裁成 <期次目录>/images/<out.png>（已存在则拒绝覆盖）。
   --part 的 <png> 可写文件路径，或 render / pdf 的 <name>；像素框取 [x0,x1) × [y0,y1)，单位是该图的像素。
   选项可写 --key value 或 --key=value；--help 打印本说明。
@@ -316,6 +316,12 @@ fn check_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// `--no-sandbox`, with or without a value; Windows ignores switch case.
+fn disables_sandbox(arg: &str) -> bool {
+    let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+    name.eq_ignore_ascii_case("--no-sandbox")
+}
+
 /// `--url`, optional: it only labels the log line with the page the image came
 /// from, so it may be absent but not malformed.
 fn take_url(a: &mut Args) -> Result<String, String> {
@@ -392,6 +398,13 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
             if let Some(bad) = chrome_args.iter().find(|c| !c.starts_with("--")) {
                 return Err(format!(
                     "--chrome-arg「{bad}」应是以 -- 开头的 Chrome 参数（否则 Chrome 会把它当网址）"
+                ));
+            }
+            // A page from the network never renders outside the sandbox; a
+            // local file may (some restricted shells cannot start it).
+            if !url.starts_with("file://") && chrome_args.iter().any(|c| disables_sandbox(c)) {
+                return Err(format!(
+                    "拒绝对网络页面使用 --no-sandbox：{url}（只有 file:// 本地页面可以；改在能启动沙箱的终端里运行）"
                 ));
             }
             let width: u32 = a.number("width", 700)?;
@@ -1807,8 +1820,11 @@ impl Resolved {
 
 impl Ctx {
     fn new(issue: Issue, group: &str) -> Ctx {
-        let scratch = std::env::temp_dir()
-            .join("barking-shot")
+        let scratch = crate::config::for_dir(&issue.root)
+            .map_or_else(
+                |_| std::env::temp_dir().join("barking-shot"),
+                |c| c.scratch("shot"),
+            )
             .join(format!("{}{}-{group}", issue.yymm, issue.mmdd));
         Ctx {
             issue,
@@ -2502,7 +2518,7 @@ mod tests {
             "d",
             "a",
             "render",
-            "http://x/y?a=b",
+            "file:///x/y?a=b",
             "p1",
             "--width",
             "1000",
@@ -3739,12 +3755,43 @@ mod tests {
     }
 
     #[test]
+    fn no_sandbox_is_refused_for_network_pages_only() {
+        for url in ["https://e.com", "http://127.0.0.1:8000/x"] {
+            for flag in [
+                &["--chrome-arg", "--no-sandbox"][..],
+                &["--chrome-arg=--no-sandbox"],
+                &["--chrome-arg=--No-Sandbox=1"],
+            ] {
+                let mut v = vec!["d", "a", "render", url, "ex"];
+                v.extend_from_slice(flag);
+                assert!(parse_err(&v).contains("--no-sandbox"), "{url} {flag:?}");
+            }
+        }
+        parse_ok(&[
+            "d",
+            "a",
+            "render",
+            "file:///tmp/x.html",
+            "ex",
+            "--chrome-arg=--no-sandbox",
+        ]);
+        parse_ok(&[
+            "d",
+            "a",
+            "render",
+            "https://e.com",
+            "ex",
+            "--chrome-arg=--no-sandbox-and-elevated",
+        ]);
+    }
+
+    #[test]
     fn options_with_equals_and_help() {
         let p = parse_ok(&[
             "d",
             "a",
             "render",
-            "https://e.com",
+            "file:///e.html",
             "ex",
             "--width=900",
             "--chrome-arg=--no-sandbox",
