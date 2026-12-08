@@ -101,13 +101,165 @@ fn message_for(
     Ok(msg)
 }
 
-fn unpushed(root: &Path) -> Result<Vec<String>, String> {
-    let out = repo::git(root, &["log", "--format=%s", "origin/main..HEAD"])?;
+/// `origin/main..HEAD` as `(hash, subject)`; an empty subject stays in the
+/// list so the gate sees it.
+fn unpushed(root: &Path) -> Result<Vec<(String, String)>, String> {
+    let out = repo::git(root, &["log", "--format=%H%x09%s", "origin/main..HEAD"])?;
     Ok(out
         .lines()
-        .map(str::to_string)
-        .filter(|s| !s.is_empty())
+        .filter(|l| !l.is_empty())
+        .map(|l| {
+            let (h, s) = l.split_once('\t').unwrap_or((l, ""));
+            (h.to_string(), s.to_string())
+        })
         .collect())
+}
+
+/// Refuse unless every unpushed commit is this issue's.
+fn gate(root: &Path, mmdd: &str, when: &str) -> Result<(), String> {
+    let rows = unpushed(root)?;
+    let subjects: Vec<String> = rows.iter().map(|(_, s)| s.clone()).collect();
+    let foreign = foreign_commits(&subjects, mmdd);
+    if foreign.is_empty() {
+        return Ok(());
+    }
+    let listed: Vec<String> = rows
+        .iter()
+        .filter(|(_, s)| foreign.contains(s))
+        .map(|(h, s)| {
+            format!(
+                "{} {}",
+                &h[..h.len().min(10)],
+                if s.is_empty() {
+                    "（空提交信息）"
+                } else {
+                    s
+                }
+            )
+        })
+        .collect();
+    Err(format!(
+        "{when}：origin/main..HEAD 里有当期以外的提交，长期推送授权不覆盖，先问 Develata：\n  {}",
+        listed.join("\n  ")
+    ))
+}
+
+/// A merge, cherry-pick, revert or rebase in progress would let the first
+/// commit finish it and pull another branch into the issue's history.
+fn sequencer_busy(root: &Path) -> Result<Option<&'static str>, String> {
+    for (marker, what) in [
+        ("MERGE_HEAD", "合并"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase/am"),
+    ] {
+        let p = repo::git(root, &["rev-parse", "--git-path", marker])?;
+        if root.join(p.trim()).exists() {
+            return Ok(Some(what));
+        }
+    }
+    Ok(None)
+}
+
+/// Shared files batch ① commits whole. Their diff may only touch table rows
+/// (`| …`, the index and the two ledgers) or list items (`- [`, the handoff
+/// index); any other changed line is someone else's edit and must not ride
+/// along under the issue's subject.
+const SHARED: [&str; 3] = ["README.md", "daily-scan.md", ".handoff/README.md"];
+
+fn foreign_lines(diff: &str) -> Vec<String> {
+    diff.lines()
+        .filter(|l| {
+            (l.starts_with('+') || l.starts_with('-'))
+                && !l.starts_with("+++")
+                && !l.starts_with("---")
+        })
+        .filter(|l| {
+            let body = l[1..].trim_start();
+            !(body.is_empty() || body.starts_with('|') || body.starts_with("- ["))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn check_shared(root: &Path, files: &[String]) -> Result<(), String> {
+    let mut bad = Vec::new();
+    for f in files.iter().filter(|f| SHARED.contains(&f.as_str())) {
+        let diff = repo::git(root, &["diff", "-U0", "HEAD", "--", f])?;
+        for l in foreign_lines(&diff) {
+            bad.push(format!("{f}: {l}"));
+        }
+    }
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "共享文件里有表格行以外的改动，不能混进当期提交，先单独处理：\n  {}",
+            bad.join("\n  ")
+        ))
+    }
+}
+
+/// Commit exactly `files` (pathspec from stdin, NUL-separated), then check
+/// that the new commit touches exactly those paths.
+fn commit_exact(root: &Path, files: &[String], msg: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("git")
+        .current_dir(root)
+        .env("GIT_LITERAL_PATHSPECS", "1")
+        .args([
+            "commit",
+            "-q",
+            "-m",
+            msg,
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("无法运行 git：{e}"))?;
+    let list: String = files.iter().map(|f| format!("{f}\0")).collect();
+    child
+        .stdin
+        .take()
+        .ok_or("git stdin 不可用")?
+        .write_all(list.as_bytes())
+        .map_err(|e| format!("git commit 写入路径失败：{e}"))?;
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("git commit：{e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git commit 失败：{}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let got = repo::git(
+        root,
+        &[
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "--no-renames",
+            "-r",
+            "-z",
+            "HEAD",
+        ],
+    )?;
+    let got: std::collections::BTreeSet<&str> = got.split('\0').filter(|s| !s.is_empty()).collect();
+    let want: std::collections::BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    if got != want {
+        let diff: Vec<&str> = want.symmetric_difference(&got).copied().collect();
+        return Err(format!(
+            "刚提交的路径与本批不一致（{}）：已停止，未上传、未推送；用 git show --stat HEAD 核对",
+            diff.join("、")
+        ));
+    }
+    Ok(())
 }
 
 fn ship(opts: &Opts) -> Result<(), String> {
@@ -115,6 +267,8 @@ fn ship(opts: &Opts) -> Result<(), String> {
     let root = issue.root.clone();
     let mmdd = issue.mmdd.clone();
 
+    println!("== [1/6] 同步远端与门禁（git fetch origin）");
+    repo::git(&root, &["fetch", "-q", "origin"])?;
     let branch = repo::git(&root, &["rev-parse", "--abbrev-ref", "HEAD"])?;
     if branch.trim() != "main" {
         return Err(format!(
@@ -122,23 +276,19 @@ fn ship(opts: &Opts) -> Result<(), String> {
             branch.trim()
         ));
     }
-    println!("== [1/5] 同步远端（git fetch origin）");
-    repo::git(&root, &["fetch", "-q", "origin"])?;
-    let foreign = foreign_commits(&unpushed(&root)?, &mmdd);
-    if !foreign.is_empty() {
-        return Err(format!(
-            "origin/main..HEAD 里有当期以外的提交，长期推送授权不覆盖，先问 Develata：\n  {}",
-            foreign.join("\n  ")
-        ));
+    if let Some(what) = sequencer_busy(&root)? {
+        return Err(format!("有进行中的{what}，先完成或中止"));
     }
+    gate(&root, &mmdd, "开工前")?;
 
-    println!("== [2/5] publish-check");
+    println!("== [2/6] publish-check（会就地压缩 PNG、补 offsite.tsv）");
     if publish::check(&issue) != ExitCode::SUCCESS {
         return Err("publish-check 未通过，已停止".into());
     }
 
     let plan = publish::ship_batches(&issue)?;
     let mut commits = Vec::new();
+    let prefix = format!("{mmdd}：");
     for (n, files, suggested) in &plan {
         if files.is_empty() {
             continue;
@@ -149,55 +299,76 @@ fn ship(opts: &Opts) -> Result<(), String> {
             files,
             opts.msgs[usize::from(*n) - 1].as_ref(),
         )?;
-        commits.push((*n, files.len(), msg));
+        if !msg.starts_with(&prefix) {
+            return Err(format!(
+                "第 {n} 批提交信息须以“{prefix}”开头，否则推送门禁会拒绝"
+            ));
+        }
+        if *n == 1 {
+            check_shared(&root, files)?;
+        }
+        commits.push((*n, files.clone(), msg));
     }
-    println!("== [3/5] 三批提交（{} 批）", commits.len());
-    for (n, count, msg) in &commits {
-        println!("  第 {n} 批 {count} 个文件：{msg}");
+    println!("== [3/6] 三批提交（{} 批）", commits.len());
+    for (n, files, msg) in &commits {
+        println!("  第 {n} 批 {} 个文件：{msg}", files.len());
     }
     if !opts.go {
-        println!("-- 预演结束：未暂存、未提交、未上传、未推送。确认无误后加 --go 执行。");
+        println!("-- 预演结束：未暂存、未提交、未上传、未推送（publish-check 可能已压缩 PNG、补写 offsite.tsv）。确认无误后加 --go 执行。");
         return Ok(());
     }
-    for (n, _, msg) in &commits {
+    for (n, files, msg) in &commits {
         publish::stage_batch(&issue, *n)?;
-        repo::git(&root, &["commit", "-q", "-m", msg])?;
+        commit_exact(&root, files, msg).map_err(|e| format!("第 {n} 批：{e}"))?;
         let head = repo::git(&root, &["log", "--oneline", "-1"])?;
         println!("  已提交 {}", head.trim());
     }
 
-    println!("== [4/5] 上传 OpenList");
+    println!("== [4/6] 上传 OpenList");
     let dir = issue.dir.display().to_string();
     if offsite::run(&[dir, "--upload".to_string()]) != ExitCode::SUCCESS {
         return Err("上传有失败项，未推送；修好后重跑 barking ship（已提交的不会重复提交）".into());
     }
+    // The upload rescans the originals; if that changed the committed
+    // manifest, files changed after publish-check and the push would carry
+    // stale hashes.
+    let manifest = issue.sources().join(offsite::MANIFEST);
+    let rel = manifest
+        .strip_prefix(&root)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    if !rel.is_empty()
+        && !repo::git(&root, &["status", "--porcelain", "--", &rel])?
+            .trim()
+            .is_empty()
+    {
+        return Err(format!(
+            "上传后 {rel} 有变化：提交之后原件又改过。核对后重跑 publish-check 与 ship，未推送"
+        ));
+    }
 
-    println!("== [5/5] 推送");
-    let foreign = foreign_commits(&unpushed(&root)?, &mmdd);
-    if !foreign.is_empty() {
-        return Err(format!(
-            "推送前发现当期以外的提交，未推送：\n  {}",
-            foreign.join("\n  ")
-        ));
-    }
-    repo::git(&root, &["push", "-q", "origin", "main"])?;
+    println!("== [5/6] 推送门禁");
+    gate(&root, &mmdd, "推送前")?;
+    let head = repo::git(&root, &["rev-parse", "HEAD"])?.trim().to_string();
+
+    println!("== [6/6] 推送并核对");
+    let refspec = format!("{head}:refs/heads/main");
+    repo::git(
+        &root,
+        &["push", "-q", "--no-follow-tags", "origin", &refspec],
+    )?;
     repo::git(&root, &["fetch", "-q", "origin"])?;
-    let head = repo::git(&root, &["rev-parse", "HEAD"])?;
-    let remote = repo::git(&root, &["rev-parse", "origin/main"])?;
-    if head.trim() != remote.trim() {
+    let remote = repo::git(&root, &["rev-parse", "origin/main"])?
+        .trim()
+        .to_string();
+    if remote != head {
         return Err(format!(
-            "推送后 origin/main（{}）与 HEAD（{}）不一致",
-            remote.trim(),
-            head.trim()
+            "推送后 origin/main（{remote}）与推送的提交（{head}）不一致"
         ));
     }
-    println!(
-        "-- 完成：origin/main = HEAD = {}",
-        &head.trim()[..head.trim().len().min(12)]
-    );
+    println!("-- 完成：origin/main = {}", &head[..head.len().min(12)]);
     Ok(())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,9 +388,18 @@ mod tests {
     }
 
     #[test]
+    fn shared_file_diffs_only_allow_rows() {
+        let d = "diff --git a/daily-scan.md b/daily-scan.md\n--- a/daily-scan.md\n+++ b/daily-scan.md\n@@ -1 +1 @@\n+| 1209 | 题 |\n-| 1205 | 旧 |\n+- [取证](x.md)\n+\n";
+        assert!(foreign_lines(d).is_empty());
+        let e = "@@ -9 +9 @@\n-检索此前 36 小时\n+检索此前 48 小时\n";
+        assert_eq!(foreign_lines(e).len(), 2);
+    }
+
+    #[test]
     fn only_issue_commits_may_be_pushed() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert!(foreign_commits(&s(&["1209：仓库层", "1209：本期成品"]), "1209").is_empty());
+        assert_eq!(foreign_commits(&s(&[""]), "1209"), [""]);
         assert_eq!(
             foreign_commits(
                 &s(&["1209：仓库层", "barking：新功能", "1208：旧期"]),

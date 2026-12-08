@@ -100,7 +100,13 @@ pub fn run(args: &[String]) -> ExitCode {
         name: "Chrome",
         used_by: "card、shot 渲染",
         required: true,
-        result: chrome.map(|p| p.display().to_string()),
+        result: chrome.and_then(|p| {
+            if p.is_file() {
+                Ok(p.display().to_string())
+            } else {
+                Err(format!("{} 不存在（BARKING_CHROME 指错了？）", p.display()))
+            }
+        }),
     });
     let pdftotext = shot::pick_tool(&shot::poppler_dirs(), "pdftotext");
     rows.push(Row {
@@ -124,6 +130,22 @@ pub fn run(args: &[String]) -> ExitCode {
                 "sudo apt install poppler-utils",
             )),
         },
+    });
+    let pdftoppm = shot::pick_tool(&shot::poppler_dirs(), "pdftoppm");
+    rows.push(Row {
+        name: "pdftoppm",
+        used_by: "shot pdf 渲页",
+        required: true,
+        result: probe(&pdftoppm, &["-v"])
+            .or_else(|| {
+                Command::new(&pdftoppm)
+                    .arg("-v")
+                    .output()
+                    .ok()
+                    .map(|o| String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or("").to_string())
+                    .filter(|l| !l.is_empty())
+            })
+            .ok_or_else(|| hint("scoop install poppler", "brew install poppler", "sudo apt install poppler-utils")),
     });
     let langs = probe(Path::new("tesseract"), &["--version"]).map(|v| {
         let out = Command::new("tesseract").arg("--list-langs").output().ok();
@@ -230,8 +252,16 @@ pub fn run(args: &[String]) -> ExitCode {
             Err(format!("未设置：{}", missing.join("、")))
         },
     });
+    // Only whether it is a known family is printed, never the raw value.
     match std::env::var("BARKING_EXECUTOR") {
-        Ok(v) if !v.trim().is_empty() => println!("BARKING_EXECUTOR = {}", v.trim()),
+        Ok(v) if !v.trim().is_empty() => {
+            let known = ["claude", "anthropic", "gpt", "openai", "codex", "gemini", "google", "antigravity", "deepseek"];
+            if known.contains(&v.trim().to_ascii_lowercase().as_str()) {
+                println!("BARKING_EXECUTOR 已设，取值有效");
+            } else {
+                println!("BARKING_EXECUTOR 已设，但不是 claude/gpt/gemini/deepseek 之一");
+            }
+        }
         _ => println!("BARKING_EXECUTOR 未设：review --run 须加 --executor"),
     }
 

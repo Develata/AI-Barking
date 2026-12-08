@@ -677,12 +677,25 @@ fn tz_note(offset: Option<i32>) -> String {
 fn split_brief(text: &str) -> Result<(String, Vec<(char, String)>), String> {
     let mut common = String::new();
     let mut groups: Vec<(char, String)> = Vec::new();
+    let mut fenced = false;
     for line in text.split_inclusive('\n') {
-        let letter = line
-            .strip_prefix("# ")
-            .filter(|rest| rest.contains(" 组："))
-            .and_then(|rest| rest.chars().next())
-            .filter(char::is_ascii_uppercase);
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        // A group heading is exactly `# X 组：…` outside code fences.
+        let letter = (!fenced)
+            .then_some(line)
+            .and_then(|l| l.strip_prefix("# "))
+            .and_then(|rest| {
+                let mut cs = rest.chars();
+                let l = cs.next().filter(char::is_ascii_uppercase)?;
+                cs.as_str().starts_with(" 组：").then_some(l)
+            });
+        if let Some(l) = letter
+            && groups.iter().any(|(g, _)| *g == l)
+        {
+            return Err(format!("派工单里 {l} 组出现了两次"));
+        }
         match (letter, groups.last_mut()) {
             (Some(l), _) => groups.push((l, line.to_string())),
             (None, Some((_, body))) => body.push_str(line),
@@ -716,7 +729,7 @@ fn slice_text(
     let (title, rest) = common.split_once('\n').unwrap_or((common, ""));
     let names: Vec<&str> = excerpts.iter().map(|(n, _)| n.as_str()).collect();
     let mut out = format!(
-        "{title}\n\n> 本文件是 `barking handoff --slices` 从 `.handoff/{brief_name}` 切出的 {letter} 组切片：只含通用部分与本组任务。文末已附{}原文，“先读”里指向这些内容的条目不必再打开原文件；对照“已发过”去重时用 `rg` 搜关键词，不要通读 `daily-scan.md`。\n{rest}\n\n---\n\n{section}\n",
+        "{title}\n\n> 本文件是 `barking handoff --slices` 从 `.handoff/{brief_name}` 切出的 {letter} 组切片：只含通用部分与本组任务。文末已附{}原文（只附这几节；“先读”里其他文件与章节照常按需查阅）；本组的输出路径、截图编号与规则以本文件正文为准，优先于附录模板。对照“已发过”去重时用 `rg` 搜关键词，不要通读 `daily-scan.md`。\n{rest}\n\n---\n\n{section}\n",
         names.join("、")
     );
     for (name, body) in excerpts {
@@ -747,8 +760,11 @@ fn write_slices(dir: &str) -> Result<(), String> {
     let text = fs::read_to_string(&brief)
         .map_err(|e| format!("{}: {e}", brief.display()))?
         .replace("\r\n", "\n");
-    if text.contains("{TOPIC}") || text.contains("{GROUP}") {
-        return Err(format!("{} 还有未填的占位符", brief.display()));
+    if text.contains("{TOPIC}") || text.contains("{GROUP}") || text.contains("待填") {
+        return Err(format!(
+            "{} 还有未填的占位符或“待填”：先写好各组“已知情况”与取证清单",
+            brief.display()
+        ));
     }
     let read = |rel: &str| {
         fs::read_to_string(issue.root.join(rel))
@@ -779,9 +795,12 @@ fn write_slices(dir: &str) -> Result<(), String> {
             .lines()
             .next()
             .is_some_and(|h| h.contains(&format!(" 组：{ROUNDUP_TOPIC}")));
-        let mut excerpts = vec![grab(&editorial, "EDITORIAL.md", "事实分级")?];
+        // The brief's 先读 asks every group for both sections.
+        let mut excerpts = vec![
+            grab(&editorial, "EDITORIAL.md", "事实分级")?,
+            grab(&editorial, "EDITORIAL.md", "速览")?,
+        ];
         if roundup {
-            excerpts.push(grab(&editorial, "EDITORIAL.md", "速览")?);
             excerpts.push(grab(&scan, "daily-scan.md", "近 3 天速览已收")?);
         }
         excerpts.push((
@@ -1706,6 +1725,11 @@ mod tests {
         assert!(groups[0].1.ends_with("- a"), "{:?}", groups[0].1);
         assert_eq!(groups[1].1, "# B 组：速览\n\n- b");
         assert!(split_brief("# 没有组\n").is_err());
+        // Headings inside fences or with the wrong shape are not groups.
+        let fenced = "# t\n\n# A 组：甲\n\n```\n# B 组：引用\n```\n# Bx 组：不是\n";
+        let (_, g) = split_brief(fenced).unwrap();
+        assert_eq!(g.len(), 1);
+        assert!(split_brief("# t\n# A 组：一\n# A 组：二\n").is_err());
 
         let ex = vec![("EDITORIAL.md“事实分级”".to_string(), "## 事实分级\nL1".to_string())];
         let t = slice_text("2026-12-09-1209-evidence.md", &common, 'A', &groups[0].1, &ex);
