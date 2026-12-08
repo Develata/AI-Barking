@@ -25,7 +25,7 @@ description: >-
 
 | 阶段 | 命令 | 模板 / 说明 |
 |---|---|---|
-| 1. 生成取证派工单 | `$BARKING handoff $ISSUE --groups "A=主题1,B=速览"` | 先跑 `opencli doctor`；模板 [handoff-evidence.md](../../../templates/handoff-evidence.md) |
+| 1. 生成取证派工单 | `$BARKING handoff $ISSUE --groups "A=主题1,B=速览"`，填好“已知情况”后 `--slices` 按组切片，子代理只读本组切片 | 先跑 `opencli doctor`；模板 [handoff-evidence.md](../../../templates/handoff-evidence.md) |
 | 2. 批量取证与截图 | `$BARKING fetch` / `shot` / `html2txt` / `heat` | 细则见 [codex-evidence.md](../../../templates/codex-evidence.md) |
 | 3. 读者稿检查（异家族） | `$BARKING review $ISSUE --style --reviewer <异家族> --executor <本家族> --run` | 提示词 [style-review.md](../../../templates/style-review.md)，结果自动存 `sources/style-review.md`，补“采纳”节 |
 | 4. 封面抽签与生图 | `$BARKING cover-draw $ISSUE` | 模板 [codex-cover.md](../../../templates/codex-cover.md) |

@@ -880,7 +880,7 @@ fn attachment_list(attachments: &[Attachment]) -> String {
 /// The `## <title>` section of a markdown document, heading included, up to
 /// the next `## ` heading. A heading may carry a date note after the title
 /// (`## 速览（2026-10-04 起）`).
-fn section(doc: &str, title: &str) -> Option<String> {
+pub(crate) fn section(doc: &str, title: &str) -> Option<String> {
     // CRLF would leave a stray `\r` on every line; `lines()` strips it.
     let mut out: Vec<&str> = Vec::new();
     let mut inside = false;

@@ -61,7 +61,9 @@ const USAGE: &str = "\
     --note    本期特有的隐私/风控要点，可重复；每条成为“通用规则”里的一项
     --force   覆盖已存在的派工单
     --out     预览：写到指定文件，不建目录、不动 .handoff（含索引）
-    --index   只重写 .handoff/README.md 的索引";
+    --index   只重写 .handoff/README.md 的索引
+    --slices  派工单写好“已知情况”后运行：按组切出精简派工单（通用部分 + 本组 + 规范摘录），
+              写到系统临时目录，派给各组子代理时只给本组切片路径";
 
 #[derive(Clone, Debug, PartialEq)]
 struct Group {
@@ -83,6 +85,7 @@ struct Opts {
     force: bool,
     out: Option<String>,
     index: bool,
+    slices: bool,
 }
 
 /// Everything a brief varies on, already phrased; [`render`] only places it.
@@ -113,7 +116,9 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let result = if opts.index {
+    let result = if opts.slices {
+        write_slices(opts.dir.as_deref().unwrap_or_default())
+    } else if opts.index {
         crate::repo_root()
             .map_err(|e| e.to_string())
             .and_then(|root| write_index(&root))
@@ -146,6 +151,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--out" => o.out = Some(take_value(&mut it, "--out")?),
             "--force" => o.force = true,
             "--index" => o.index = true,
+            "--slices" => o.slices = true,
             s if s.starts_with("--") => return Err(format!("未知选项 {s}")),
             _ => {
                 if o.dir.replace(a.clone()).is_some() {
@@ -167,6 +173,12 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     }
     if o.dir.is_none() {
         return Err("缺少期次目录".into());
+    }
+    if o.slices {
+        if raw_groups.is_some() || !o.notes.is_empty() || o.force || o.out.is_some() {
+            return Err("--slices 只接期次目录".into());
+        }
+        return Ok(o);
     }
     o.groups = parse_groups(&raw_groups.ok_or("缺少 --groups")?)?;
     Ok(o)
@@ -649,6 +661,134 @@ fn tz_note(offset: Option<i32>) -> String {
     };
     let op = if shift > 0 { '+' } else { '-' };
     format!("本机时区为 {zone}，北京时间 = 本机时间 {op} {amount}。")
+}
+
+// --- per-group slices ----------------------------------------------------------
+
+/// The filled brief split into `(common part, [(letter, group section)])`.
+/// Groups start at a top-level `# X 组：` heading; the `---` rules between
+/// them are dropped.
+fn split_brief(text: &str) -> Result<(String, Vec<(char, String)>), String> {
+    let mut common = String::new();
+    let mut groups: Vec<(char, String)> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let letter = line
+            .strip_prefix("# ")
+            .filter(|rest| rest.contains(" 组："))
+            .and_then(|rest| rest.chars().next())
+            .filter(char::is_ascii_uppercase);
+        match (letter, groups.last_mut()) {
+            (Some(l), _) => groups.push((l, line.to_string())),
+            (None, Some((_, body))) => body.push_str(line),
+            (None, None) => common.push_str(line),
+        }
+    }
+    if groups.is_empty() {
+        return Err("派工单里找不到“# X 组：”标题".into());
+    }
+    let tidy = |s: &str| {
+        let t = s.trim_end();
+        t.strip_suffix("---").unwrap_or(t).trim_end().to_string()
+    };
+    Ok((
+        tidy(&common),
+        groups.into_iter().map(|(l, b)| (l, tidy(&b))).collect(),
+    ))
+}
+
+/// One group's slice: the common part with a note under its title, the
+/// group's own section, and the rule excerpts the executor would otherwise
+/// open whole files for (EDITORIAL.md 事实分级 / 速览,
+/// templates/codex-evidence.md, daily-scan.md 近 3 天速览已收).
+fn slice_text(
+    brief_name: &str,
+    common: &str,
+    letter: char,
+    section: &str,
+    excerpts: &[(String, String)],
+) -> String {
+    let (title, rest) = common.split_once('\n').unwrap_or((common, ""));
+    let names: Vec<&str> = excerpts.iter().map(|(n, _)| n.as_str()).collect();
+    let mut out = format!(
+        "{title}\n\n> 本文件是 `barking handoff --slices` 从 `.handoff/{brief_name}` 切出的 {letter} 组切片：只含通用部分与本组任务。文末已附{}原文，“先读”里指向这些内容的条目不必再打开原文件；对照“已发过”去重时用 `rg` 搜关键词，不要通读 `daily-scan.md`。\n{rest}\n\n---\n\n{section}\n",
+        names.join("、")
+    );
+    for (name, body) in excerpts {
+        out.push_str(&format!("\n---\n\n# 附：{name}\n\n{body}\n"));
+    }
+    out
+}
+
+/// The latest filled brief of the issue in `.handoff/`.
+fn latest_brief(root: &Path, mmdd: &str) -> Result<PathBuf, String> {
+    let dir = root.join(".handoff");
+    let suffix = format!("-{mmdd}-evidence.md");
+    let mut names: Vec<String> = fs::read_dir(&dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.ends_with(&suffix))
+        .collect();
+    names.sort();
+    names
+        .pop()
+        .map(|n| dir.join(n))
+        .ok_or_else(|| format!(".handoff/ 里没有 *{suffix}，先运行 barking handoff"))
+}
+
+fn write_slices(dir: &str) -> Result<(), String> {
+    let issue = Issue::resolve(Path::new(dir))?;
+    let brief = latest_brief(&issue.root, &issue.mmdd)?;
+    let text = fs::read_to_string(&brief)
+        .map_err(|e| format!("{}: {e}", brief.display()))?
+        .replace("\r\n", "\n");
+    if text.contains("{TOPIC}") || text.contains("{GROUP}") {
+        return Err(format!("{} 还有未填的占位符", brief.display()));
+    }
+    let read = |rel: &str| {
+        fs::read_to_string(issue.root.join(rel))
+            .map(|t| t.replace("\r\n", "\n"))
+            .map_err(|e| format!("{rel}: {e}"))
+    };
+    let editorial = read("EDITORIAL.md")?;
+    let scan = read("daily-scan.md")?;
+    let evidence_rules = read("templates/codex-evidence.md")?;
+    let grab = |doc: &str, file: &str, title: &str| {
+        crate::review::section(doc, title)
+            .map(|s| (format!("{file}“{title}”"), s))
+            .ok_or_else(|| format!("{file} 里找不到“## {title}”"))
+    };
+    let (common, groups) = split_brief(&text)?;
+    let brief_name = brief
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let out_dir = std::env::temp_dir()
+        .join("barking-handoff")
+        .join(&issue.mmdd);
+    fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+    println!("派工单：{}（{} 字节）", brief.display(), text.len());
+    for (letter, section) in &groups {
+        let roundup = section
+            .lines()
+            .next()
+            .is_some_and(|h| h.contains(&format!(" 组：{ROUNDUP_TOPIC}")));
+        let mut excerpts = vec![grab(&editorial, "EDITORIAL.md", "事实分级")?];
+        if roundup {
+            excerpts.push(grab(&editorial, "EDITORIAL.md", "速览")?);
+            excerpts.push(grab(&scan, "daily-scan.md", "近 3 天速览已收")?);
+        }
+        excerpts.push((
+            "templates/codex-evidence.md".to_string(),
+            evidence_rules.trim().to_string(),
+        ));
+        let body = slice_text(&brief_name, &common, *letter, section, &excerpts);
+        let path = out_dir.join(format!("evidence-{}.md", letter.to_ascii_lowercase()));
+        fs::write(&path, &body).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("  {letter} 组切片：{}（{} 字节）", path.display(), body.len());
+    }
+    println!("派各组子代理时只给本组切片路径；切片是派生文件，不入库。");
+    Ok(())
 }
 
 // --- uncommitted changes -----------------------------------------------------
@@ -1546,5 +1686,23 @@ mod tests {
         assert!(main.starts_with("# {GROUP} 组：{TOPIC}"));
         assert!(roundup.starts_with("# {GROUP} 组：{TOPIC}"));
         assert!(split_template("no markers").is_err());
+    }
+
+    #[test]
+    fn brief_splits_into_common_and_groups() {
+        let brief = "# 取证任务：1209 期（A 甲｜B 速览）\n\n## 先读\n\n1. x\n\n# A 组：甲\n\n## 取证清单\n\n- a\n\n---\n\n# B 组：速览\n\n- b\n";
+        let (common, groups) = split_brief(brief).unwrap();
+        assert!(common.starts_with("# 取证任务") && common.ends_with("1. x"));
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].0, 'A');
+        assert!(groups[0].1.ends_with("- a"), "{:?}", groups[0].1);
+        assert_eq!(groups[1].1, "# B 组：速览\n\n- b");
+        assert!(split_brief("# 没有组\n").is_err());
+
+        let ex = vec![("EDITORIAL.md“事实分级”".to_string(), "## 事实分级\nL1".to_string())];
+        let t = slice_text("2026-12-09-1209-evidence.md", &common, 'A', &groups[0].1, &ex);
+        assert!(t.starts_with("# 取证任务：1209 期（A 甲｜B 速览）\n\n> 本文件是"));
+        assert!(t.contains("# A 组：甲") && !t.contains("# B 组"));
+        assert!(t.contains("# 附：EDITORIAL.md“事实分级”\n\n## 事实分级\nL1"));
     }
 }
