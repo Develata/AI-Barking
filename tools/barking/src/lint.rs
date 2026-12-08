@@ -561,7 +561,8 @@ pub fn key_numbers(line: &str) -> Vec<String> {
 const REPO_ASSET_DIRS: &[&str] = &["common_images/", "brand/"];
 
 fn is_repo_asset(tok: &str) -> bool {
-    REPO_ASSET_DIRS.iter().any(|d| tok.starts_with(d))
+    let t = tok.trim_start_matches("./");
+    REPO_ASSET_DIRS.iter().any(|d| t.starts_with(d))
 }
 
 /// Relative image paths mentioned on one line, e.g. `01-a.png` or
@@ -793,7 +794,8 @@ fn lint_images(
             // A shared asset named by its repo path (the mascot reference) is
             // not an issue image: it only has to exist at the repo root.
             if is_repo_asset(tok) {
-                let found = root.as_ref().is_some_and(|r| r.join(tok).is_file());
+                let rel = tok.trim_start_matches("./");
+                let found = root.as_ref().is_some_and(|r| r.join(rel).is_file());
                 if !found {
                     sink.error(Some(i + 1), format!("配图说明提到的仓库素材 {tok} 不存在"));
                 }
@@ -818,7 +820,12 @@ fn lint_images(
         .skip_while(|l| !l.starts_with("## 正式配图"))
         .skip(1)
         .take_while(|l| !l.starts_with("## "))
-        .filter_map(|l| image_refs_in_line(l).first().map(|f| (*f, l)))
+        .filter_map(|l| {
+            image_refs_in_line(l)
+                .into_iter()
+                .find(|t| !is_repo_asset(t))
+                .map(|f| (f, l))
+        })
         .collect();
     if era.publish {
         lint_publish_dir(images, spec, &rows, offsite, era.wechat, &mut sink);
@@ -2110,7 +2117,7 @@ mod tests {
         fs::create_dir_all(&images).unwrap();
         fs::write(
             images.join("README.md"),
-            "## 正式配图\n\n## 备用图\n\n参考 common_images/mascot-reference.png 与 common_images/gone.png\n",
+            "## 正式配图\n\n## 备用图\n\n参考 ./common_images/mascot-reference.png 与 common_images/gone.png\n",
         )
         .unwrap();
         let mut era = PUBLISH_ERA;

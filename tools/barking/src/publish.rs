@@ -555,18 +555,33 @@ struct Hit {
     pattern: usize,
 }
 
-/// `text` (already lower-case) with every allowed phrase blanked out, so a
-/// pattern inside an allowed word no longer matches there but still matches
-/// anywhere else on the line.
-fn without_allowed(text: String, allow: &[String]) -> String {
-    allow
-        .iter()
-        .fold(text, |t, a| if t.contains(a.as_str()) { t.replace(a.as_str(), "\u{0}") } else { t })
+/// Byte ranges of every occurrence of every allowed phrase in `text`,
+/// computed on the unmodified text so order and overlap do not matter.
+fn allowed_spans(text: &str, allow: &[String]) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    for a in allow.iter().filter(|a| !a.is_empty()) {
+        spans.extend(text.match_indices(a.as_str()).map(|(i, m)| (i, i + m.len())));
+    }
+    spans
+}
+
+/// The first pattern with an occurrence in `text` that is not wholly inside
+/// one allowed phrase's occurrence.
+fn first_hit(text: &str, patterns: &[String], spans: &[(usize, usize)]) -> Option<usize> {
+    patterns.iter().position(|p| {
+        !p.is_empty()
+            && text.match_indices(p.as_str()).any(|(i, m)| {
+                let end = i + m.len();
+                !spans.iter().any(|&(s, e)| s <= i && end <= e)
+            })
+    })
 }
 
 fn identity_hits(rel: &str, content: &str, patterns: &[String], allow: &[String]) -> Vec<Hit> {
     let mut hits = Vec::new();
-    let name = without_allowed(rel.to_lowercase(), allow);
+    // File names are never exempted: an allowed word in a name is rare and
+    // a name is not reviewed line by line.
+    let name = rel.to_lowercase();
     if let Some(pattern) = patterns.iter().position(|p| name.contains(p)) {
         hits.push(Hit {
             line: None,
@@ -574,8 +589,9 @@ fn identity_hits(rel: &str, content: &str, patterns: &[String], allow: &[String]
         });
     }
     for (i, line) in content.lines().enumerate() {
-        let lower = without_allowed(line.to_lowercase(), allow);
-        if let Some(pattern) = patterns.iter().position(|p| lower.contains(p)) {
+        let lower = line.to_lowercase();
+        let spans = allowed_spans(&lower, allow);
+        if let Some(pattern) = first_hit(&lower, patterns, &spans) {
             hits.push(Hit {
                 line: Some(i + 1),
                 pattern,
@@ -1422,6 +1438,20 @@ mod tests {
             }]
         );
         assert_eq!(identity_hits("a.txt", "甲乙丙", &pats, &[]).len(), 1);
+        // File names are never exempted.
+        assert_eq!(identity_hits("甲乙丙.txt", "", &pats, &allow).len(), 1);
+        // A longer identity that runs past the allowed phrase still hits.
+        let long = vec!["甲乙丙丁".to_string(), "甲乙".to_string()];
+        assert_eq!(identity_hits("a.txt", "甲乙丙丁", &long, &allow).len(), 1);
+        // Order and overlap of allowed phrases do not matter.
+        let a1 = vec!["甲乙丙".to_string(), "甲乙丙丁甲乙".to_string()];
+        let a2 = vec!["甲乙丙丁甲乙".to_string(), "甲乙丙".to_string()];
+        let t = "甲乙丙丁甲乙";
+        assert_eq!(
+            identity_hits("a.txt", t, &pats, &a1),
+            identity_hits("a.txt", t, &pats, &a2)
+        );
+        assert!(identity_hits("a.txt", t, &pats, &a1).is_empty());
     }
 
     #[test]

@@ -328,20 +328,32 @@ struct Review {
 }
 
 fn execute(opts: &Opts) -> Result<ExitCode, String> {
+    // The family gate runs before anything else is spawned (git ls-files in
+    // the reverse plan); print-only runs nothing, so it ignores the executor.
+    let gate = if opts.reviewer == Reviewer::PrintOnly {
+        family_gate(opts.reviewer, None, false)?
+    } else {
+        let executor = match opts.executor {
+            Some(f) => Some(f),
+            None => match std::env::var("BARKING_EXECUTOR") {
+                Ok(v) if !v.trim().is_empty() => Some(
+                    Family::parse(&v).map_err(|e| format!("环境变量 BARKING_EXECUTOR：{e}"))?,
+                ),
+                Ok(_) => None,
+                Err(std::env::VarError::NotPresent) => None,
+                Err(std::env::VarError::NotUnicode(_)) => {
+                    return Err("环境变量 BARKING_EXECUTOR 不是 UTF-8".into());
+                }
+            },
+        };
+        family_gate(opts.reviewer, executor, opts.run)?
+    };
     let issue = Issue::resolve(&opts.dir)?;
     let review = match opts.mode {
         Mode::Visual => plan_visual(&issue)?,
         Mode::Reverse => plan_reverse(&issue, opts.full)?,
         Mode::Style => plan_style(&issue)?,
     };
-    let executor = match opts.executor {
-        Some(f) => Some(f),
-        None => match std::env::var("BARKING_EXECUTOR") {
-            Ok(v) if !v.trim().is_empty() => Some(Family::parse(&v)?),
-            _ => None,
-        },
-    };
-    let gate = family_gate(opts.reviewer, executor, opts.run)?;
     for img in &review.images {
         if !safe_arg(img) {
             return Err(format!(
@@ -505,21 +517,37 @@ fn verdict_hint(issue: &Issue, mode: Mode) -> String {
 /// one (a second round is saved by hand under its own heading).
 fn save_style_report(issue: &Issue, report: &Path) -> Result<String, String> {
     let target = issue.sources().join("style-review.md");
-    if target.exists() {
-        return Ok(format!(
-            "-- {} 已存在，未覆盖；新报告在 {}",
-            target.display(),
-            report.display()
-        ));
-    }
     let text = fs::read_to_string(report).map_err(|e| format!("{}: {e}", report.display()))?;
     let body = format!(
         "# {} 期读者稿检查\n\n{}\n\n## 采纳\n\n",
         issue.mmdd,
         text.trim()
     );
-    fs::write(&target, body).map_err(|e| format!("{}: {e}", target.display()))?;
-    Ok(format!("-- 已写入 {}，请补“采纳”一节", target.display()))
+    write_new(&target, &body).map(|written| {
+        if written {
+            format!("-- 已写入 {}，请补“采纳”一节", target.display())
+        } else {
+            format!(
+                "-- {} 已存在，未覆盖；新报告在 {}",
+                target.display(),
+                report.display()
+            )
+        }
+    })
+}
+
+/// Create `path` with `body` only if it does not exist yet (atomic with
+/// respect to a concurrent writer); `Ok(false)` when it already existed.
+fn write_new(path: &Path, body: &str) -> Result<bool, String> {
+    match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut f) => {
+            f.write_all(body.as_bytes())
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 /// Run the command in the foreground (the reviewer's own output passes through),
@@ -713,10 +741,26 @@ fn style_prompt(titles: &[String], publish: &str) -> Result<String, String> {
     }
     check_filled(&body.replace("{标题候选}", "").replace("{正文}", ""))?;
     let text = publish.split_once('\n').map_or("", |(_, rest)| rest).trim();
-    Ok(format!(
-        "{}\n",
-        body.replace("{标题候选}", &titles.join("\n")).replace("{正文}", text)
-    ))
+    // One pass over the template: inserted text is never searched again.
+    let titles = titles.join("\n");
+    let mut out = String::new();
+    let mut rest = body.as_str();
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        if let Some(t) = tail.strip_prefix("{标题候选}") {
+            out.push_str(&titles);
+            rest = t;
+        } else if let Some(t) = tail.strip_prefix("{正文}") {
+            out.push_str(text);
+            rest = t;
+        } else {
+            out.push('{');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    Ok(format!("{out}\n"))
 }
 
 /// The part of a template after its first `---` line; above it is the
@@ -1491,6 +1535,8 @@ gloss = "g"
     #[test]
     fn family_gate_blocks_same_family_and_undeclared_runs() {
         use Family::*;
+        // Same family is refused even when only printing: the printed command
+        // would be the same-family run.
         assert!(family_gate(Reviewer::Codex, Some(Gpt), false).is_err());
         assert!(family_gate(Reviewer::Claude, Some(Claude), true).is_err());
         assert!(family_gate(Reviewer::Codex, Some(Claude), true).is_ok());
@@ -1511,6 +1557,21 @@ gloss = "g"
         assert!(!p.contains("标题行"));
         assert!(!p.contains("{正文}") && !p.trim_end().ends_with("---"));
         assert!(!p.contains("codex exec"));
+        // Inserted text is not substituted again.
+        let q = style_prompt(&["含{正文}的标题".to_string()], "t\nbody\n").unwrap();
+        assert!(q.contains("含{正文}的标题") && q.matches("body").count() == 1);
+    }
+
+    #[test]
+    fn write_new_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("barking-write-new-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("x.md");
+        assert!(write_new(&p, "first").unwrap());
+        assert!(!write_new(&p, "second").unwrap());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "first");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

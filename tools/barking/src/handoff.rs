@@ -620,6 +620,9 @@ fn fill(tpl: &str, vars: &[(&str, &str)]) -> Result<String, String> {
 /// brief used to assume US Eastern; hosts move, so it asks the clock.
 fn local_offset_min() -> Option<i32> {
     let out = std::process::Command::new("date").arg("+%z").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
     parse_offset(String::from_utf8_lossy(&out.stdout).trim())
 }
 
@@ -635,6 +638,9 @@ fn parse_offset(s: &str) -> Option<i32> {
     }
     let h: i32 = digits[..2].parse().ok()?;
     let m: i32 = digits[2..].parse().ok()?;
+    if h > 14 || m >= 60 {
+        return None;
+    }
     Some(sign * (h * 60 + m))
 }
 
@@ -652,7 +658,7 @@ fn tz_note(offset: Option<i32>) -> String {
     };
     let shift = 480 - off;
     if shift == 0 {
-        return format!("本机时区就是 {zone}，北京时间 = 本机时间，不需要换算。");
+        return format!("本机时区（生成派工单时）就是 {zone}，北京时间 = 本机时间，不需要换算。");
     }
     let amount = if shift % 60 == 0 {
         format!("{} 小时", shift.abs() / 60)
@@ -660,7 +666,7 @@ fn tz_note(offset: Option<i32>) -> String {
         format!("{} 分钟", shift.abs())
     };
     let op = if shift > 0 { '+' } else { '-' };
-    format!("本机时区为 {zone}，北京时间 = 本机时间 {op} {amount}。")
+    format!("本机时区（生成派工单时）为 {zone}，北京时间 = 本机时间 {op} {amount}；本机有夏令时的，换算跨季节的时间按那个时间自身的偏移算。")
 }
 
 // --- per-group slices ----------------------------------------------------------
@@ -1416,19 +1422,21 @@ mod tests {
         assert_eq!(parse_offset("+0800"), Some(480));
         assert_eq!(parse_offset("-0430"), Some(-270));
         assert_eq!(parse_offset("0800"), None);
+        assert_eq!(parse_offset("+0060"), None);
+        assert_eq!(parse_offset("+2000"), None);
         assert_eq!(parse_offset(""), None);
         assert_eq!(
             tz_note(Some(480)),
-            "本机时区就是 UTC+8，北京时间 = 本机时间，不需要换算。"
+            "本机时区（生成派工单时）就是 UTC+8，北京时间 = 本机时间，不需要换算。"
         );
-        assert_eq!(tz_note(Some(-300)), "本机时区为 UTC-5，北京时间 = 本机时间 + 13 小时。");
-        assert_eq!(tz_note(Some(60)), "本机时区为 UTC+1，北京时间 = 本机时间 + 7 小时。");
-        assert_eq!(tz_note(Some(570)), "本机时区为 UTC+9:30，北京时间 = 本机时间 - 90 分钟。");
+        assert!(tz_note(Some(-300)).starts_with("本机时区（生成派工单时）为 UTC-5，北京时间 = 本机时间 + 13 小时；"));
+        assert!(tz_note(Some(60)).contains("UTC+1，北京时间 = 本机时间 + 7 小时"));
+        assert!(tz_note(Some(570)).contains("UTC+9:30，北京时间 = 本机时间 - 90 分钟"));
         assert!(tz_note(None).contains("date +%z"));
         let mut c = ctx(four_groups());
         c.local_offset_min = Some(480);
         let text = render(&c).unwrap();
-        assert!(text.contains("本机时区就是 UTC+8"));
+        assert!(text.contains("就是 UTC+8"));
         assert!(!text.contains("美东（"));
     }
 
