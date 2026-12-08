@@ -52,6 +52,18 @@ const USAGE: &str = "\
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Only these change nothing, so they may run on uncommitted rules.
+    let read_only = match args.split_first() {
+        Some((cmd, rest)) => match cmd.as_str() {
+            "lint" | "status" | "doctor" | "help" | "--help" | "-h" => true,
+            "card" => rest.iter().any(|a| a == "--check"),
+            _ => false,
+        },
+        None => true,
+    };
+    if read_only {
+        config::set_read_only();
+    }
     match args.split_first() {
         Some((cmd, rest)) if cmd == "lint" => run_lint(rest),
         Some((cmd, rest)) if cmd == "offsite" => offsite::run(rest),

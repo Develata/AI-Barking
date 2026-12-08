@@ -222,8 +222,10 @@ fn make(o: &Opts) -> Result<(), String> {
             ));
         }
     }
-    let work = crate::config::scratch(&format!("sheet-{}", std::process::id()));
-    fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    let work = new_dir(&crate::config::scratch(&format!(
+        "sheet-{}",
+        std::process::id()
+    ))?)?;
     let sheets = layout(
         &sizes,
         o.cols.min(o.images.len() as u32),
@@ -273,9 +275,40 @@ fn make(o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
+/// Creates `wanted`, or `wanted-1`, `wanted-2`, …: the directory is removed
+/// recursively afterwards, so it must be one this run made.
+fn new_dir(wanted: &Path) -> Result<PathBuf, String> {
+    let name = wanted.file_name().unwrap_or_default().to_string_lossy();
+    for n in 0..100 {
+        let dir = match n {
+            0 => wanted.to_path_buf(),
+            _ => wanted.with_file_name(format!("{name}-{n}")),
+        };
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        }
+    }
+    Err(format!("{}: 同名临时目录太多，先清理", wanted.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_existing_work_dir_is_left_alone() {
+        let wanted = std::env::temp_dir().join(format!("barking-newdir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&wanted);
+        fs::create_dir(&wanted).unwrap();
+        fs::write(wanted.join("keep"), "x").unwrap();
+        let made = new_dir(&wanted).unwrap();
+        assert_ne!(made, wanted);
+        assert!(wanted.join("keep").is_file());
+        let _ = fs::remove_dir_all(&wanted);
+        let _ = fs::remove_dir_all(&made);
+    }
 
     #[test]
     fn args() {

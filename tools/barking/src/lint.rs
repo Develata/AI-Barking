@@ -167,19 +167,23 @@ pub fn lint_issue(dir: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
     // Rules come from the repository's barking.toml; a directory outside any
     // repository (tests, ad-hoc checks) gets AI-Barking's defaults.
-    let (rules, layout) = match crate::config::find_root(dir) {
-        Err(_) => (LintRules::default(), CardRules::default()),
-        Ok(root) => match crate::config::for_dir(&root) {
-            Ok(c) => (c.lint().clone(), c.cards().clone()),
-            Err(e) => {
-                Sink {
-                    path: &root.join(crate::config::FILE),
-                    out: &mut out,
-                }
-                .error(None, e);
-                return out;
+    let found = crate::config::locate(dir).and_then(|root| match root {
+        None => Ok((LintRules::default(), CardRules::default())),
+        Some(root) => {
+            let c = crate::config::for_dir(&root)?;
+            Ok((c.lint().clone(), c.cards().clone()))
+        }
+    });
+    let (rules, layout) = match found {
+        Ok(rules) => rules,
+        Err(e) => {
+            Sink {
+                path: &dir.join(crate::config::FILE),
+                out: &mut out,
             }
-        },
+            .error(None, e);
+            return out;
+        }
     };
     // Resolve `.` and relative paths so the YYMM/MMDD components are visible;
     // unrecognised paths get the current rules.

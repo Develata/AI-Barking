@@ -44,8 +44,8 @@ struct Handle {
 /// come from `BARKING_IDENTITY_HANDLES` (resolved and cached) and from
 /// `BARKING_IDENTITY_PATTERNS` (manual extras); both `;`-separated, the
 /// environment overriding `.env`. The values themselves never go into notes.
-pub(crate) fn patterns(root: &Path) -> (Vec<String>, Vec<String>) {
-    let cfg = crate::config::for_dir(root).ok();
+pub(crate) fn patterns(root: &Path) -> Result<(Vec<String>, Vec<String>), String> {
+    let cfg = config_of(root)?;
     let read = |key: &str| cfg.as_ref().and_then(|c| c.get(key)).unwrap_or_default();
     let mut notes = Vec::new();
     let mut out: Vec<String> = split(&read("BARKING_IDENTITY_PATTERNS"));
@@ -136,7 +136,16 @@ pub(crate) fn patterns(root: &Path) -> (Vec<String>, Vec<String>) {
             short.len()
         ));
     }
-    (kept, notes)
+    Ok((kept, notes))
+}
+
+/// `None` outside any repository. A configuration that cannot be used is an
+/// error: an empty pattern list would pass every file.
+fn config_of(root: &Path) -> Result<Option<std::sync::Arc<crate::config::Config>>, String> {
+    match crate::config::locate(root)? {
+        Some(_) => crate::config::for_dir(root).map(Some),
+        None => Ok(None),
+    }
 }
 
 /// Phrases that contain a pattern but are ordinary words (a two-character
@@ -144,9 +153,11 @@ pub(crate) fn patterns(root: &Path) -> (Vec<String>, Vec<String>) {
 /// `.env` / environment (`BARKING_IDENTITY_ALLOW`, `;`-separated), so the
 /// identity fragment never enters the repository. A phrase equal to a pattern
 /// would switch that pattern off entirely, so it is dropped with a warning.
-pub(crate) fn allowed(root: &Path, patterns: &[String]) -> (Vec<String>, Vec<String>) {
-    let raw = crate::config::for_dir(root)
-        .ok()
+pub(crate) fn allowed(
+    root: &Path,
+    patterns: &[String],
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let raw = config_of(root)?
         .and_then(|c| c.get("BARKING_IDENTITY_ALLOW"))
         .unwrap_or_default();
     let (bad, ok): (Vec<String>, Vec<String>) =
@@ -164,7 +175,7 @@ pub(crate) fn allowed(root: &Path, patterns: &[String]) -> (Vec<String>, Vec<Str
             bad.len()
         ));
     }
-    (ok, notes)
+    Ok((ok, notes))
 }
 
 pub(crate) fn split(raw: &str) -> Vec<String> {

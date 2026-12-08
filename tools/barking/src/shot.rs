@@ -574,7 +574,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
     let result = Issue::resolve(Path::new(&parsed.dir))
-        .and_then(|issue| execute(&Ctx::new(issue, &parsed.group), &parsed.action));
+        .and_then(|issue| execute(&Ctx::new(issue, &parsed.group)?, &parsed.action));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -1860,18 +1860,17 @@ impl Resolved {
 }
 
 impl Ctx {
-    fn new(issue: Issue, group: &str) -> Ctx {
-        let scratch = crate::config::for_dir(&issue.root)
-            .map_or_else(
-                |_| std::env::temp_dir().join("barking-shot"),
-                |c| c.scratch("shot"),
-            )
+    /// A configuration that cannot be used is an error: the default scratch
+    /// directory may hold another repository's intermediate images.
+    fn new(issue: Issue, group: &str) -> Result<Ctx, String> {
+        let scratch = crate::config::for_dir(&issue.root)?
+            .scratch("shot")
             .join(format!("{}{}-{group}", issue.yymm, issue.mmdd));
-        Ctx {
+        Ok(Ctx {
             issue,
             group: group.to_string(),
             scratch,
-        }
+        })
     }
 
     fn scratch_png(&self, name: &str) -> PathBuf {
@@ -3688,13 +3687,14 @@ mod tests {
         let root = scratch_root(tag);
         let dir = root.join("docs/2610/1009");
         fs::create_dir_all(&dir).unwrap();
+        fs::write(root.join("EDITORIAL.md"), "").unwrap();
         let issue = Issue {
             root: root.clone(),
             dir,
             yymm: "2610".into(),
             mmdd: "1009".into(),
         };
-        let mut ctx = Ctx::new(issue, "t");
+        let mut ctx = Ctx::new(issue, "t").unwrap();
         // Never the real `<temp>/barking-shot/…`: tests must not see or leave
         // scratch files there.
         ctx.scratch = root.join("scratch");
@@ -3975,7 +3975,7 @@ mod tests {
     #[test]
     fn scratch_key_has_the_year() {
         let (ctx, root) = test_ctx("key");
-        let real = Ctx::new(ctx.issue, "z");
+        let real = Ctx::new(ctx.issue, "z").unwrap();
         assert!(real.scratch.ends_with("barking-shot/26101009-z"));
         let _ = fs::remove_dir_all(&root);
     }

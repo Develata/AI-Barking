@@ -792,7 +792,7 @@ fn write_slices(dir: &str) -> Result<(), String> {
         .and_then(|n| n.to_str())
         .unwrap_or_default()
         .to_string();
-    let out_dir = crate::config::scratch("handoff").join(&issue.mmdd);
+    let out_dir = crate::config::scratch("handoff")?.join(&issue.mmdd);
     fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     println!("派工单：{}（{} 字节）", brief.display(), text.len());
     for (letter, section) in &groups {

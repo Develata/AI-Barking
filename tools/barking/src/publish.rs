@@ -754,7 +754,10 @@ fn mask(text: &str, patterns: &[String]) -> String {
 }
 
 fn step_identity(issue: &Issue) -> Step {
-    let (patterns, mut notes) = crate::identity::patterns(&issue.root);
+    let (patterns, mut notes) = match crate::identity::patterns(&issue.root) {
+        Ok(found) => found,
+        Err(e) => return Step::fail(vec![e]),
+    };
     if patterns.is_empty() {
         notes.push(
             "warn: 身份检查跳过：.env 未设置 BARKING_IDENTITY_HANDLES（抓取账号的 X handle）或 BARKING_IDENTITY_PATTERNS"
@@ -762,7 +765,10 @@ fn step_identity(issue: &Issue) -> Step {
         );
         return Step::pass(notes);
     }
-    let (allow, allow_notes) = crate::identity::allowed(&issue.root, &patterns);
+    let (allow, allow_notes) = match crate::identity::allowed(&issue.root, &patterns) {
+        Ok(found) => found,
+        Err(e) => return Step::fail(vec![e]),
+    };
     notes.extend(allow_notes);
     let rows = match repo::git_status(&issue.root) {
         Ok(r) => r,

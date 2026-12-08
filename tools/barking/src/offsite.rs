@@ -94,9 +94,11 @@ pub fn run(args: &[String]) -> ExitCode {
     for d in &opts.dirs {
         // The rules and the account are those of the repository holding the
         // issue, wherever the command is run from.
-        let root = match crate::config::find_root(Path::new(d))
-            .or_else(|_| crate::repo_root().map_err(|e| e.to_string()))
-        {
+        let found = crate::config::locate(Path::new(d)).and_then(|root| match root {
+            Some(r) => Ok(r),
+            None => crate::repo_root().map_err(|e| e.to_string()),
+        });
+        let root = match found {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -909,12 +911,8 @@ fn archive_root(
             .iter()
             .any(|d| part.eq_ignore_ascii_case(d))
     };
-    let valid = base == "/"
-        || base.strip_prefix('/').is_some_and(|s| {
-            !s.chars().any(|c| c.is_control() || c == '\\')
-                && s.split('/')
-                    .all(|part| !part.is_empty() && part != "." && part != ".." && !foreign(part))
-        });
+    let valid =
+        base == "/" || (crate::config::is_plain_path(base) && !base.split('/').any(foreign));
     let inside = base
         .strip_prefix(pinned)
         .is_some_and(|rest| rest.starts_with('/'));

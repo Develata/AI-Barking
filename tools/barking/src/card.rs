@@ -1121,7 +1121,7 @@ pub fn load_spec(images: &Path) -> Result<Option<Spec>, String> {
     spec.single_cover = !wide_cover_era(key);
     // A directory outside any repository (tests, ad-hoc checks) gets
     // AI-Barking's layout; a broken barking.toml is an error.
-    if let Ok(root) = crate::config::find_root(images) {
+    if let Some(root) = crate::config::locate(images)? {
         let config = crate::config::for_dir(&root)?;
         spec.layout = config.cards().clone();
         spec.config = Some(config);
@@ -1299,7 +1299,7 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
 
     let chrome = find_chrome()?;
     // Per-process scratch, so concurrent runs don't overwrite each other.
-    let work = crate::config::scratch("card").join(std::process::id().to_string());
+    let work = crate::config::scratch("card")?.join(std::process::id().to_string());
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let out_dir = spec.out_dir(&images);
     fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
@@ -1610,6 +1610,7 @@ fn cache_path(images: &Path) -> Option<PathBuf> {
     let key = hex(&Sha256::digest(abs.to_string_lossy().as_bytes()));
     Some(
         crate::config::scratch("card")
+            .ok()?
             .join("cache")
             .join(format!("{}.json", &key[..16])),
     )

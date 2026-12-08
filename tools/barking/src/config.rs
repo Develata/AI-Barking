@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Deserialize;
@@ -101,18 +102,24 @@ pub struct OffsiteRules {
 impl OffsiteRules {
     fn check(&self) -> Result<(), &'static str> {
         let root = &self.pinned_root;
-        let well_formed = root.is_empty()
-            || root
-                .strip_prefix('/')
-                .is_some_and(|s| s.split('/').all(|p| !p.is_empty() && p != "." && p != ".."));
-        if !well_formed {
-            Err("pinned_root 须以 / 开头、不以 / 结尾，且不含空段、. 或 ..")
+        if !root.is_empty() && !is_plain_path(root) {
+            Err("pinned_root 须以 / 开头、不以 / 结尾，且不含空段、.、..、反斜杠或控制字符")
         } else if root.is_empty() && !self.foreign_dirs.is_empty() {
             Err("foreign_dirs 只用于设了 pinned_root 的仓库")
         } else {
             Ok(())
         }
     }
+}
+
+/// An OpenList path that means what it says: `/`-separated plain segments.
+/// The server reads a backslash as a separator and folds `.` and `..`.
+pub(crate) fn is_plain_path(path: &str) -> bool {
+    path.strip_prefix('/').is_some_and(|s| {
+        !s.chars().any(|c| c.is_control() || c == '\\')
+            && s.split('/')
+                .all(|part| !part.is_empty() && part != "." && part != "..")
+    })
 }
 
 /// `[publish]`.
@@ -384,6 +391,8 @@ pub struct Config {
     offsite: OffsiteRules,
     publish: PublishRules,
     review: ReviewRules,
+    /// Set when the committed `barking.toml` is not the one being read.
+    drift: Option<String>,
 }
 
 impl Config {
@@ -394,7 +403,11 @@ impl Config {
         let path = root.join(FILE);
         let file: FileConfig = match fs::read_to_string(&path) {
             Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileConfig::default(),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound && path.symlink_metadata().is_err() =>
+            {
+                FileConfig::default()
+            }
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
         let name = nonempty(file.app.name).unwrap_or_else(|| DEFAULT_NAME.into());
@@ -480,6 +493,7 @@ impl Config {
             publish: file.publish,
             review: file.review,
             dotenv,
+            drift: policy_drift(root)?,
         })
     }
 
@@ -634,28 +648,124 @@ fn unquote(v: &str) -> &str {
 /// `EDITORIAL.md`, so a stray `barking.toml` deeper down cannot swap the
 /// rules. Outside any git work tree (tests, scratch copies) the nearest
 /// ancestor holding either file.
-pub fn find_root(dir: &Path) -> Result<PathBuf, String> {
+///
+/// `Ok(None)` means `dir` is in no content repository. `Err` is a repository
+/// that cannot be trusted (a `.git` that leads nowhere), which callers must
+/// not treat as "outside".
+pub fn locate(dir: &Path) -> Result<Option<PathBuf>, String> {
     let abs = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let in_git = abs.ancestors().any(|p| p.join(".git").exists());
-    abs.ancestors()
-        .filter(|p| !in_git || p.join(".git").exists())
-        .find(|p| p.join(FILE).is_file() || p.join("EDITORIAL.md").is_file())
-        .map(Path::to_path_buf)
-        .ok_or_else(|| {
+    let mut work_trees = Vec::new();
+    for p in abs.ancestors() {
+        if p.join(".git").symlink_metadata().is_ok() {
+            check_git_marker(p)?;
+            work_trees.push(p);
+        }
+    }
+    // A dangling or odd `barking.toml` still marks the root; loading it fails.
+    let marked =
+        |p: &Path| p.join(FILE).symlink_metadata().is_ok() || p.join("EDITORIAL.md").is_file();
+    let found = if work_trees.is_empty() {
+        abs.ancestors().find(|p| marked(p))
+    } else {
+        work_trees.into_iter().find(|p| marked(p))
+    };
+    Ok(found.map(Path::to_path_buf))
+}
+
+/// `<p>/.git` is a git directory, or a file naming one.
+fn check_git_marker(p: &Path) -> Result<(), String> {
+    let marker = p.join(".git");
+    let gitdir = if marker.is_dir() {
+        Some(marker.clone())
+    } else {
+        fs::read_to_string(&marker)
+            .ok()
+            .and_then(|t| t.trim().strip_prefix("gitdir:").map(|d| p.join(d.trim())))
+    };
+    if gitdir.is_some_and(|d| d.join("HEAD").is_file()) {
+        Ok(())
+    } else {
+        Err(format!("{} 不是有效的 git 工作树标记", marker.display()))
+    }
+}
+
+/// [`locate`] for callers that need a repository.
+pub fn find_root(dir: &Path) -> Result<PathBuf, String> {
+    locate(dir)?.ok_or_else(|| {
+        format!(
+            "{} 不在内容仓库内（找不到 {FILE} 或 EDITORIAL.md）",
+            dir.display()
+        )
+    })
+}
+
+/// Whether `HEAD` holds a `barking.toml` that the work tree has changed,
+/// staged over or deleted. Never committed (including no git at all, or no
+/// commit yet) is `None`: there are no reviewed rules to depart from.
+fn policy_drift(root: &Path) -> Result<Option<String>, String> {
+    if root.join(".git").symlink_metadata().is_err() {
+        return Ok(None);
+    }
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("--no-optional-locks")
+            .args(args)
+            .current_dir(root)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .map_err(|e| format!("无法运行 git：{e}"))
+    };
+    let failed = |what: &str| format!("{}：git {what} 失败，无法核对 {FILE}", root.display());
+    // Exit 1: no commit yet.
+    match git(&["rev-parse", "-q", "--verify", "HEAD"])?.status.code() {
+        Some(0) => {}
+        Some(1) => return Ok(None),
+        _ => return Err(failed("rev-parse")),
+    }
+    let tree = git(&["ls-tree", "--name-only", "HEAD", "--", FILE])?;
+    if !tree.status.success() {
+        return Err(failed("ls-tree"));
+    }
+    if tree.stdout.is_empty() {
+        return Ok(None);
+    }
+    let status = git(&["status", "--porcelain", "--", FILE])?;
+    if !status.status.success() {
+        return Err(failed("status"));
+    }
+    Ok(
+        (!status.stdout.is_empty() || !root.join(FILE).is_file()).then(|| {
             format!(
-                "{} 不在内容仓库内（找不到 {FILE} 或 EDITORIAL.md）",
-                dir.display()
+                "{}：已提交的 {FILE} 在工作区被删除或改动；提交或还原它之后再运行",
+                root.display()
             )
-        })
+        }),
+    )
+}
+
+/// Set once by `main` for commands that change nothing: they report drifted
+/// rules and go on. Everything else refuses, new commands included.
+static READ_ONLY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_read_only() {
+    READ_ONLY.store(true, Ordering::Relaxed);
+}
+
+fn enforce(config: &Config, read_only: bool) -> Result<(), String> {
+    match &config.drift {
+        Some(why) if !read_only => Err(why.clone()),
+        _ => Ok(()),
+    }
 }
 
 /// For a command given an issue directory: the rules of the repository that
 /// holds it, wherever the command runs; of the current one when `dir` is in
 /// none (the command then reports the bad path itself).
 pub fn for_issue(dir: &Path) -> Result<Arc<Config>, String> {
-    match find_root(dir) {
-        Ok(_) => for_dir(dir),
-        Err(_) => current(),
+    match locate(dir)? {
+        Some(_) => for_dir(dir),
+        None => current(),
     }
 }
 
@@ -665,10 +775,16 @@ pub fn for_dir(dir: &Path) -> Result<Arc<Config>, String> {
     let root = find_root(dir)?;
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut map = cache.lock().map_err(|_| "配置缓存损坏".to_string())?;
+    let read_only = READ_ONLY.load(Ordering::Relaxed);
     if let Some(c) = map.get(&root) {
+        enforce(c, read_only)?;
         return Ok(Arc::clone(c));
     }
     let c = Arc::new(Config::load(&root)?);
+    enforce(&c, read_only)?;
+    if let Some(why) = &c.drift {
+        eprintln!("warn: {why}（本命令只读，按工作区内容继续）");
+    }
     map.insert(root, Arc::clone(&c));
     Ok(c)
 }
@@ -680,11 +796,14 @@ pub fn current() -> Result<Arc<Config>, String> {
 }
 
 /// `$TMPDIR/<program name>-<what>` for the current repository (`barking-…`
-/// outside one).
-pub fn scratch(what: &str) -> PathBuf {
-    current()
-        .map(|c| c.scratch(what))
-        .unwrap_or_else(|_| std::env::temp_dir().join(format!("{DEFAULT_NAME}-{what}")))
+/// outside one). A repository whose rules cannot be used is an error: another
+/// repository's name would point at its scratch files.
+pub fn scratch(what: &str) -> Result<PathBuf, String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("当前目录：{e}"))?;
+    match locate(&cwd)? {
+        Some(_) => Ok(current()?.scratch(what)),
+        None => Ok(std::env::temp_dir().join(format!("{DEFAULT_NAME}-{what}"))),
+    }
 }
 
 /// A machine key from the current repository's layers. Outside a repository
@@ -696,7 +815,7 @@ pub fn get(key: &str) -> Result<Option<String>, String> {
 }
 
 fn get_from(dir: &Path, key: &str) -> Result<Option<String>, String> {
-    if find_root(dir).is_err() {
+    if locate(dir)?.is_none() {
         return Ok(std::env::var(key).ok().filter(|v| !v.trim().is_empty()));
     }
     Ok(for_dir(dir)?.get(key))
@@ -933,9 +1052,18 @@ mod tests {
         fs::write(nested.join(FILE), "").unwrap();
         // No git anywhere: the nearest file wins, as before.
         assert_eq!(find_root(&nested).unwrap(), nested);
-        // `.git` may be a file (linked worktree).
-        fs::write(d.join(".git"), "gitdir: x\n").unwrap();
+        // `.git` may be a file (linked worktree) naming a git directory.
+        fs::create_dir_all(d.join("real-gitdir")).unwrap();
+        fs::write(d.join("real-gitdir/HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(d.join(".git"), "gitdir: real-gitdir\n").unwrap();
         assert_eq!(find_root(&nested).unwrap(), d);
+        // A marker that leads nowhere is an error, not "no repository".
+        for bad in ["gitdir: nowhere\n", "garbage\n"] {
+            fs::write(nested.join(".git"), bad).unwrap();
+            assert!(locate(&nested).is_err(), "{bad:?}");
+            assert!(get_from(&nested, "PATH").is_err(), "{bad:?}");
+        }
+        fs::remove_file(nested.join(".git")).unwrap();
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -949,6 +1077,67 @@ mod tests {
         fs::write(d.join(FILE), "[nope]\n").unwrap();
         assert!(get_from(&d, "PATH").is_err());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_barking_toml_is_an_error() {
+        let d = std::env::temp_dir().join(format!("barking-dangling-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        std::os::unix::fs::symlink(d.join("gone"), d.join(FILE)).unwrap();
+        assert_eq!(locate(&d).unwrap(), Some(d.clone()));
+        assert!(Config::load(&d).is_err());
+        assert!(get_from(&d, "PATH").is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn committed_rules_may_not_drift() {
+        let d = repo("drift", None, None);
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .current_dir(&d)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "{args:?}");
+        };
+        let drifted = || {
+            let c = Config::load(&d).unwrap();
+            assert!(enforce(&c, true).is_ok());
+            enforce(&c, false).is_err()
+        };
+        git(&["init", "-q"]);
+        // No commit yet, then a commit that never had the file.
+        fs::write(d.join(FILE), "# a\n").unwrap();
+        assert!(!drifted());
+        fs::write(d.join("x"), "x").unwrap();
+        git(&["add", "x"]);
+        git(&["commit", "-qm", "x"]);
+        assert!(!drifted());
+        git(&["add", FILE]);
+        git(&["commit", "-qm", "toml"]);
+        assert!(!drifted());
+        fs::write(d.join(FILE), "# b\n").unwrap();
+        assert!(drifted());
+        git(&["add", FILE]);
+        assert!(drifted());
+        fs::remove_file(d.join(FILE)).unwrap();
+        assert!(drifted());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn pinned_roots_are_plain_paths() {
+        for ok in ["/radar", "/team/radar"] {
+            assert!(is_plain_path(ok), "{ok}");
+        }
+        for bad in ["", "/", "radar", "/a/", "/a//b", "/a/..", "/a\\b", "/a\tb"] {
+            assert!(!is_plain_path(bad), "{bad:?}");
+        }
     }
 
     #[test]

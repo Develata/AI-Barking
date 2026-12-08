@@ -184,13 +184,20 @@ pub fn run_compare(args: &[String]) -> ExitCode {
     }
     let before = images.len();
     images.extend(rest[1..].iter().cloned());
-    let out = out.unwrap_or_else(|| {
+    let default = || {
         crate::config::scratch(&format!(
             "cover-compare-{}-{}.png",
             issue.mmdd,
             std::process::id()
         ))
-    });
+    };
+    let out = match out.map_or_else(default, Ok) {
+        Ok(out) => out,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    };
     println!("#1–#{before} 是前几期封面（旧→新），其后是候选");
     let mut sheet_args = vec![out.display().to_string()];
     sheet_args.extend(images);
