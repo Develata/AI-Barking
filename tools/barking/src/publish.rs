@@ -239,7 +239,7 @@ fn step_markers(issue: &Issue) -> Step {
     }
 }
 
-fn read_markers(issue: &Issue) -> Result<Vec<String>, String> {
+pub(crate) fn read_markers(issue: &Issue) -> Result<Vec<String>, String> {
     let read = |name: &str| {
         let path = issue.root.join(name);
         fs::read_to_string(&path)
@@ -560,7 +560,10 @@ struct Hit {
 fn allowed_spans(text: &str, allow: &[String]) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     for a in allow.iter().filter(|a| !a.is_empty()) {
-        spans.extend(text.match_indices(a.as_str()).map(|(i, m)| (i, i + m.len())));
+        spans.extend(
+            text.match_indices(a.as_str())
+                .map(|(i, m)| (i, i + m.len())),
+        );
     }
     spans
 }
@@ -1173,8 +1176,16 @@ pub(crate) fn ship_batches(issue: &Issue) -> Result<Vec<(u8, Vec<String>, String
         .is_some_and(|s| s.kind == Kind::Roundup);
     let mmdd = issue.mmdd.as_str();
     Ok(vec![
-        (1, plan.repo.clone(), message_repo(&plan.repo, mmdd, roundup)),
-        (2, plan.archive.clone(), message_archive(&plan.archive, mmdd)),
+        (
+            1,
+            plan.repo.clone(),
+            message_repo(&plan.repo, mmdd, roundup),
+        ),
+        (
+            2,
+            plan.archive.clone(),
+            message_archive(&plan.archive, mmdd),
+        ),
         (3, plan.product.clone(), message_product(mmdd)),
     ])
 }

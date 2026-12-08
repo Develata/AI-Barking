@@ -143,8 +143,16 @@ fn html(tiles: &[Tile], images: &[PathBuf], width: u32, height: u32) -> Result<S
 /// The file name, prefixed with the nearest 4-digit folder (the issue,
 /// e.g. `1205/00-cover.png`) when another input has the same name.
 fn label(p: &Path, all: &[PathBuf]) -> String {
-    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("?").to_string();
-    let dup = all.iter().filter(|q| q.file_name() == p.file_name()).count() > 1;
+    let name = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("?")
+        .to_string();
+    let dup = all
+        .iter()
+        .filter(|q| q.file_name() == p.file_name())
+        .count()
+        > 1;
     if !dup {
         return name;
     }
@@ -153,6 +161,25 @@ fn label(p: &Path, all: &[PathBuf]) -> String {
         .filter_map(|a| a.file_name().and_then(|n| n.to_str()))
         .find(|c| c.len() == 4 && c.bytes().all(|b| b.is_ascii_digit()))
         .map_or(name.clone(), |mmdd| format!("{mmdd}/{name}"))
+}
+
+/// A PNG ends with an IEND chunk (length 0, type, CRC); a truncated file
+/// still passes [`png_size`] but renders as a broken-image box.
+fn png_complete(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && &bytes[bytes.len() - 8..bytes.len() - 4] == b"IEND"
+}
+
+/// Copy `from` to `to`, failing if `to` exists (exclusive create).
+fn write_new(from: &Path, to: &Path) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("{}: {e}", to.display());
+    let mut dst = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)
+        .map_err(err)?;
+    let mut src = fs::File::open(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    std::io::copy(&mut src, &mut dst).map_err(err)?;
+    Ok(())
 }
 
 fn sheet_path(out: &Path, n: usize, total: usize) -> PathBuf {
@@ -186,7 +213,15 @@ fn make(o: &Opts) -> Result<(), String> {
         .iter()
         .map(|p| png_size(p).map_err(|e| format!("{}：{e}（只支持 PNG）", p.display())))
         .collect::<Result<Vec<_>, _>>()?;
-    let chrome = find_chrome()?;
+    for p in &o.images {
+        let bytes = fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        if !png_complete(&bytes) {
+            return Err(format!(
+                "{} 不完整（没有 IEND 结尾），可能截断了",
+                p.display()
+            ));
+        }
+    }
     let work = std::env::temp_dir().join(format!("barking-sheet-{}", std::process::id()));
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let sheets = layout(
@@ -196,6 +231,16 @@ fn make(o: &Opts) -> Result<(), String> {
         MAX_SHEET_H,
     );
     let total = sheets.len();
+    // Every target is checked before the first is written: a sheet never
+    // replaces an input or an earlier file, including `out-N.png` leftovers.
+    let targets: Vec<PathBuf> = (1..=total).map(|n| sheet_path(&o.out, n, total)).collect();
+    if let Some(t) = targets.iter().find(|t| t.exists()) {
+        return Err(format!(
+            "{} 已存在：换一个输出名，联系表不覆盖文件",
+            t.display()
+        ));
+    }
+    let chrome = find_chrome()?;
     for (n, (tiles, height)) in sheets.iter().enumerate() {
         let page = work.join(format!("sheet-{}.html", n + 1));
         fs::write(&page, html(tiles, &o.images, o.width, *height)?)
@@ -214,10 +259,8 @@ fn make(o: &Opts) -> Result<(), String> {
         if !status.success() || !fresh {
             return Err(format!("渲染联系表失败（HTML 留在 {}）", page.display()));
         }
-        let out = sheet_path(&o.out, n + 1, total);
-        fs::rename(&shot, &out)
-            .or_else(|_| fs::copy(&shot, &out).map(|_| ()))
-            .map_err(|e| format!("{}: {e}", out.display()))?;
+        let out = &targets[n];
+        write_new(&shot, out)?;
         let first = tiles.first().map_or(0, |t| t.idx + 1);
         let last = tiles.last().map_or(0, |t| t.idx + 1);
         println!(
@@ -285,5 +328,22 @@ mod tests {
         assert_eq!(label(&all[0], &all), "1205/00-cover.png");
         assert_eq!(label(&all[1], &all), "00-cover.png");
         assert_eq!(label(&all[2], &all), "a.png");
+    }
+
+    #[test]
+    fn png_end_and_exclusive_write() {
+        assert!(png_complete(b"xxxx\0\0\0\0IEND\xaeB`\x82"));
+        assert!(!png_complete(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"));
+        let dir = std::env::temp_dir().join(format!("barking-sheet-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+        fs::write(&a, "new").unwrap();
+        fs::write(&b, "old").unwrap();
+        assert!(write_new(&a, &b).is_err());
+        assert_eq!(fs::read_to_string(&b).unwrap(), "old");
+        let c = dir.join("c.png");
+        write_new(&a, &c).unwrap();
+        assert_eq!(fs::read_to_string(&c).unwrap(), "new");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

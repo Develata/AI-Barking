@@ -1915,7 +1915,13 @@ pub(crate) fn png_size(path: &Path) -> Result<(u32, u32), String> {
 
 pub(crate) fn file_url(path: &Path) -> Result<String, String> {
     let abs = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let s = abs.to_string_lossy().replace('\\', "/");
+    // Only Windows uses a backslash as a separator; elsewhere it is a literal
+    // character of the name and gets percent-encoded below.
+    let s = if cfg!(windows) {
+        abs.to_string_lossy().replace('\\', "/")
+    } else {
+        abs.to_string_lossy().into_owned()
+    };
     let mut url = String::from("file:///");
     for b in s.trim_start_matches('/').bytes() {
         if b.is_ascii_alphanumeric() || b"-._~/:".contains(&b) {

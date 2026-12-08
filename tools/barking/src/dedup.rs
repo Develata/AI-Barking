@@ -20,14 +20,45 @@ const LEDGERS: [&str; 2] = ["已发过", "近 3 天速览已收"];
 /// One searchable line: where it came from and its text.
 struct Entry {
     source: String,
+    /// 1-based line in daily-scan.md; `None` for issue titles.
+    line: Option<usize>,
     text: String,
 }
 
 /// Table rows of a `## title` section whose first cell is a 4-digit issue.
-pub(crate) fn ledger_rows(scan: &str, title: &str) -> Vec<String> {
+#[cfg(test)]
+fn ledger_rows(scan: &str, title: &str) -> Vec<String> {
+    numbered_rows(scan, title)
+        .into_iter()
+        .map(|(_, r)| r)
+        .collect()
+}
+
+/// Whether `scan` has a `## title` heading (outside code fences).
+fn has_section(scan: &str, title: &str) -> bool {
+    let mut fenced = false;
+    scan.lines().any(|l| {
+        if l.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        !fenced && l.strip_prefix("## ").is_some_and(|h| h.trim() == title)
+    })
+}
+
+/// [`ledger_rows`] with each row's 1-based line number; rows inside code
+/// fences are skipped.
+fn numbered_rows(scan: &str, title: &str) -> Vec<(usize, String)> {
     let mut inside = false;
+    let mut fenced = false;
     let mut out = Vec::new();
-    for line in scan.lines() {
+    for (n, line) in scan.lines().enumerate() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
         if let Some(h) = line.strip_prefix("## ") {
             inside = h.trim() == title;
             continue;
@@ -41,7 +72,7 @@ pub(crate) fn ledger_rows(scan: &str, title: &str) -> Vec<String> {
             .and_then(|r| r.split('|').next())
             .map(str::trim);
         if first.is_some_and(|c| c.len() == 4 && c.bytes().all(|b| b.is_ascii_digit())) {
-            out.push(line.trim().to_string());
+            out.push((n + 1, line.trim().to_string()));
         }
     }
     out
@@ -55,13 +86,35 @@ fn terms(arg: &str) -> Vec<String> {
         .collect()
 }
 
-fn clip(s: &str) -> String {
-    let n = s.chars().count();
-    if n <= ROW_CHARS {
-        s.to_string()
-    } else {
-        format!("{}…", s.chars().take(ROW_CHARS).collect::<String>())
+/// About [`ROW_CHARS`] characters of `s` around the first match of any of
+/// `terms`, so a hit deep in a long ledger row stays visible.
+fn clip(s: &str, terms: &[String]) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= ROW_CHARS {
+        return s.to_string();
     }
+    let lower: Vec<char> = chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    let at = terms
+        .iter()
+        .filter_map(|t| {
+            let t: Vec<char> = t.chars().collect();
+            (0..lower.len()).find(|&i| lower[i..].starts_with(&t))
+        })
+        .min()
+        .unwrap_or(0);
+    let start = at
+        .saturating_sub(ROW_CHARS / 3)
+        .min(chars.len() - ROW_CHARS);
+    let end = start + ROW_CHARS;
+    format!(
+        "{}{}{}",
+        if start > 0 { "…" } else { "" },
+        chars[start..end].iter().collect::<String>(),
+        if end < chars.len() { "…" } else { "" }
+    )
 }
 
 fn hits<'a>(entries: &'a [Entry], terms: &[String]) -> Vec<&'a Entry> {
@@ -122,9 +175,15 @@ fn dedup(root: &Path, args: &[String]) -> Result<(), String> {
         fs::read_to_string(&scan_path).map_err(|e| format!("{}: {e}", scan_path.display()))?;
     let mut entries = Vec::new();
     for title in LEDGERS {
-        for row in ledger_rows(&scan, title) {
+        if !has_section(&scan, title) {
+            return Err(format!(
+                "daily-scan.md 里找不到“## {title}”一节（标题须恰为这几个字），无法去重"
+            ));
+        }
+        for (line, row) in numbered_rows(&scan, title) {
             entries.push(Entry {
                 source: title.to_string(),
+                line: Some(line),
                 text: row,
             });
         }
@@ -133,6 +192,7 @@ fn dedup(root: &Path, args: &[String]) -> Result<(), String> {
         if let Ok(t) = i.title() {
             entries.push(Entry {
                 source: format!("{} 标题", i.mmdd),
+                line: None,
                 text: t,
             });
         }
@@ -149,7 +209,10 @@ fn dedup(root: &Path, args: &[String]) -> Result<(), String> {
         let found = hits(&entries, &ts);
         println!("\n== {arg}：{} 处", found.len());
         for e in found.iter().take(MAX_HITS) {
-            println!("  [{}] {}", e.source, clip(&e.text));
+            let at = e
+                .line
+                .map_or(String::new(), |n| format!(" daily-scan.md:{n}"));
+            println!("  [{}{at}] {}", e.source, clip(&e.text, &ts));
         }
         if found.len() > MAX_HITS {
             println!("  …另有 {} 处，换更具体的关键词", found.len() - MAX_HITS);
@@ -180,6 +243,7 @@ mod tests {
             .into_iter()
             .map(|text| Entry {
                 source: "已发过".into(),
+                line: None,
                 text,
             })
             .collect();
@@ -194,5 +258,19 @@ mod tests {
         assert_eq!(next_issue(d(2026, 12, 7)), ("2612".into(), "1208".into()));
         assert_eq!(next_issue(d(2026, 10, 31)), ("2611".into(), "1101".into()));
         assert_eq!(next_issue(d(2026, 12, 31)), ("2701".into(), "0101".into()));
+    }
+
+    #[test]
+    fn clip_keeps_the_hit_and_fences_are_skipped() {
+        let row = format!("| 1207 | {} Vidu S3 尾巴 |", "甲".repeat(400));
+        let c = clip(&row, &["vidu s3".to_string()]);
+        assert!(c.contains("Vidu S3") && c.starts_with('…'));
+        assert_eq!(clip("短行", &["x".to_string()]), "短行");
+        let scan = "## 已发过\n```\n| 0101 | 示例 |\n```\n| 1205 | 真行 |\n";
+        assert_eq!(
+            numbered_rows(scan, "已发过"),
+            [(5, "| 1205 | 真行 |".to_string())]
+        );
+        assert!(has_section(scan, "已发过") && !has_section(scan, "近 3 天速览已收"));
     }
 }

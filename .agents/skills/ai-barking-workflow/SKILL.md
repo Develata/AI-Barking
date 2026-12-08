@@ -29,7 +29,7 @@ description: >-
 | 1. 生成取证派工单 | `$BARKING handoff $ISSUE --groups "A=主题1,B=速览"`，填好“已知情况”后 `--slices` 按组切片，子代理只读本组切片 | 先跑 `opencli doctor`；模板 [handoff-evidence.md](../../../templates/handoff-evidence.md) |
 | 2. 批量取证与截图 | `$BARKING fetch` / `shot` / `html2txt` / `heat`；核对一批图用 `$BARKING sheet <输出.png> <图…>` 拼联系表一次读 | 细则见 [codex-evidence.md](../../../templates/codex-evidence.md) |
 | 3. 读者稿检查（异家族） | `$BARKING review $ISSUE --style --reviewer <异家族> --executor <本家族> --run` | 提示词 [style-review.md](../../../templates/style-review.md)，结果自动存 `sources/style-review.md`，补“采纳”节 |
-| 4. 封面抽签与生图 | `$BARKING cover-draw $ISSUE` → 生图 → `$BARKING cover-compare $ISSUE <候选…>`（与前 3 期拼图比对）→ `$BARKING cover-badge <候选> <输出>` | 模板 [codex-cover.md](../../../templates/codex-cover.md) |
+| 4. 封面抽签与生图 | `$BARKING cover-draw $ISSUE` → 生图 → `$BARKING cover-compare $ISSUE <候选…>`（与前 3 期拼图比对）→ 抽中角标时 `$BARKING cover-badge <候选> <输出>` | 模板 [codex-cover.md](../../../templates/codex-cover.md) |
 | 5. 渲染配图卡片 | `$BARKING card $ISSUE`（预检加 `--check`） | 说明 [templates/cards/README.md](../../../templates/cards/README.md) |
 | 6. 跨家族反向 / 视觉复核 | `$BARKING review $ISSUE --reverse\|--visual --reviewer codex\|claude\|print-only --executor <本家族> [--run]` | 须选与主执行方不同模型家族；模板 [reverse-review.md](../../../templates/reverse-review.md)、[visual-review.md](../../../templates/cards/visual-review.md) |
 | 7. 机械格式检查 | `$BARKING lint $ISSUE` | 须 `0 个错误` 才进入发布检查 |

@@ -16,7 +16,7 @@
 - 可复制正文默认保存为 `<稿件名>_publish.txt`，不包含 Markdown 标题、加粗、链接语法等排版标记；标题与正文用纯文本表达。不要再生成 `with_images` 插图副本作为发布稿。
 - 发布正文不使用 Markdown 图片引用、本地图片路径或编辑占位符，也不依赖图片出现在某一段落中才能理解。
 - 配图顺序、对应正文段落、图注、来源及核验备注单独记录在配图说明中，不混入可复制正文。
-- 配图说明放在期次的 `images/README.md`，分正式配图与备用图并给出上传顺序；文件名发布后冻结，不因平台复制同一套素材。正式配图放 `images/publish/`，按上传顺序编号：`00-cover.png`、`01-tldr.png`、`02-roundup.png`，之后每个主帖依次 `NN-event-K.png`、`NN-bark-K.png`、该帖批注图 `NN-简短英文名.png`（NN 从 03 连续，K 为主帖序号，由 `barking card` 按 `cards.toml` 定）；速览专帖只有 `00-cover.png`、`01-roundup.png`。取证截图、批注底图 `images/简短英文名-raw.png`、备用图、`cards.toml` 与 `README.md` 留在 `images/`。完整规则与 1205 期以前的历史命名（横版封面、平铺命名、“公众号不插”）见 `docs/workflow/images.md`，旧期次不回改。
+- 配图说明默认放在期次的 `images/README.md`，分正式配图与备用图并给出明确上传顺序；文件名发布前可随上传顺序重新编号，发布后冻结，不因平台复制同一套素材。1029 期起正式配图放 `images/publish/`，按上传顺序编号：`00-cover.png`、`01-tldr.png`、`02-roundup.png`，之后每个主帖依次 `NN-event-K.png`、`NN-bark-K.png`、该帖批注图 `NN-简短英文名.png`（NN 从 03 连续，K 为主帖序号，由 `barking card` 按 `cards.toml` 定）；速览专帖只有 `00-cover.png`、`01-roundup.png`。取证截图、批注底图 `images/简短英文名-raw.png`、备用图、`cards.toml` 与 `README.md` 留在 `images/`。完整规则与 1205 期以前的历史命名（横版封面、平铺命名、“公众号不插”）见 `docs/workflow/images.md`，旧期次不回改。
 - 正文不写文末来源行，只按事实分级在句中署名；完整来源链接、截图日期、测试条件及待核验问题放在内部说明或 `sources/` 中。未核实的内容不得标为已核实。
 - 图文分离平台按配图说明上传图片；支持正文插图的平台可按段落对应关系手动排版。不要默认平台能渲染 Markdown。
 - 不生成 ZIP 等打包副本，除非用户明确要求。

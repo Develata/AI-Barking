@@ -56,10 +56,18 @@ pub fn run_badge(args: &[String]) -> ExitCode {
             p => paths.push(PathBuf::from(p)),
         }
     }
-    let (Ok([input, output]), Some(filter)) = (<[PathBuf; 2]>::try_from(paths), filter(&corner)) else {
+    let (Ok([input, output]), Some(filter)) = (<[PathBuf; 2]>::try_from(paths), filter(&corner))
+    else {
         eprintln!("{BADGE_USAGE}");
         return ExitCode::from(2);
     };
+    // FFmpeg's image2 muxer expands `%d`-style patterns, which would slip
+    // past the existence check; `-update 1` also makes it write the name
+    // literally.
+    if output.to_string_lossy().contains('%') {
+        eprintln!("error: 输出文件名不能含 %：FFmpeg 会把它当成编号模式");
+        return ExitCode::from(2);
+    }
     if input == output || output.exists() {
         eprintln!(
             "error: 输出 {} 已存在或与候选相同：用新文件名，不覆盖候选",
@@ -80,6 +88,7 @@ pub fn run_badge(args: &[String]) -> ExitCode {
         .arg("-i")
         .arg(root.join(AVATAR))
         .args(["-filter_complex", &filter])
+        .args(["-frames:v", "1", "-update", "1"])
         .arg(&output)
         .status();
     match status {
@@ -161,15 +170,26 @@ pub fn run_compare(args: &[String]) -> ExitCode {
         }
     }
     if !missing.is_empty() {
-        println!(
-            "warn: {} 期封面本地没有（图片不入库，从 OpenList 取回）；只比对现有的",
-            missing.join("、")
+        let paths: Vec<String> = earlier
+            .iter()
+            .filter(|i| missing.contains(&i.mmdd))
+            .map(|i| format!("{}/images/publish/00-cover.png", i.rel()))
+            .collect();
+        eprintln!(
+            "error: 前几期封面本地缺 {} 期（图片不入库）：先从 OpenList 同路径取回 {}，再比对",
+            missing.join("、"),
+            paths.join("、")
         );
+        return ExitCode::FAILURE;
     }
     let before = images.len();
     images.extend(rest[1..].iter().cloned());
     let out = out.unwrap_or_else(|| {
-        std::env::temp_dir().join(format!("barking-cover-compare-{}.png", issue.mmdd))
+        std::env::temp_dir().join(format!(
+            "barking-cover-compare-{}-{}.png",
+            issue.mmdd,
+            std::process::id()
+        ))
     });
     println!("#1–#{before} 是前几期封面（旧→新），其后是候选");
     let mut sheet_args = vec![out.display().to_string()];
