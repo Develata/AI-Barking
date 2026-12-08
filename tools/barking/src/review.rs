@@ -23,7 +23,8 @@ use crate::repo::Issue;
 
 const VISUAL_TEMPLATE: &str = include_str!("../../../templates/cards/visual-review.md");
 const REVERSE_TEMPLATE: &str = include_str!("../../../templates/reverse-review.md");
-const USAGE: &str = "用法：barking review <期次目录> (--visual | --reverse [--full]) [--reviewer codex|claude|print-only] [--effort medium|high|xhigh|max] [--run]";
+const STYLE_TEMPLATE: &str = include_str!("../../../templates/style-review.md");
+const USAGE: &str = "用法：barking review <期次目录> (--visual | --reverse [--full] | --style) [--reviewer codex|claude|print-only] [--executor claude|gpt|gemini|deepseek] [--effort medium|high|xhigh|max] [--run]";
 
 /// Default GPT model for `--reviewer codex` (override via `BARKING_CODEX_MODEL`);
 /// the reviewer must be a different model family from the main executor
@@ -59,6 +60,8 @@ const BINARY_EXTS: [&str; 18] = [
 enum Mode {
     Visual,
     Reverse,
+    /// 读者稿检查: a lay reader with no tools and no issue context.
+    Style,
 }
 
 impl Mode {
@@ -67,6 +70,7 @@ impl Mode {
         match self {
             Mode::Visual => "visual",
             Mode::Reverse => "reverse",
+            Mode::Style => "style",
         }
     }
 
@@ -75,6 +79,7 @@ impl Mode {
         match self {
             Mode::Visual => "视觉复核",
             Mode::Reverse => "反向核验",
+            Mode::Style => "读者稿检查",
         }
     }
 }
@@ -99,6 +104,79 @@ impl Reviewer {
     }
 }
 
+/// Model family of the main executor or a reviewer. The reviewer must come
+/// from a different family than the executor (docs/workflow/harness.md);
+/// `--run` refuses to start a same-family or undeclared review.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Family {
+    Claude,
+    Gpt,
+    Gemini,
+    DeepSeek,
+}
+
+impl Family {
+    fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "claude" | "anthropic" => Ok(Family::Claude),
+            "gpt" | "openai" | "codex" => Ok(Family::Gpt),
+            "gemini" | "google" | "antigravity" => Ok(Family::Gemini),
+            "deepseek" => Ok(Family::DeepSeek),
+            _ => Err(format!(
+                "--executor 须为 claude、gpt、gemini、deepseek，得到「{s}」"
+            )),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Family::Claude => "Claude",
+            Family::Gpt => "GPT",
+            Family::Gemini => "Gemini",
+            Family::DeepSeek => "DeepSeek",
+        }
+    }
+}
+
+impl Reviewer {
+    fn family(self) -> Option<Family> {
+        match self {
+            Reviewer::Codex => Some(Family::Gpt),
+            Reviewer::Claude => Some(Family::Claude),
+            Reviewer::PrintOnly => None,
+        }
+    }
+}
+
+/// The cross-family rule as a gate: `Ok` carries the line to print, `Err`
+/// stops the command. Without `--run` nothing is executed, so an undeclared
+/// executor is only a warning; with `--run` it must be declared and differ.
+fn family_gate(reviewer: Reviewer, executor: Option<Family>, run: bool) -> Result<String, String> {
+    let Some(rf) = reviewer.family() else {
+        return Ok("-- 交给与主执行方不同模型家族（GPT / Claude / Gemini / DeepSeek）、不带本期上下文的只读会话".into());
+    };
+    match executor {
+        Some(ef) if ef == rf => Err(format!(
+            "主执行方与复核方同为 {} 家族，不是独立复核：改用 --reviewer {} 或 --reviewer print-only",
+            rf.label(),
+            if rf == Family::Gpt { "claude" } else { "codex" }
+        )),
+        Some(ef) => Ok(format!(
+            "-- 家族互斥：主执行方 {}，复核方 {}",
+            ef.label(),
+            rf.label()
+        )),
+        None if run => Err(
+            "--run 须先声明主执行方家族：--executor claude|gpt|gemini|deepseek，或设环境变量 BARKING_EXECUTOR"
+                .into(),
+        ),
+        None => Ok(format!(
+            "warn: 未声明主执行方家族（--executor 或 BARKING_EXECUTOR）；主执行方是 {} 时不要运行这条命令",
+            rf.label()
+        )),
+    }
+}
+
 #[derive(Debug)]
 struct Opts {
     dir: PathBuf,
@@ -106,6 +184,8 @@ struct Opts {
     reviewer: Reviewer,
     effort: String,
     run: bool,
+    /// `--executor`; `None` falls back to `BARKING_EXECUTOR` in [`execute`].
+    executor: Option<Family>,
     /// `--reverse` only: list every tracked text file instead of the focused
     /// set (see [`focus_files`]).
     full: bool,
@@ -141,6 +221,8 @@ pub fn run(args: &[String]) -> ExitCode {
 
 fn parse_args(args: &[String]) -> Result<Opts, String> {
     let (mut visual, mut reverse, mut run, mut full) = (false, false, false, false);
+    let mut style = false;
+    let mut executor: Option<Family> = None;
     let mut reviewer = Reviewer::Codex;
     let mut effort: Option<String> = None;
     let mut dir: Option<PathBuf> = None;
@@ -149,7 +231,15 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         match a.as_str() {
             "--visual" => visual = true,
             "--reverse" => reverse = true,
+            "--style" => style = true,
             "--run" => run = true,
+            "--executor" => {
+                let v = it.next().ok_or("--executor 缺少取值")?;
+                executor = Some(Family::parse(v)?);
+            }
+            s if s.starts_with("--executor=") => {
+                executor = Some(Family::parse(&s["--executor=".len()..])?);
+            }
             "--full" => full = true,
             "--reviewer" => {
                 let v = it.next().ok_or("--reviewer 缺少取值")?;
@@ -168,11 +258,12 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             }
         }
     }
-    let mode = match (visual, reverse) {
-        (true, false) => Mode::Visual,
-        (false, true) => Mode::Reverse,
-        (false, false) => return Err("须指定 --visual 或 --reverse 之一".into()),
-        (true, true) => return Err("--visual 与 --reverse 不能同时用，分两次运行".into()),
+    let mode = match (visual, reverse, style) {
+        (true, false, false) => Mode::Visual,
+        (false, true, false) => Mode::Reverse,
+        (false, false, true) => Mode::Style,
+        (false, false, false) => return Err("须指定 --visual、--reverse、--style 之一".into()),
+        _ => return Err("--visual、--reverse、--style 只能选一个，分几次运行".into()),
     };
     if full && mode != Mode::Reverse {
         return Err("--full 只用于 --reverse".into());
@@ -209,6 +300,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         reviewer,
         effort,
         run,
+        executor,
         full,
     })
 }
@@ -240,7 +332,16 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     let review = match opts.mode {
         Mode::Visual => plan_visual(&issue)?,
         Mode::Reverse => plan_reverse(&issue, opts.full)?,
+        Mode::Style => plan_style(&issue)?,
     };
+    let executor = match opts.executor {
+        Some(f) => Some(f),
+        None => match std::env::var("BARKING_EXECUTOR") {
+            Ok(v) if !v.trim().is_empty() => Some(Family::parse(&v)?),
+            _ => None,
+        },
+    };
+    let gate = family_gate(opts.reviewer, executor, opts.run)?;
     for img in &review.images {
         if !safe_arg(img) {
             return Err(format!(
@@ -280,14 +381,9 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
                 println!("  - {img}");
             }
         }
-        println!(
-            "-- 仅生成提示词（--reviewer print-only）：请交给与主执行方不同模型家族（GPT / Claude / Gemini / DeepSeek）、不带本期上下文的只读会话，并将输出原样保存至上述报告路径（见 docs/workflow/harness.md）"
-        );
-        println!(
-            "-- 逐条核实报告意见后，结论记入 {}/sources/fact-check.md 的“{}”节",
-            issue.rel(),
-            opts.mode.heading()
-        );
+        println!("-- 仅生成提示词（--reviewer print-only）：输出原样保存至上述报告路径");
+        println!("{gate}");
+        println!("{}", verdict_hint(&issue, opts.mode));
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -342,6 +438,7 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
             let tools = match opts.mode {
                 Mode::Reverse => CLAUDE_REVERSE_TOOLS,
                 Mode::Visual => CLAUDE_VISUAL_TOOLS,
+                Mode::Style => "",
             };
             Invocation {
                 cwd: host.path(&review.cwd)?,
@@ -376,25 +473,53 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     );
     println!("命令（可直接粘到 {} 运行）：", invocation.host.shell());
     println!("{}", invocation.display());
-    match opts.reviewer {
-        Reviewer::Codex => println!(
-            "-- 主执行方是 GPT 时不要跑这条命令，也不要加 --run（同家族）：改用 --reviewer claude 或 --reviewer print-only，见 EDITORIAL.md“核验流程”"
-        ),
-        Reviewer::Claude => println!(
-            "-- 主执行方是 Claude 时不要跑这条命令，也不要加 --run（同家族）：改用 --reviewer codex 或 --reviewer print-only，见 EDITORIAL.md“核验流程”"
-        ),
-        Reviewer::PrintOnly => unreachable!(),
-    }
-    println!(
-        "-- 逐条核实报告意见后，结论记入 {}/sources/fact-check.md 的“{}”节",
-        issue.rel(),
-        opts.mode.heading()
-    );
+    println!("{gate}");
+    println!("{}", verdict_hint(&issue, opts.mode));
 
     if !opts.run {
         return Ok(ExitCode::SUCCESS);
     }
-    run_and_report(&invocation, &report_path)
+    let code = run_and_report(&invocation, &report_path)?;
+    if opts.mode == Mode::Style && code == ExitCode::SUCCESS {
+        println!("{}", save_style_report(&issue, &report_path)?);
+    }
+    Ok(code)
+}
+
+/// Where the main executor records its verdict on the report.
+fn verdict_hint(issue: &Issue, mode: Mode) -> String {
+    match mode {
+        Mode::Style => format!(
+            "-- 报告存为 {}/sources/style-review.md（--run 成功时自动复制），末尾补“采纳”一节：逐条写采纳与否及理由；改口径类意见先回原文核对统计量、分母与限定语",
+            issue.rel()
+        ),
+        _ => format!(
+            "-- 逐条核实报告意见后，结论记入 {}/sources/fact-check.md 的“{}”节",
+            issue.rel(),
+            mode.heading()
+        ),
+    }
+}
+
+/// Copy a finished 读者稿检查 report into the issue, never over an existing
+/// one (a second round is saved by hand under its own heading).
+fn save_style_report(issue: &Issue, report: &Path) -> Result<String, String> {
+    let target = issue.sources().join("style-review.md");
+    if target.exists() {
+        return Ok(format!(
+            "-- {} 已存在，未覆盖；新报告在 {}",
+            target.display(),
+            report.display()
+        ));
+    }
+    let text = fs::read_to_string(report).map_err(|e| format!("{}: {e}", report.display()))?;
+    let body = format!(
+        "# {} 期读者稿检查\n\n{}\n\n## 采纳\n\n",
+        issue.mmdd,
+        text.trim()
+    );
+    fs::write(&target, body).map_err(|e| format!("{}: {e}", target.display()))?;
+    Ok(format!("-- 已写入 {}，请补“采纳”一节", target.display()))
 }
 
 /// Run the command in the foreground (the reviewer's own output passes through),
@@ -534,6 +659,64 @@ fn plan_reverse(issue: &Issue, full: bool) -> Result<Review, String> {
         search: true,
         warnings,
     })
+}
+
+fn plan_style(issue: &Issue) -> Result<Review, String> {
+    let publish = read_lf(&issue.publish_txt())?;
+    let titles_path = issue.sources().join("titles.md");
+    let titles = title_candidates(&read_lf(&titles_path)?);
+    if titles.is_empty() {
+        return Err(format!(
+            "{} 里找不到标题候选表（`| 序号 | 候选标题 | … |`）",
+            titles_path.display()
+        ));
+    }
+    let prompt = style_prompt(&titles, &publish)?;
+    // An empty working directory: the lay reader gets no repo and no tools.
+    let cwd = std::env::temp_dir()
+        .join("barking-review")
+        .join(&issue.mmdd)
+        .join("style-empty");
+    fs::create_dir_all(&cwd).map_err(|e| format!("{}: {e}", cwd.display()))?;
+    Ok(Review {
+        prompt,
+        scope: format!("标题候选 {} 个，正文 {} 字符，不带工具与仓库", titles.len(), publish.chars().count()),
+        images: Vec::new(),
+        cwd,
+        search: false,
+        warnings: Vec::new(),
+    })
+}
+
+/// Candidate titles from the `sources/titles.md` table: rows whose first
+/// cell is a number; the second cell is the title (bold marks dropped).
+fn title_candidates(md: &str) -> Vec<String> {
+    md.lines()
+        .filter_map(|l| {
+            let cells: Vec<&str> = l.trim().strip_prefix('|')?.split('|').map(str::trim).collect();
+            let (n, t) = (cells.first()?, cells.get(1)?);
+            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && !t.is_empty())
+                .then(|| t.replace("**", ""))
+        })
+        .collect()
+}
+
+/// The lay-reader prompt: template body (between the `---` lines) with the
+/// titles and the publish text minus its title line.
+fn style_prompt(titles: &[String], publish: &str) -> Result<String, String> {
+    let body = template_body(STYLE_TEMPLATE)?;
+    let body = body.strip_suffix("---").unwrap_or(&body).trim_end().to_string();
+    for p in ["{标题候选}", "{正文}"] {
+        if !body.contains(p) {
+            return Err(format!("读者稿检查模板缺少占位符 {p}"));
+        }
+    }
+    check_filled(&body.replace("{标题候选}", "").replace("{正文}", ""))?;
+    let text = publish.split_once('\n').map_or("", |(_, rest)| rest).trim();
+    Ok(format!(
+        "{}\n",
+        body.replace("{标题候选}", &titles.join("\n")).replace("{正文}", text)
+    ))
 }
 
 /// The part of a template after its first `---` line; above it is the
@@ -1290,6 +1473,44 @@ gloss = "g"
         assert!(a(&["d", "--reverse", "--reviewer", "print-only", "--run"]).is_err());
         assert!(a(&["d", "--reverse", "--reviewer", "gemini"]).is_err());
         assert!(a(&["d", "--reverse", "--reviewer"]).is_err());
+
+        // --style is a third mode; --executor names the executor family.
+        assert_eq!(a(&["d", "--style"]).unwrap().mode, Mode::Style);
+        assert!(a(&["d", "--style", "--reverse"]).is_err());
+        assert_eq!(
+            a(&["d", "--style", "--executor", "Claude"]).unwrap().executor,
+            Some(Family::Claude)
+        );
+        assert_eq!(
+            a(&["d", "--reverse", "--executor=openai"]).unwrap().executor,
+            Some(Family::Gpt)
+        );
+        assert!(a(&["d", "--reverse", "--executor", "llama"]).is_err());
+    }
+
+    #[test]
+    fn family_gate_blocks_same_family_and_undeclared_runs() {
+        use Family::*;
+        assert!(family_gate(Reviewer::Codex, Some(Gpt), false).is_err());
+        assert!(family_gate(Reviewer::Claude, Some(Claude), true).is_err());
+        assert!(family_gate(Reviewer::Codex, Some(Claude), true).is_ok());
+        assert!(family_gate(Reviewer::Claude, Some(DeepSeek), true).is_ok());
+        assert!(family_gate(Reviewer::Codex, None, true).is_err());
+        assert!(family_gate(Reviewer::Codex, None, false).unwrap().starts_with("warn"));
+        assert!(family_gate(Reviewer::PrintOnly, Some(Gpt), false).is_ok());
+    }
+
+    #[test]
+    fn style_prompt_has_titles_and_body_only() {
+        let md = "# x\n\n| # | 候选标题 | 字数 |\n|---|---|---|\n| 1 | **甲标题** | 3 |\n| 2 | 乙标题 | 3 |\n";
+        let t = title_candidates(md);
+        assert_eq!(t, ["甲标题", "乙标题"]);
+        let p = style_prompt(&t, "标题行\n正文第一段\n正文第二段\n").unwrap();
+        assert!(p.contains("=== 标题候选 ===\n甲标题\n乙标题"));
+        assert!(p.contains("正文第一段\n正文第二段"));
+        assert!(!p.contains("标题行"));
+        assert!(!p.contains("{正文}") && !p.trim_end().ends_with("---"));
+        assert!(!p.contains("codex exec"));
     }
 
     #[test]
