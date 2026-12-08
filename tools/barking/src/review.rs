@@ -1021,7 +1021,9 @@ fn attachments(spec: &Spec, exists: impl Fn(&str) -> bool) -> (Vec<Attachment>, 
         ("封面", "宽封面")
     };
     let covers = [(card::COVER_OUT, cover), (card::COVER_WIDE_OUT, wide)];
-    let covers = if spec.single_cover {
+    let covers = if spec.layout.cover == crate::config::Cover::None {
+        &covers[..0]
+    } else if spec.single_cover {
         &covers[..1]
     } else {
         &covers[..]

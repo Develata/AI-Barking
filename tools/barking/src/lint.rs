@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::card::{self, Kind, issue_key};
-use crate::config::LintRules;
+use crate::config::{CardRules, Cover, LintRules, PostCard};
 use crate::cover;
 
 pub(crate) const TITLE_MAX: usize = 20;
@@ -167,10 +167,10 @@ pub fn lint_issue(dir: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
     // Rules come from the repository's barking.toml; a directory outside any
     // repository (tests, ad-hoc checks) gets AI-Barking's defaults.
-    let rules = match crate::config::find_root(dir) {
-        Err(_) => LintRules::default(),
+    let (rules, layout) = match crate::config::find_root(dir) {
+        Err(_) => (LintRules::default(), CardRules::default()),
         Ok(root) => match crate::config::for_dir(&root) {
-            Ok(c) => c.lint().clone(),
+            Ok(c) => (c.lint().clone(), c.cards().clone()),
             Err(e) => {
                 Sink {
                     path: &root.join(crate::config::FILE),
@@ -265,11 +265,19 @@ pub fn lint_issue(dir: &Path) -> Vec<Finding> {
     // Newer issues keep their images only on OpenList; `offsite.tsv` vouches for
     // the ones a fresh clone lacks.
     let offsite = offsite_paths(dir);
-    lint_images(&images, era, spec.as_ref(), &offsite, &mut out);
-    if era.style && kind == Kind::Main && rules.cover_ledger {
+    lint_images(&images, era, &layout, spec.as_ref(), &offsite, &mut out);
+    if era.style && kind == Kind::Main && rules.cover_ledger && layout.cover == Cover::Picked {
         lint_cover_ledger(dir, key.unwrap_or(u32::MAX), &images, &mut out);
     }
-    lint_cards(&images, &body_lines, era, spec.as_ref(), &offsite, &mut out);
+    lint_cards(
+        &images,
+        &body_lines,
+        era,
+        &layout,
+        spec.as_ref(),
+        &offsite,
+        &mut out,
+    );
     if let Some(spec) = &spec {
         let mut sink = Sink {
             path: &fc_path,
@@ -828,6 +836,7 @@ fn lint_cover_ledger(dir: &Path, key: u32, images: &Path, out: &mut Vec<Finding>
 fn lint_images(
     images: &Path,
     era: Era,
+    layout: &CardRules,
     spec: Option<&card::Spec>,
     offsite: &BTreeSet<String>,
     out: &mut Vec<Finding>,
@@ -881,9 +890,9 @@ fn lint_images(
         })
         .collect();
     if era.publish {
-        lint_publish_dir(images, spec, &rows, offsite, era.wechat, &mut sink);
+        lint_publish_dir(images, layout, spec, &rows, offsite, era.wechat, &mut sink);
     } else {
-        lint_flat_rows(&rows, era, spec, kind, &mut sink);
+        lint_flat_rows(&rows, era, layout, spec, kind, &mut sink);
     }
 
     let files: Vec<String> = fs::read_dir(images)
@@ -894,7 +903,7 @@ fn lint_images(
         })
         .unwrap_or_default();
     if !era.publish {
-        lint_flat_covers(&files, era, kind, offsite, &mut sink);
+        lint_flat_covers(&files, era, layout, kind, offsite, &mut sink);
     }
     let mut unlisted: Vec<&String> = files
         .iter()
@@ -915,6 +924,7 @@ fn lint_images(
 fn lint_flat_rows(
     rows: &[(&str, &str)],
     era: Era,
+    layout: &CardRules,
     spec: Option<&card::Spec>,
     kind: Kind,
     sink: &mut Sink,
@@ -922,10 +932,10 @@ fn lint_flat_rows(
     // Right after the cover come the 省流卡, then the 速览聚合图; a 速览专帖
     // has only the latter.
     let mut lead: Vec<(&str, &str)> = Vec::new();
-    if era.new_format && kind == Kind::Main {
+    if era.new_format && layout.tldr && kind == Kind::Main {
         lead.push(("00-tldr.", "省流卡 00-tldr.png"));
     }
-    if era.roundup {
+    if era.roundup && layout.roundup {
         lead.push(("00-roundup.", "速览聚合图 00-roundup.png"));
     }
     for (k, (stem, what)) in lead.iter().enumerate() {
@@ -987,15 +997,21 @@ fn lint_flat_rows(
 fn lint_flat_covers(
     files: &[String],
     era: Era,
+    layout: &CardRules,
     kind: Kind,
     offsite: &BTreeSet<String>,
     sink: &mut Sink,
 ) {
+    let cover = layout.cover == Cover::Picked;
     for (stem, what, required) in [
-        ("00-cover.", "3:4 封面", true),
-        ("00-cover-wide.", "2.35:1 横版封面", true),
-        ("00-tldr.", "省流卡", era.new_format && kind == Kind::Main),
-        ("00-roundup.", "速览聚合图", era.roundup),
+        ("00-cover.", "3:4 封面", cover),
+        ("00-cover-wide.", "2.35:1 横版封面", cover),
+        (
+            "00-tldr.",
+            "省流卡",
+            era.new_format && layout.tldr && kind == Kind::Main,
+        ),
+        ("00-roundup.", "速览聚合图", era.roundup && layout.roundup),
     ] {
         let remote = issue_rel("images", stem);
         if required
@@ -1022,6 +1038,7 @@ fn upload_number(name: &str) -> Option<u32> {
 /// `publish/NN-….png`. Files that offsite.tsv vouches for count as present.
 fn lint_publish_dir(
     images: &Path,
+    layout: &CardRules,
     spec: Option<&card::Spec>,
     rows: &[(&str, &str)],
     offsite: &BTreeSet<String>,
@@ -1044,8 +1061,12 @@ fn lint_publish_dir(
             .filter(|n| !n.contains('/'))
             .map(str::to_string),
     );
-    let is_cover = |n: &str| n.to_lowercase().starts_with("00-cover");
-    let covers: &[(&str, &str)] = if wechat {
+    // Without a cover in the layout, a `00-cover*` is just a stray file.
+    let picked = layout.cover == Cover::Picked;
+    let is_cover = |n: &str| picked && n.to_lowercase().starts_with("00-cover");
+    let covers: &[(&str, &str)] = if !picked {
+        &[]
+    } else if wechat {
         &[
             ("00-cover.", "3:4 封面"),
             ("00-cover-wide.", "2.35:1 横版封面"),
@@ -1061,7 +1082,7 @@ fn lint_publish_dir(
             );
         }
     }
-    if !wechat {
+    if picked && !wechat {
         for f in present
             .iter()
             .filter(|f| f.to_lowercase().starts_with("00-cover-wide."))
@@ -1173,6 +1194,7 @@ fn lint_cards(
     images: &Path,
     body_lines: &[String],
     era: Era,
+    layout: &CardRules,
     spec: Option<&card::Spec>,
     offsite: &BTreeSet<String>,
     out: &mut Vec<Finding>,
@@ -1180,9 +1202,9 @@ fn lint_cards(
     let path = images.join(card::SPEC_FILE);
     let mut sink = Sink { path: &path, out };
     let Some(spec) = spec else {
-        if era.roundup {
+        if era.roundup && layout.roundup {
             sink.error(None, "缺少 images/cards.toml：速览聚合图由它渲染");
-        } else if era.new_format {
+        } else if era.new_format && layout.tldr {
             sink.warn(None, "缺少 images/cards.toml：省流卡文字无法与正文自动比对");
         }
         return;
@@ -1193,13 +1215,14 @@ fn lint_cards(
     for msg in spec.structure_warnings() {
         sink.warn(None, msg);
     }
-    if era.roundup && spec.roundup.is_empty() {
+    if era.roundup && layout.roundup && spec.roundup.is_empty() {
         sink.error(None, "缺少 [[roundup]]：2026-10-04 起每期都有速览聚合图");
     }
-    if era.bark && spec.kind == Kind::Main && spec.bark.is_empty() {
+    let wants = |card| spec.kind == Kind::Main && layout.post_cards.contains(&card);
+    if era.bark && wants(PostCard::Bark) && spec.bark.is_empty() {
         sink.error(None, "缺少 [[bark]]：1027 期起每个主帖一张吠点卡");
     }
-    if era.event && spec.kind == Kind::Main && spec.event.is_empty() {
+    if era.event && wants(PostCard::Event) && spec.event.is_empty() {
         sink.error(None, "缺少 [[event]]：1028 期起每个主帖一张事件卡");
     }
     for msg in card_text_errors(&spec.quoted_texts(), body_lines) {
@@ -1916,7 +1939,14 @@ mod tests {
     fn publish_findings(images: &Path, spec: Option<&card::Spec>, offsite: &[&str]) -> String {
         let offsite: BTreeSet<String> = offsite.iter().map(|s| s.to_string()).collect();
         let mut out = Vec::new();
-        lint_images(images, PUBLISH_ERA, spec, &offsite, &mut out);
+        lint_images(
+            images,
+            PUBLISH_ERA,
+            &CardRules::default(),
+            spec,
+            &offsite,
+            &mut out,
+        );
         let text = (out.iter())
             .map(|f| {
                 let tag = if f.level == Level::Error {
@@ -2007,7 +2037,14 @@ mod tests {
         };
         let run = |d: &Path| {
             let mut out = Vec::new();
-            lint_images(d, era, None, &BTreeSet::new(), &mut out);
+            lint_images(
+                d,
+                era,
+                &CardRules::default(),
+                None,
+                &BTreeSet::new(),
+                &mut out,
+            );
             out.iter()
                 .map(|f| f.to_string())
                 .collect::<Vec<_>>()
@@ -2146,7 +2183,14 @@ mod tests {
         let mut era = PUBLISH_ERA;
         era.publish = false;
         let mut out = Vec::new();
-        lint_images(&images, era, None, &BTreeSet::new(), &mut out);
+        lint_images(
+            &images,
+            era,
+            &CardRules::default(),
+            None,
+            &BTreeSet::new(),
+            &mut out,
+        );
         let msgs: Vec<&str> = out.iter().map(|f| f.msg.as_str()).collect();
         // The covers are not in the table, so they are the only unlisted files.
         assert_eq!(
@@ -2182,7 +2226,14 @@ mod tests {
         let mut era = PUBLISH_ERA;
         era.publish = false;
         let mut out = Vec::new();
-        lint_images(&images, era, None, &BTreeSet::new(), &mut out);
+        lint_images(
+            &images,
+            era,
+            &CardRules::default(),
+            None,
+            &BTreeSet::new(),
+            &mut out,
+        );
         // Missing covers etc. are expected here; only path findings matter.
         let msgs: Vec<&str> = out
             .iter()
@@ -2259,5 +2310,27 @@ mod tests {
                 .iter()
                 .any(|(l, m)| *l == Level::Error && m.contains("超过上限 5"))
         );
+    }
+
+    #[test]
+    fn publish_dir_without_a_cover_layout() {
+        let rows = ["publish/01-roundup.png | 速览", "publish/02-moe.png | 一"];
+        let d = publish_images("nocover", &["01-roundup.png", "02-moe.png"], &[], &rows);
+        let layout = CardRules {
+            cover: Cover::None,
+            ..CardRules::default()
+        };
+        let run = || {
+            let mut out = Vec::new();
+            lint_images(&d, PUBLISH_ERA, &layout, None, &BTreeSet::new(), &mut out);
+            out.iter()
+                .map(|f| f.msg.clone())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert_eq!(run(), "");
+        // A stray cover is just a file the table does not list.
+        fs::write(d.join("publish").join("00-cover.png"), b"x").unwrap();
+        assert!(run().contains("images/publish/00-cover.png 不在配图说明"));
     }
 }

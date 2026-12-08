@@ -62,7 +62,40 @@ OPENLIST_ROOT = "/ai4edu-radar"
 | `numbers_in_fact_check` | true | 正文数字应在 `sources/fact-check.md` 出现（警告） |
 | `visual_review_record` | true | 事实清单须记“视觉复核”（警告） |
 
-  AI-Barking 按期次日期分段的历史规则（2026-10-02 新格式、1029 起 `images/publish/` 等）仍在代码里，按期号生效；新仓库的期号都晚于这些日期，自然套用现行规则。配图与卡片的要求（哪类帖子要哪些卡）随第 3 阶段的卡种配置抽出。
+  AI-Barking 按期次日期分段的历史规则（2026-10-02 新格式、1029 起 `images/publish/` 等）仍在代码里，按期号生效；新仓库的期号都晚于这些日期，自然套用现行规则。配图与卡片的要求（哪类帖子要哪些卡）由下面的 `[cards]` 决定。
+
+- **`[cards]`**（卡种与版式；`barking card`、`lint`、`status`、`review --visual` 都按它推出应有的图；默认值就是 AI-Barking 的版式，只写不同的键）：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `cover` | `"picked"` | `picked`：主帖封面生图后放进来，速览专帖由模板渲染；`none`：没有封面，`publish/` 里的 `00-cover*` 按未知文件处理 |
+| `tldr` | true | 省流卡 |
+| `roundup` | true | 速览聚合图 |
+| `roundup_min` / `roundup_max` | 按期号（5，1116 起 7）/ 10 | 速览条数；写了 `roundup_min`（大于 0）后空速览也报错 |
+| `post_cards` | `["event", "bark"]` | 每个主帖的卡片及其上传顺序；`[]` 为都不做 |
+| `annot_post` | `"main"` | `[[annot]] post` 数的是主帖（`main`）还是速览条目（`roundup`，一条新闻一页，页内须有 `title`、`source`，`date` 不可为空） |
+| `entry_pages` | 不限 | 每条速览要几张截图页 `[最少, 最多]`，只用于 `annot_post = "roundup"` |
+| `gloss_only` | false | 允许 note 只有 `gloss`（不写 `quote`、`rects`，不画高亮与编号）；打开后 `gloss` 不可为空 |
+| `theme` | 无 | 模板目录下的 CSS 文件，填进各卡片模板的 `{{THEME}}` |
+| `roundup_item` | 内置行 | 模板目录下一条速览行的 HTML，占位符 `{{TONE}}`（1–4 循环）、`{{NN}}`、`{{TAG}}`、`{{TEXT}}` |
+
+  速览模板另有 `{{COUNT}}`；`annot_post = "roundup"` 时批注图模板另有 `{{TONE}}`、`{{CATEGORY}}`（该条的 tag）、`{{INDEX}}`（`NEWS 02`，两页时 `NEWS 02 · 1/2`）。互相矛盾的组合（如 `annot_post = "roundup"` 同时有 `post_cards`）加载时报错。版式里没有的卡种，cards.toml 里写了条目也报错。输出尺寸（1080×1440）与起始序号（01）两个现有仓库一致，没有做成键。
+
+  AI4Edu Radar 的版式：
+
+```toml
+[cards]
+cover = "none"
+tldr = false
+post_cards = []
+annot_post = "roundup"
+roundup_min = 1
+roundup_max = 7
+entry_pages = [1, 2]
+gloss_only = true
+theme = "cards/radar.css"
+roundup_item = "cards/roundup-item.html"
+```
 
 ## 1. `publish-check`（模块 `publish.rs`，与 `stage` 同一文件）
 

@@ -11,6 +11,10 @@
 
 工具：Chrome 无头模式渲染（荧光笔依赖 CSS 正片叠底；Typst 0.15 尚无混合模式，见 typst/typst#8815），Tesseract 定位关键句，ffmpeg 放大底图。安装命令按主机不同（Windows 用 Scoop，Linux 用 apt），见 `docs/workflow/hosts.md`。找不到 Chrome 时用环境变量 `BARKING_CHROME` 指定。
 
+## 版式配置
+
+本文写的是 AI-Barking 的版式，即 `barking.toml` 没有 `[cards]` 节时的默认值。别的内容仓库用 `[cards]` 改卡种与版式（有无封面、省流卡、速览图，每个主帖做哪些卡，`[[annot]] post` 数主帖还是速览条目，能否只写译注，主题 CSS 与速览行模板），键名与占位符见 `tools/barking/DESIGN.md` §0。模板取自期次所在仓库的 `[templates] dir`。
+
 ## 步骤
 
 1. 每张要批注的截图另存一份底图 `images/<名>-raw.png`（不带序号；1028 及以前是 `images/NN-name-raw.png`；原始裁切，像素不改；从取证截图裁切或上下拼接用 `barking shot <期次目录> <组前缀> cropbox|stack`，动作自动记入 `sources/<组前缀>-shots-log.jsonl`）。底图宽度尽量窄（页面 CSS 宽约 700 px 以内），否则缩进 1080 宽的卡片后英文太小；高度则放宽：2026-10-03 起图上不再占地方放吠点，底图在两三条译注时可截到约 600 CSS px 高（版面自动按高度缩放，被压得过小会报错）。除关键段落外，把标题、前后文、图表的标题与图例、卡片边框、页面配色等背景留全，让读者看出这是哪一页、哪一块，不要只掐一两行。取证按 2 倍像素比截图，读者放大后仍清晰。

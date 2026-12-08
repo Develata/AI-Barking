@@ -43,6 +43,110 @@ struct FileConfig {
     /// Editorial rules of `barking lint` (never overridden by env or `.env`).
     #[serde(default)]
     lint: LintRules,
+    /// Which cards `barking card` makes (never overridden by env or `.env`).
+    #[serde(default)]
+    cards: CardRules,
+}
+
+/// `[cards]`: which images an issue is made of and how `barking card` fills
+/// them. Every field defaults to AI-Barking's layout. The dated history
+/// (flat `images/` before 1029, the wide cover through 1204) stays in
+/// `card.rs` and applies by issue number on top of this.
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CardRules {
+    pub cover: Cover,
+    /// 省流卡.
+    pub tldr: bool,
+    /// 速览聚合图.
+    pub roundup: bool,
+    /// 速览 entry bounds; without `roundup_min` the floor follows the issue's
+    /// date (AI-Barking: 5, then 7).
+    pub roundup_min: Option<usize>,
+    pub roundup_max: usize,
+    /// The cards of each main post, in upload order.
+    pub post_cards: Vec<PostCard>,
+    /// What `[[annot]] post` counts.
+    pub annot_post: AnnotPost,
+    /// Screenshots each 速览 entry needs, `[min, max]`
+    /// (`annot_post = "roundup"` only).
+    pub entry_pages: Option<[usize; 2]>,
+    /// Whether a note may have neither `quote` nor `rects` (nothing is
+    /// highlighted for it).
+    pub gloss_only: bool,
+    /// CSS inserted at `{{THEME}}` in the card templates, relative to the
+    /// template directory; empty for none.
+    pub theme: String,
+    /// Markup of one 速览 row, relative to the template directory; empty for
+    /// the built-in AI-Barking row.
+    pub roundup_item: String,
+}
+
+impl Default for CardRules {
+    fn default() -> Self {
+        CardRules {
+            cover: Cover::Picked,
+            tldr: true,
+            roundup: true,
+            roundup_min: None,
+            roundup_max: crate::card::ROUNDUP_MAX,
+            post_cards: vec![PostCard::Event, PostCard::Bark],
+            annot_post: AnnotPost::Main,
+            entry_pages: None,
+            gloss_only: false,
+            theme: String::new(),
+            roundup_item: String::new(),
+        }
+    }
+}
+
+impl CardRules {
+    /// Combinations that have no meaning, which a silent default would hide.
+    fn check(&self) -> Result<(), &'static str> {
+        let dup =
+            (self.post_cards.iter().enumerate()).any(|(i, c)| self.post_cards[..i].contains(c));
+        let by_entry = self.annot_post == AnnotPost::Roundup;
+        if dup {
+            Err("post_cards 里有重复的卡种")
+        } else if !self.roundup && !self.post_cards.is_empty() {
+            Err("roundup = false 时 post_cards 须为 []（事件卡、吠点卡的小标题取自速览）")
+        } else if by_entry && !(self.roundup && self.post_cards.is_empty()) {
+            Err("annot_post = \"roundup\" 需要 roundup = true 且 post_cards = []")
+        } else if self.entry_pages.is_some() && !by_entry {
+            Err("entry_pages 只用于 annot_post = \"roundup\"")
+        } else if self.entry_pages.is_some_and(|[lo, hi]| lo > hi) {
+            Err("entry_pages 写 [最少, 最多]")
+        } else if self.roundup_min.is_some_and(|m| m > self.roundup_max) {
+            Err("roundup_min 大于 roundup_max")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Cover {
+    /// A main post's cover is generated and copied in; a 速览专帖 renders it
+    /// from the template.
+    Picked,
+    None,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PostCard {
+    Event,
+    Bark,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AnnotPost {
+    /// The main post (省流卡 order).
+    Main,
+    /// The 速览 entry: one screenshot page per news item, no main posts.
+    Roundup,
 }
 
 /// `[lint]`: the publish-text rules. Every field defaults to AI-Barking's
@@ -139,6 +243,7 @@ pub struct Config {
     machine: BTreeMap<String, String>,
     dotenv: HashMap<String, String>,
     lint: LintRules,
+    cards: CardRules,
 }
 
 impl Config {
@@ -165,12 +270,16 @@ impl Config {
         }
         let templates =
             root.join(nonempty(file.templates.dir).unwrap_or_else(|| DEFAULT_TEMPLATES.into()));
+        file.cards
+            .check()
+            .map_err(|e| format!("{}: [cards] {e}", path.display()))?;
         Ok(Config {
             name,
             prefix,
             templates,
             machine: file.machine,
             lint: file.lint,
+            cards: file.cards,
             dotenv: parse_dotenv(&fs::read_to_string(root.join(".env")).unwrap_or_default()),
         })
     }
@@ -178,6 +287,11 @@ impl Config {
     /// `[lint]` rules (defaults: AI-Barking's).
     pub fn lint(&self) -> &LintRules {
         &self.lint
+    }
+
+    /// `[cards]` layout (default: AI-Barking's).
+    pub fn cards(&self) -> &CardRules {
+        &self.cards
     }
 
     /// Program name, for help text and temporary directories.
@@ -395,6 +509,54 @@ mod tests {
         assert_eq!(c.lint().slogan, crate::lint::SLOGAN);
         let _ = fs::remove_dir_all(&none);
         let _ = fs::remove_dir_all(&some);
+    }
+
+    #[test]
+    fn card_rules_default_and_partial_override() {
+        let none = repo("cards-none", None, None);
+        let c = Config::load(&none).unwrap();
+        assert_eq!(c.cards(), &CardRules::default());
+        assert_eq!(c.cards().post_cards, [PostCard::Event, PostCard::Bark]);
+        let some = repo(
+            "cards-some",
+            Some("[cards]\ncover = \"none\"\npost_cards = [\"bark\"]\nroundup_min = 1\n"),
+            None,
+        );
+        let c = Config::load(&some).unwrap();
+        assert_eq!(c.cards().cover, Cover::None);
+        assert_eq!(c.cards().post_cards, [PostCard::Bark]);
+        assert_eq!(c.cards().roundup_min, Some(1));
+        assert!(c.cards().tldr && c.cards().roundup && !c.cards().gloss_only);
+        assert_eq!(c.cards().roundup_max, 10);
+        assert_eq!(c.cards().annot_post, AnnotPost::Main);
+        let _ = fs::remove_dir_all(&none);
+        let _ = fs::remove_dir_all(&some);
+    }
+
+    #[test]
+    fn card_rules_reject_typos_and_contradictions() {
+        for (i, bad) in [
+            "cover = \"auto\"",
+            "tdlr = false",
+            "post_cards = [\"event\", \"event\"]",
+            "post_cards = [\"story\"]",
+            "roundup = false",
+            "annot_post = \"roundup\"",
+            "entry_pages = [1, 2]",
+            "annot_post = \"roundup\"\npost_cards = []\nentry_pages = [2, 1]",
+            "roundup_min = 11",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let d = repo(
+                &format!("cards-bad{i}"),
+                Some(&format!("[cards]\n{bad}\n")),
+                None,
+            );
+            assert!(Config::load(&d).is_err(), "{bad}");
+            let _ = fs::remove_dir_all(&d);
+        }
     }
 
     #[test]

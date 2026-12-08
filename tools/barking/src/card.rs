@@ -1,7 +1,8 @@
 //! `barking card`: render one issue's 省流卡, 速览聚合图, 事件卡, 吠点卡 and annotated
 //! screenshots (plus the template covers of a 速览专帖) from
 //! `images/cards.toml`, filling the HTML templates in `templates/cards/` and
-//! screenshotting them with headless Chrome.
+//! screenshotting them with headless Chrome. Which of these a repository makes
+//! is `[cards]` in its `barking.toml` ([`crate::config::CardRules`]).
 //!
 //! Highlights come from Tesseract word boxes found by matching the quoted
 //! sentence. A missing, ambiguous, partial-word or low-confidence match is an
@@ -50,22 +51,25 @@ use std::io;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// Read at run time from the repository's template directory ([`tpl`]).
+use crate::config::{AnnotPost, CardRules, Config, Cover, PostCard};
+
+/// Read at run time from the repository's template directory ([`Spec::template`]).
 const TLDR_TEMPLATE: &str = "cards/tldr.html";
-/// Read at run time from the repository's template directory ([`tpl`]).
+/// Read at run time from the repository's template directory ([`Spec::template`]).
 const ANNOT_TEMPLATE: &str = "cards/annot.html";
-/// Read at run time from the repository's template directory ([`tpl`]).
+/// Read at run time from the repository's template directory ([`Spec::template`]).
 const ROUNDUP_TEMPLATE: &str = "cards/roundup.html";
-/// Read at run time from the repository's template directory ([`tpl`]).
+/// Read at run time from the repository's template directory ([`Spec::template`]).
 const COVER_TEMPLATE: &str = "cards/cover.html";
-/// Read at run time from the repository's template directory ([`tpl`]).
+/// Read at run time from the repository's template directory ([`Spec::template`]).
 const BARK_TEMPLATE: &str = "cards/bark.html";
-/// Read at run time from the repository's template directory ([`tpl`]).
+/// Read at run time from the repository's template directory ([`Spec::template`]).
 const EVENT_TEMPLATE: &str = "cards/event.html";
 pub const SPEC_FILE: &str = "cards.toml";
 /// Issues dated on or after this `YYMM_MMDD` put the images to upload in
@@ -168,6 +172,13 @@ pub struct Spec {
     /// the wide cover.
     #[serde(skip)]
     pub single_cover: bool,
+    /// `[cards]` of the issue's repository ([`load_spec`] sets it).
+    #[serde(skip)]
+    pub layout: CardRules,
+    /// That repository's configuration, for its templates; `None` (a Spec
+    /// parsed straight from text) means the current directory's.
+    #[serde(skip)]
+    config: Option<Arc<Config>>,
 }
 
 /// An 事件卡 (from 2026-10-29): one main post's fact paragraphs, so a reader
@@ -225,8 +236,8 @@ pub struct Annot {
     /// short English name without number or extension (`carbon-rollout`); the
     /// tool numbers it and writes `images/publish/NN-<out>.png`.
     pub out: String,
-    /// 2026-10-29 on: the main post (1-based, in 省流卡 order) the screenshot
-    /// belongs to, which fixes its place in the upload order. Not part of the
+    /// 2026-10-29 on: the main post (1-based, in 省流卡 order; the 速览 entry
+    /// with `[cards] annot_post = "roundup"`) the screenshot belongs to, which fixes its place in the upload order. Not part of the
     /// fingerprint: it only moves the file.
     #[serde(default, skip_serializing)]
     pub post: Option<usize>,
@@ -296,6 +307,69 @@ impl Spec {
         self.names_where(|j| matches!(j, Job::Event(_)))
     }
 
+    /// The main posts' tags: the 省流卡 items, or in a layout without a 省流卡
+    /// the main 速览 entries. [`Spec::post_source`] names which, for messages.
+    fn post_tags(&self) -> Vec<&str> {
+        if self.layout.tldr {
+            self.tldr.iter().map(|t| t.tag.as_str()).collect()
+        } else {
+            self.main_entries().map(|r| r.tag.as_str()).collect()
+        }
+    }
+
+    fn post_source(&self) -> &'static str {
+        if self.layout.tldr {
+            "省流卡 [[tldr]]"
+        } else {
+            "速览主帖条目"
+        }
+    }
+
+    fn has_card(&self, card: PostCard) -> bool {
+        self.layout.post_cards.contains(&card)
+    }
+
+    /// A template of this issue's repository.
+    fn template(&self, rel: &str) -> Result<String, String> {
+        match &self.config {
+            Some(c) => c.template(rel),
+            None => crate::config::current()?.template(rel),
+        }
+    }
+
+    /// The `[cards]` file at `rel`, or nothing when the key is empty.
+    fn optional_template(&self, rel: &str) -> Result<String, String> {
+        if rel.is_empty() {
+            Ok(String::new())
+        } else {
+            self.template(rel)
+        }
+    }
+
+    /// A page template with `{{THEME}}` filled (empty without a theme).
+    fn page(&self, rel: &str) -> Result<String, String> {
+        Ok(self
+            .template(rel)?
+            .replace("{{THEME}}", &self.optional_template(&self.layout.theme)?))
+    }
+
+    /// With `annot_post = "roundup"`, what a screenshot page says about its
+    /// news item: its tag, `NEWS 02` (`· 1/2` when the item has two pages) and
+    /// the item's colour 1–4.
+    fn story_label(&self, page: &Annot) -> Option<(&str, String, usize)> {
+        let post = page.post?;
+        let story = self.roundup.get(post.checked_sub(1)?)?;
+        let peers = || self.annot.iter().filter(|a| a.post == page.post);
+        let total = peers().count();
+        let position = peers().position(|a| a.out == page.out)? + 1;
+        let index = if total == 1 {
+            format!("NEWS {post:02}")
+        } else {
+            format!("NEWS {post:02} · {position}/{total}")
+        };
+        Some((story.tag.as_str(), index, (post - 1) % MAX_NOTES + 1))
+    }
+
     /// An 事件卡's heading: the main 速览 entry with its tag.
     fn event_heading(&self, e: &EventCard) -> Option<&str> {
         self.main_entries()
@@ -345,21 +419,27 @@ impl Spec {
                 errs.push("速览专帖没有主帖，[[roundup]] 不应写 main = true".into());
             }
         }
+        errs.extend(self.absent_card_errors());
         errs.extend(self.event_errors());
         errs.extend(self.bark_errors());
         errs.extend(self.annot_errors());
-        if self.roundup.is_empty() {
-            return errs;
-        }
         let n = self.roundup.len();
-        let min = if self.roundup_min == 0 {
+        let dated = if self.roundup_min == 0 {
             ROUNDUP_MIN_OLD
         } else {
             self.roundup_min
         };
-        if !(min..=ROUNDUP_MAX).contains(&n) {
+        let min = self.layout.roundup_min.unwrap_or(dated);
+        let max = self.layout.roundup_max;
+        // An empty list is an error only where the repository set a floor;
+        // lint reports AI-Barking's missing [[roundup]] by date.
+        let floor = self.layout.roundup && self.layout.roundup_min.is_some_and(|m| m > 0);
+        if n == 0 && !floor {
+            return errs;
+        }
+        if !(min..=max).contains(&n) {
             errs.push(format!(
-                "速览共 {n} 条，应为 {min}–{ROUNDUP_MAX} 条（主帖条目也算）"
+                "速览共 {n} 条，应为 {min}–{max} 条（主帖条目也算）"
             ));
         }
         // Main-post entries come first, in the main post's order.
@@ -367,7 +447,7 @@ impl Spec {
         if self.main_entries().count() != lead {
             errs.push("main = true 的主帖条目须连续排在 [[roundup]] 最前".into());
         }
-        if self.kind == Kind::Main {
+        if self.kind == Kind::Main && self.layout.tldr {
             let main_tags: Vec<&str> = self.main_entries().map(|r| r.tag.as_str()).collect();
             let tldr_tags: Vec<&str> = self.tldr.iter().map(|t| t.tag.as_str()).collect();
             if main_tags != tldr_tags {
@@ -395,6 +475,27 @@ impl Spec {
         errs
     }
 
+    /// Entries for a card this repository's layout does not make.
+    fn absent_card_errors(&self) -> Vec<String> {
+        let l = &self.layout;
+        [
+            (l.tldr, self.tldr.len(), "[[tldr]]"),
+            (l.roundup, self.roundup.len(), "[[roundup]]"),
+            (
+                self.has_card(PostCard::Event),
+                self.event.len(),
+                "[[event]]",
+            ),
+            (self.has_card(PostCard::Bark), self.bark.len(), "[[bark]]"),
+        ]
+        .into_iter()
+        .filter(|&(made, n, _)| !made && n > 0)
+        .map(|(_, _, what)| {
+            format!("本仓库的版式（barking.toml [cards]）不做 {what} 对应的卡片，删掉这些条目")
+        })
+        .collect()
+    }
+
     /// The [[annot]] rules about `out` and `post`, which decide the upload
     /// order (2026-10-29 on); older cards.toml files do not use `post`.
     fn annot_errors(&self) -> Vec<String> {
@@ -408,14 +509,31 @@ impl Spec {
             }
             return errs;
         }
-        let posts = self.tldr.len();
+        let posts = self.post_tags().len();
+        let by_entry = self.layout.annot_post == AnnotPost::Roundup;
+        let entries = self.roundup.len();
         let mut seen: Vec<String> = Vec::new();
         for a in &self.annot {
             let at = |e: &str| format!("批注图「{}」：{e}", a.out);
             match (self.kind, a.post) {
+                (_, p) if by_entry => {
+                    if p.is_none_or(|p| p == 0 || p > entries) {
+                        errs.push(at(&format!(
+                            "post 须对应一条速览（本期 {entries} 条，从 1 起）"
+                        )));
+                    }
+                    if a.title.trim().is_empty() || a.source.trim().is_empty() {
+                        errs.push(at("title 和 source 不能为空"));
+                    }
+                }
                 (Kind::Main, None) => errs.push(at("缺少 post（它属于第几个主帖，1 起）")),
                 (Kind::Main, Some(p)) if p == 0 || p > posts => errs.push(at(&format!(
-                    "post = {p} 越界：本期有 {posts} 个主帖（[[tldr]]），post 从 1 起"
+                    "post = {p} 越界：本期有 {posts} 个主帖（{}），post 从 1 起",
+                    if self.layout.tldr {
+                        "[[tldr]]"
+                    } else {
+                        "速览主帖条目"
+                    }
                 ))),
                 (Kind::Roundup, Some(_)) => errs.push(at("速览专帖没有主帖，不写 post")),
                 _ => {}
@@ -427,22 +545,29 @@ impl Spec {
             }
             seen.push(low);
         }
+        if let Some([lo, hi]) = self.layout.entry_pages {
+            for i in 1..=entries {
+                let n = self.annot.iter().filter(|a| a.post == Some(i)).count();
+                if !(lo..=hi).contains(&n) {
+                    errs.push(format!("第 {i} 条速览需要 {lo}–{hi} 张截图页，实际 {n} 张"));
+                }
+            }
+        }
         errs
     }
 
     /// What is worth a look but not an error: a main post without a
     /// screenshot to back it up.
     pub fn structure_warnings(&self) -> Vec<String> {
-        if !self.publish || self.kind != Kind::Main {
+        if !self.publish || self.kind != Kind::Main || self.layout.annot_post != AnnotPost::Main {
             return Vec::new();
         }
-        (self.tldr.iter().enumerate())
+        (self.post_tags().into_iter().enumerate())
             .filter(|(i, _)| self.annot.iter().all(|a| a.post != Some(i + 1)))
-            .map(|(i, t)| {
+            .map(|(i, tag)| {
                 format!(
-                    "第 {} 个主帖「{}」没有批注图（[[annot]] 的 post = {}）",
+                    "第 {} 个主帖「{tag}」没有批注图（[[annot]] 的 post = {}）",
                     i + 1,
-                    t.tag,
                     i + 1
                 )
             })
@@ -461,10 +586,11 @@ impl Spec {
             return errs;
         }
         let event_tags: Vec<&str> = self.event.iter().map(|e| e.tag.as_str()).collect();
-        let tldr_tags: Vec<&str> = self.tldr.iter().map(|t| t.tag.as_str()).collect();
-        if event_tags != tldr_tags {
+        let posts = self.post_tags();
+        if event_tags != posts {
             errs.push(format!(
-                "事件卡 [[event]] 的 tag {event_tags:?} 须与省流卡 [[tldr]] 的 tag {tldr_tags:?} 一一对应、顺序相同"
+                "事件卡 [[event]] 的 tag {event_tags:?} 须与{} 的 tag {posts:?} 一一对应、顺序相同",
+                self.post_source()
             ));
         }
         if self.event.len() > EVENT_OUTS.len() {
@@ -503,10 +629,11 @@ impl Spec {
             return errs;
         }
         let bark_tags: Vec<&str> = self.bark.iter().map(|b| b.tag.as_str()).collect();
-        let tldr_tags: Vec<&str> = self.tldr.iter().map(|t| t.tag.as_str()).collect();
-        if bark_tags != tldr_tags {
+        let posts = self.post_tags();
+        if bark_tags != posts {
             errs.push(format!(
-                "吠点卡 [[bark]] 的 tag {bark_tags:?} 须与省流卡 [[tldr]] 的 tag {tldr_tags:?} 一一对应、顺序相同"
+                "吠点卡 [[bark]] 的 tag {bark_tags:?} 须与{} 的 tag {posts:?} 一一对应、顺序相同",
+                self.post_source()
             ));
         }
         if self.bark.len() > BARK_OUTS.len() {
@@ -575,24 +702,29 @@ impl Spec {
 
     fn flat_items(&self) -> Vec<(String, Job<'_>)> {
         let mut jobs = Vec::new();
-        if self.kind == Kind::Roundup {
+        if self.kind == Kind::Roundup && self.layout.cover == Cover::Picked {
             jobs.push((COVER_OUT.to_string(), Job::Cover(CARD_SIZE)));
             jobs.push((COVER_WIDE_OUT.to_string(), Job::Cover(WIDE_SIZE)));
         }
-        if !self.tldr.is_empty() {
+        if self.layout.tldr && !self.tldr.is_empty() {
             jobs.push((TLDR_OUT.to_string(), Job::Tldr));
         }
-        if !self.roundup.is_empty() {
+        if self.layout.roundup && !self.roundup.is_empty() {
             jobs.push((ROUNDUP_OUT.to_string(), Job::Roundup));
         }
-        // Upload order: each main post's 事件卡, then its 吠点卡.
+        // Upload order: each main post's cards in the layout's order.
         let (events, barks) = (self.event_count(), self.bark_count());
         for i in 0..events.max(barks) {
-            if i < events {
-                jobs.push((EVENT_OUTS[i].to_string(), Job::Event(i)));
-            }
-            if i < barks {
-                jobs.push((BARK_OUTS[i].to_string(), Job::Bark(i)));
+            for card in &self.layout.post_cards {
+                match card {
+                    PostCard::Event if i < events => {
+                        jobs.push((EVENT_OUTS[i].to_string(), Job::Event(i)));
+                    }
+                    PostCard::Bark if i < barks => {
+                        jobs.push((BARK_OUTS[i].to_string(), Job::Bark(i)));
+                    }
+                    _ => {}
+                }
             }
         }
         jobs.extend((self.annot.iter()).map(|a| (a.out.clone(), Job::Annot(a))));
@@ -606,31 +738,43 @@ impl Spec {
         } else {
             (Job::Picked, Job::Picked)
         };
-        items.push((format!("{PUBLISH_DIR}/{COVER_OUT}"), cover));
-        if !self.single_cover {
-            items.push((format!("{PUBLISH_DIR}/{COVER_WIDE_OUT}"), wide));
+        if self.layout.cover == Cover::Picked {
+            items.push((format!("{PUBLISH_DIR}/{COVER_OUT}"), cover));
+            if !self.single_cover {
+                items.push((format!("{PUBLISH_DIR}/{COVER_WIDE_OUT}"), wide));
+            }
         }
         let mut number = 0;
         let mut name = |tail: &str| {
             number += 1;
             format!("{PUBLISH_DIR}/{number:02}-{tail}.png")
         };
-        if !self.tldr.is_empty() {
+        if self.layout.tldr && !self.tldr.is_empty() {
             items.push((name("tldr"), Job::Tldr));
         }
-        if !self.roundup.is_empty() {
+        if self.layout.roundup && !self.roundup.is_empty() {
             items.push((name("roundup"), Job::Roundup));
         }
-        // Per main post: 事件卡, 吠点卡, then its screenshots in cards.toml
-        // order. Screenshots that name no real post (an error) come last.
+        // Per main post (or per 速览 entry, `annot_post = "roundup"`): the
+        // post's cards, then its screenshots in cards.toml order. Screenshots
+        // that name no real post (an error) come last.
         let (events, barks) = (self.event_count(), self.bark_count());
+        let posts = match self.layout.annot_post {
+            AnnotPost::Main => self.post_tags().len(),
+            AnnotPost::Roundup => self.roundup.len(),
+        };
         let mut placed = vec![false; self.annot.len()];
-        for k in 0..self.tldr.len().max(events).max(barks) {
-            if k < events {
-                items.push((name(&format!("event-{}", k + 1)), Job::Event(k)));
-            }
-            if k < barks {
-                items.push((name(&format!("bark-{}", k + 1)), Job::Bark(k)));
+        for k in 0..posts.max(events).max(barks) {
+            for card in &self.layout.post_cards {
+                match card {
+                    PostCard::Event if k < events => {
+                        items.push((name(&format!("event-{}", k + 1)), Job::Event(k)));
+                    }
+                    PostCard::Bark if k < barks => {
+                        items.push((name(&format!("bark-{}", k + 1)), Job::Bark(k)));
+                    }
+                    _ => {}
+                }
             }
             for (a, done) in self.annot.iter().zip(&mut placed) {
                 if a.post == Some(k + 1) {
@@ -647,11 +791,19 @@ impl Spec {
 
     /// 事件卡 and 吠点卡 that get a file (no more than the fixed names).
     fn event_count(&self) -> usize {
-        self.event.len().min(EVENT_OUTS.len())
+        if self.has_card(PostCard::Event) {
+            self.event.len().min(EVENT_OUTS.len())
+        } else {
+            0
+        }
     }
 
     fn bark_count(&self) -> usize {
-        self.bark.len().min(BARK_OUTS.len())
+        if self.has_card(PostCard::Bark) {
+            self.bark.len().min(BARK_OUTS.len())
+        } else {
+            0
+        }
     }
 
     /// The directory under `images/` that the outputs go to.
@@ -702,16 +854,26 @@ impl Spec {
         let current: Vec<String> = (self.items().iter())
             .map(|(n, _)| leaf_name(n).to_lowercase())
             .collect();
-        let tails: Vec<String> = (self.annot.iter())
-            .map(|a| a.out.to_lowercase())
-            .chain(["tldr".to_string(), "roundup".to_string()])
-            .chain((1..=EVENT_OUTS.len()).map(|k| format!("event-{k}")))
-            .chain((1..=BARK_OUTS.len()).map(|k| format!("bark-{k}")))
-            .collect();
+        // Only card kinds the layout makes count as this tool's products:
+        // stale files are deleted, so the rest stay "unknown".
+        let mut tails: Vec<String> = self.annot.iter().map(|a| a.out.to_lowercase()).collect();
+        if self.layout.tldr {
+            tails.push("tldr".into());
+        }
+        if self.layout.roundup {
+            tails.push("roundup".into());
+        }
+        if self.has_card(PostCard::Event) {
+            tails.extend((1..=EVENT_OUTS.len()).map(|k| format!("event-{k}")));
+        }
+        if self.has_card(PostCard::Bark) {
+            tails.extend((1..=BARK_OUTS.len()).map(|k| format!("bark-{k}")));
+        }
         let (mut stale, mut unknown) = (Vec::new(), Vec::new());
         for n in names {
             let low = n.to_lowercase();
-            if low.starts_with("00-cover") || current.contains(&low) {
+            let hand_cover = self.layout.cover == Cover::Picked && low.starts_with("00-cover");
+            if hand_cover || current.contains(&low) {
                 continue;
             }
             let own = low.strip_suffix(".png").is_some_and(|t| {
@@ -753,36 +915,50 @@ impl Spec {
         let file = |p: Option<&Path>| p.and_then(|p| fs::read(p).ok()).unwrap_or_default();
         part(tool.as_bytes());
         part(&json(&(self.kind, &self.date)));
+        let template = |rel: &str| self.template(rel).unwrap_or_default();
+        part(
+            self.optional_template(&self.layout.theme)
+                .unwrap_or_default()
+                .as_bytes(),
+        );
         match job {
             Job::Picked => {}
             Job::Cover((w, h)) => {
-                part(tpl(COVER_TEMPLATE).unwrap_or_default().as_bytes());
+                part(template(COVER_TEMPLATE).as_bytes());
                 part(&json(&(w, h, &self.roundup)));
                 part(&file(avatar));
             }
             Job::Tldr => {
-                part(tpl(TLDR_TEMPLATE).unwrap_or_default().as_bytes());
+                part(template(TLDR_TEMPLATE).as_bytes());
                 part(&json(&self.tldr));
             }
             Job::Roundup => {
-                part(tpl(ROUNDUP_TEMPLATE).unwrap_or_default().as_bytes());
+                part(template(ROUNDUP_TEMPLATE).as_bytes());
                 part(&json(&self.roundup));
+                part(
+                    self.optional_template(&self.layout.roundup_item)
+                        .unwrap_or_default()
+                        .as_bytes(),
+                );
             }
             Job::Event(i) => {
                 // The index sets the colour; the heading comes from 速览.
                 let e = &self.event[*i];
-                part(tpl(EVENT_TEMPLATE).unwrap_or_default().as_bytes());
+                part(template(EVENT_TEMPLATE).as_bytes());
                 part(&json(&(i, e, self.event_heading(e))));
             }
             Job::Bark(i) => {
                 // The index sets the colour; the heading comes from 速览.
                 let b = &self.bark[*i];
-                part(tpl(BARK_TEMPLATE).unwrap_or_default().as_bytes());
+                part(template(BARK_TEMPLATE).as_bytes());
                 part(&json(&(i, b, self.bark_heading(b))));
             }
             Job::Annot(a) => {
-                part(tpl(ANNOT_TEMPLATE).unwrap_or_default().as_bytes());
+                part(template(ANNOT_TEMPLATE).as_bytes());
                 part(&json(a));
+                if self.layout.annot_post == AnnotPost::Roundup {
+                    part(&json(&self.story_label(a)));
+                }
                 part(&file(self.raw_path(a, images).as_deref()));
                 part(ocr.as_bytes());
             }
@@ -913,6 +1089,13 @@ pub fn load_spec(images: &Path) -> Result<Option<Spec>, String> {
     spec.publish = publish_era(key);
     spec.roundup_min = roundup_min_for(key);
     spec.single_cover = !wide_cover_era(key);
+    // A directory outside any repository (tests, ad-hoc checks) gets
+    // AI-Barking's layout; a broken barking.toml is an error.
+    if let Ok(root) = crate::config::find_root(images) {
+        let config = crate::config::for_dir(&root)?;
+        spec.layout = config.cards().clone();
+        spec.config = Some(config);
+    }
     Ok(Some(spec))
 }
 
@@ -1024,19 +1207,26 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
             continue;
         }
         let ocr = match job {
-            Job::Annot(a) => ocr_ids
-                .entry(a.lang.as_str())
-                .or_insert_with(|| {
-                    let id = ocr_identity(&a.lang);
-                    if id.is_none() {
-                        println!(
-                            "（认不出 Tesseract 或语言包 {}，用它的批注图不记缓存、每次重渲）",
-                            a.lang
-                        );
-                    }
-                    id
-                })
-                .as_deref(),
+            // A page whose notes are all gloss-only never runs OCR.
+            Job::Annot(a)
+                if a.note
+                    .iter()
+                    .any(|n| n.quote.is_some() || n.rects.is_some()) =>
+            {
+                ocr_ids
+                    .entry(a.lang.as_str())
+                    .or_insert_with(|| {
+                        let id = ocr_identity(&a.lang);
+                        if id.is_none() {
+                            println!(
+                                "（认不出 Tesseract 或语言包 {}，用它的批注图不记缓存、每次重渲）",
+                                a.lang
+                            );
+                        }
+                        id
+                    })
+                    .as_deref()
+            }
             _ => Some(""),
         };
         // No fingerprint, no caching: the card always renders.
@@ -1184,7 +1374,10 @@ fn check_issue(dir: &Path) -> Result<(), String> {
     } else {
         "images/（1028 及更早期次）"
     };
-    println!("版式：{layout}");
+    // The dated flat/publish split is AI-Barking's history.
+    if spec.layout == CardRules::default() {
+        println!("版式：{layout}");
+    }
     let problems = precheck(&spec, &images, &[]);
     for p in &problems {
         println!("error: {p}");
@@ -1281,6 +1474,12 @@ fn precheck(spec: &Spec, images: &Path, only: &[&str]) -> Vec<String> {
                 .into(),
         );
     }
+    // Every page of a news-per-page issue shows the date.
+    if spec.layout.annot_post == AnnotPost::Roundup
+        && spec.date.as_deref().is_some_and(|d| d.trim().is_empty())
+    {
+        errs.push("cards.toml 的 date 为空".into());
+    }
     for (name, job) in spec.jobs() {
         let Job::Annot(a) = job else { continue };
         // Base images are git-ignored and may be absent from a fresh checkout;
@@ -1296,7 +1495,8 @@ fn precheck(spec: &Spec, images: &Path, only: &[&str]) -> Vec<String> {
 }
 
 /// What is wrong with one [[annot]] short of OCR. Empty means `annot_html`
-/// can rely on: 1–4 notes, each with exactly one of quote/rects, rects inside
+/// can rely on: 1–4 notes, each with exactly one of quote/rects (or neither,
+/// where `[cards] gloss_only` allows it), rects inside
 /// the base image, underline only with quote, emph inside its gloss. Without
 /// `with_raw` the base image is not read, and rects go unchecked against it.
 fn annot_problems(spec: &Spec, a: &Annot, images: &Path, with_raw: bool) -> Vec<String> {
@@ -1311,11 +1511,22 @@ fn annot_problems(spec: &Spec, a: &Annot, images: &Path, with_raw: bool) -> Vec<
         .and_then(|raw| png_size(&raw).map_err(|e| errs.push(e)).ok());
     for (i, note) in a.note.iter().enumerate() {
         let c = i + 1;
+        let gloss_only = spec.layout.gloss_only;
+        if gloss_only && note.gloss.trim().is_empty() {
+            errs.push(format!("第 {c} 条说明不能为空"));
+        }
         match (&note.rects, &note.quote) {
             (Some(_), Some(_)) => {
                 errs.push(format!("第 {c} 条 note 的 quote 与 rects 只能二选一"));
             }
-            (None, None) => errs.push(format!("第 {c} 条 note 需要 quote 或 rects")),
+            (None, None) if !gloss_only => {
+                errs.push(format!("第 {c} 条 note 需要 quote 或 rects"));
+            }
+            (None, None) => {
+                if note.underline.is_some() {
+                    errs.push(format!("第 {c} 条 underline 需要 quote"));
+                }
+            }
             (None, Some(q)) => {
                 if tokens(q).is_empty() {
                     errs.push(format!("第 {c} 条 quote 没有可匹配的文字"));
@@ -1632,7 +1843,8 @@ fn tldr_html(spec: &Spec) -> Result<String, String> {
             esc(&t.fact)
         );
     }
-    Ok(tpl(TLDR_TEMPLATE)?
+    Ok(spec
+        .page(TLDR_TEMPLATE)?
         .replace("{{DATE}}", &esc(date))
         .replace("{{ITEMS}}", &items))
 }
@@ -1643,7 +1855,20 @@ fn roundup_html(spec: &Spec) -> Result<String, String> {
         .as_deref()
         .ok_or("cards.toml 有 [[roundup]] 但缺少 date")?;
     let mut items = String::new();
+    let row = spec.optional_template(&spec.layout.roundup_item)?;
     for (i, r) in spec.roundup.iter().enumerate() {
+        if !row.is_empty() {
+            // Values are escaped, braces included, so none can smuggle in a
+            // later placeholder.
+            let filled = row
+                .trim_end_matches('\n')
+                .replace("{{TONE}}", &(i % MAX_NOTES + 1).to_string())
+                .replace("{{NN}}", &format!("{:02}", i + 1))
+                .replace("{{TAG}}", &esc(&r.tag))
+                .replace("{{TEXT}}", &esc(&r.text));
+            let _ = writeln!(items, "{filled}");
+            continue;
+        }
         let (class, see) = if r.main {
             (" main", r#"<span class="see">详见前页</span>"#)
         } else {
@@ -1658,7 +1883,9 @@ fn roundup_html(spec: &Spec) -> Result<String, String> {
             esc(&r.text)
         );
     }
-    Ok(tpl(ROUNDUP_TEMPLATE)?
+    Ok(spec
+        .page(ROUNDUP_TEMPLATE)?
+        .replace("{{COUNT}}", &spec.roundup.len().to_string())
         .replace("{{DATE}}", &esc(date))
         .replace("{{ITEMS}}", &items))
 }
@@ -1683,7 +1910,8 @@ fn event_html(spec: &Spec, i: usize) -> Result<String, String> {
             esc(p.trim())
         );
     }
-    Ok(tpl(EVENT_TEMPLATE)?
+    Ok(spec
+        .page(EVENT_TEMPLATE)?
         .replace("{{CLASS}}", &format!("c{}", i % MAX_NOTES + 1))
         .replace("{{DATE}}", &esc(date))
         .replace("{{TAG}}", &esc(&e.tag))
@@ -1712,7 +1940,8 @@ fn bark_html(spec: &Spec, i: usize) -> Result<String, String> {
             esc(p.trim())
         );
     }
-    Ok(tpl(BARK_TEMPLATE)?
+    Ok(spec
+        .page(BARK_TEMPLATE)?
         .replace("{{CLASS}}", &format!("c{}", i % MAX_NOTES + 1))
         .replace("{{DATE}}", &esc(date))
         .replace("{{TAG}}", &esc(&b.tag))
@@ -1754,7 +1983,8 @@ fn cover_html(spec: &Spec, (w, h): (u32, u32), avatar: &str) -> Result<String, S
         .map(|t| format!("<span>{}</span>", esc(t)))
         .collect();
     let class = if w > h { "wide" } else { "tall" };
-    Ok(tpl(COVER_TEMPLATE)?
+    Ok(spec
+        .page(COVER_TEMPLATE)?
         .replace("{{CLASS}}", class)
         .replace("{{W}}", &w.to_string())
         .replace("{{H}}", &h.to_string())
@@ -1762,23 +1992,6 @@ fn cover_html(spec: &Spec, (w, h): (u32, u32), avatar: &str) -> Result<String, S
         .replace("{{COUNT}}", &spec.roundup.len().to_string())
         .replace("{{TAGS}}", &tags)
         .replace("{{AVATAR}}", &esc(avatar)))
-}
-
-/// A template's text from the current repository's template directory
-/// (`barking.toml` `[templates] dir`, default `templates/`), read once per
-/// process. The text is leaked: a handful of small files, alive until exit.
-fn tpl(rel: &'static str) -> Result<&'static str, String> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<&'static str, &'static str>>,
-    > = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    let mut map = cache.lock().map_err(|_| "模板缓存损坏".to_string())?;
-    if let Some(t) = map.get(rel) {
-        return Ok(t);
-    }
-    let text: &'static str = Box::leak(crate::config::current()?.template(rel)?.into_boxed_str());
-    map.insert(rel, text);
-    Ok(text)
 }
 
 /// The repository root: the nearest ancestor of `dir` holding `barking.toml` or EDITORIAL.md.
@@ -1820,7 +2033,8 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
                     continue;
                 }
             },
-            (None, None) => unreachable!("annot_problems requires quote or rects"),
+            // Gloss-only: nothing to highlight, no marker.
+            (None, None) => (Vec::new(), None),
         };
         hls.push(rects);
         if let (Some(u), Some(quote_words)) = (&note.underline, quote_words) {
@@ -1850,7 +2064,10 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
                 r.x, r.y, r.w, r.h
             );
         }
-        let y = rects[0].y + rects[0].h / 2;
+        let Some(first) = rects.first() else {
+            continue;
+        };
+        let y = first.y + first.h / 2;
         let _ = writeln!(
             overlays,
             r#"    <div class="mk c{c}" data-y="{y}" style="top:{y}px">{c}</div>"#
@@ -1884,7 +2101,15 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
     }
     // Every inserted value is escaped (braces included), so no value can
     // smuggle in a later placeholder.
-    Ok(tpl(ANNOT_TEMPLATE)?
+    let mut page = spec.page(ANNOT_TEMPLATE)?;
+    if spec.layout.annot_post == AnnotPost::Roundup {
+        let (tag, index, tone) = spec.story_label(a).ok_or("无法定位本页所属的新闻")?;
+        page = page
+            .replace("{{TONE}}", &tone.to_string())
+            .replace("{{CATEGORY}}", &esc(tag))
+            .replace("{{INDEX}}", &esc(&index));
+    }
+    Ok(page
         .replace("{{TITLE}}", &esc(&a.title))
         .replace("{{IMG}}", &file_url(&raw)?)
         .replace("{{W}}", &w.to_string())
@@ -4042,5 +4267,167 @@ note = []
         }
         // 1026 and 1027 are committed; without them the test proves nothing.
         assert!(seen >= 2, "found {seen} of the published issues");
+    }
+
+    /// A repository with a Radar-style `[cards]`: no cover, 省流卡, 事件卡 or
+    /// 吠点卡; one screenshot page per 速览 entry; gloss-only notes; a theme and
+    /// its own 速览 row. Returns (root, issue images directory).
+    fn radar_repo(tag: &str, spec: &str) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("barking-radar-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let images = root.join("docs").join("2612").join("1206").join("images");
+        let cards = root.join("templates").join("cards");
+        fs::create_dir_all(&images).unwrap();
+        fs::create_dir_all(&cards).unwrap();
+        let write = |p: PathBuf, t: &str| fs::write(p, t).unwrap();
+        write(
+            root.join("barking.toml"),
+            "[cards]\ncover = \"none\"\ntldr = false\npost_cards = []\n\
+             annot_post = \"roundup\"\nroundup_min = 1\nroundup_max = 7\n\
+             entry_pages = [1, 2]\ngloss_only = true\ntheme = \"cards/theme.css\"\n\
+             roundup_item = \"cards/row.html\"\n",
+        );
+        write(cards.join("theme.css"), ":root { --x: 1 }\n");
+        write(
+            cards.join("row.html"),
+            "  <li class=\"t{{TONE}}\">{{NN}} {{TAG}} {{TEXT}}</li>\n",
+        );
+        write(
+            cards.join("roundup.html"),
+            "<style>{{THEME}}</style>{{DATE}} {{COUNT}}\n{{ITEMS}}",
+        );
+        write(
+            cards.join("annot.html"),
+            "<style>{{THEME}}</style><body class=\"tone-{{TONE}}\">{{CATEGORY}}|{{INDEX}}|{{TITLE}}|{{SOURCE}}\n[{{OVERLAYS}}]\n{{NOTES}}",
+        );
+        write(images.join(SPEC_FILE), spec);
+        // `png_size` reads the IHDR only.
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend(800u32.to_be_bytes());
+        png.extend(600u32.to_be_bytes());
+        for name in ["a", "b", "c"] {
+            fs::write(images.join(format!("{name}-raw.png")), &png).unwrap();
+        }
+        (root, images)
+    }
+
+    fn radar_page(out: &str, post: usize, note: &str) -> String {
+        format!(
+            "[[annot]]\nout = \"{out}\"\npost = {post}\ntitle = \"T{out}\"\nsource = \"S\"\n\
+             [[annot.note]]\n{note}\n"
+        )
+    }
+
+    #[test]
+    fn radar_layout_lists_and_renders() {
+        let spec_text = format!(
+            "date = \"2026-12-06\"\n\
+             [[roundup]]\ntag = \"政策\"\ntext = \"甲<乙\"\n\
+             [[roundup]]\ntag = \"课程\"\ntext = \"丙\"\n\
+             {}{}{}",
+            radar_page("c", 2, "gloss = \"只有说明\"\nemph = \"说明\""),
+            radar_page("a", 1, "gloss = \"g\""),
+            radar_page("b", 2, "gloss = \"h\"\nrects = [[10, 20, 30, 40]]"),
+        );
+        let (root, images) = radar_repo("render", &spec_text);
+        let spec = load_spec(&images).unwrap().unwrap();
+        assert_eq!(precheck(&spec, &images, &[]), Vec::<String>::new());
+        assert!(spec.structure_warnings().is_empty());
+        assert_eq!(
+            spec.outputs(),
+            [
+                "publish/01-roundup.png",
+                "publish/02-a.png",
+                "publish/03-c.png",
+                "publish/04-b.png"
+            ]
+        );
+        // A cover or 省流卡 here is not this tool's: reported, never deleted.
+        let names = ["00-cover.png", "01-tldr.png", "02-roundup.png"].map(String::from);
+        let (stale, unknown) = spec.leftovers(&names);
+        assert_eq!(stale, ["02-roundup.png"]);
+        assert_eq!(unknown, ["00-cover.png", "01-tldr.png"]);
+
+        let work = root.join("work");
+        let html: Vec<String> = (spec.jobs().into_iter())
+            .map(|(_, job)| job_html(&spec, job, &images, &work, None).unwrap().0)
+            .collect();
+        assert_eq!(
+            html[0],
+            "<style>:root { --x: 1 }\n</style>2026-12-06 2\n\
+             \x20 <li class=\"t1\">01 政策 甲&lt;乙</li>\n\
+             \x20 <li class=\"t2\">02 课程 丙</li>\n"
+        );
+        assert!(html[1].contains("<body class=\"tone-1\">政策|NEWS 01|Ta|S\n[]\n"));
+        assert!(html[2].contains("课程|NEWS 02 · 1/2|Tc|S\n[]\n"));
+        assert!(html[2].contains("只有<em>说明</em>"));
+        assert!(html[3].contains("课程|NEWS 02 · 2/2|Tb|S\n"));
+        assert!(html[3].contains("class=\"mk c1\" data-y=\"40\""));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn radar_layout_rejects_what_it_does_not_make() {
+        let spec_text = format!(
+            "date = \"d\"\n[[tldr]]\ntag = \"x\"\nfact = \"f\"\n\
+             [[roundup]]\ntag = \"t\"\ntext = \"u\"\n\
+             [[roundup]]\ntag = \"t\"\ntext = \"v\"\n{}",
+            radar_page("a", 3, "gloss = \" \"\nunderline = \"u\""),
+        );
+        let (root, images) = radar_repo("reject", &spec_text);
+        let spec = load_spec(&images).unwrap().unwrap();
+        let all = precheck(&spec, &images, &[]).join("\n");
+        for want in [
+            "不做 [[tldr]]",
+            "post 须对应一条速览",
+            "第 1 条速览需要 1–2 张截图页，实际 0 张",
+            "第 1 条说明不能为空",
+            "underline 需要 quote",
+        ] {
+            assert!(all.contains(want), "{want}\n{all}");
+        }
+        fs::write(images.join(SPEC_FILE), "date = \"d\"\n").unwrap();
+        let empty = load_spec(&images).unwrap().unwrap();
+        assert!(empty.structure_errors()[0].contains("速览共 0 条，应为 1–7 条"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn default_layout_still_needs_quote_or_rects() {
+        let spec: Spec = toml::from_str(
+            "[[annot]]\nout = \"x.png\"\ntitle = \"t\"\nsource = \"s\"\n\
+             [[annot.note]]\ngloss = \"g\"\n",
+        )
+        .unwrap();
+        let errs = annot_problems(&spec, &spec.annot[0], Path::new("."), false);
+        assert_eq!(errs, ["第 1 条 note 需要 quote 或 rects"]);
+    }
+
+    #[test]
+    fn post_cards_set_the_order_and_the_set() {
+        let mut spec: Spec = toml::from_str(
+            "[[tldr]]\ntag = \"A\"\nfact = \"f\"\n\
+             [[event]]\ntag = \"A\"\nparas = [\"p\"]\n\
+             [[bark]]\ntag = \"A\"\npoints = [\"q\"]\n",
+        )
+        .unwrap();
+        spec.publish = true;
+        spec.single_cover = true;
+        spec.layout.post_cards = vec![PostCard::Bark, PostCard::Event];
+        assert_eq!(
+            spec.outputs(),
+            [
+                "publish/01-tldr.png",
+                "publish/02-bark-1.png",
+                "publish/03-event-1.png"
+            ]
+        );
+        spec.layout.post_cards = vec![PostCard::Bark];
+        assert_eq!(spec.outputs().len(), 2);
+        assert!(
+            spec.structure_errors()
+                .iter()
+                .any(|e| e.contains("[[event]]"))
+        );
     }
 }

@@ -35,6 +35,8 @@ struct Facts {
     reverse_reports: usize,
     visual_reports: usize,
     cover: bool,
+    /// The repository's layout has no cover (`[cards] cover = "none"`).
+    no_cover: bool,
     /// The cover is not on disk but recorded in offsite.tsv.
     cover_offsite: bool,
     /// `cards.toml` exists.
@@ -185,6 +187,7 @@ fn gather(issue: &Issue) -> Result<Facts, String> {
 
     let images = issue.images();
     let offsite = offsite_paths(&issue.sources().join("offsite.tsv"));
+    f.no_cover = crate::config::for_dir(&issue.root)?.cards().cover == crate::config::Cover::None;
     let covers = ["publish/00-cover.png", "00-cover.png"];
     f.cover = covers.iter().any(|c| images.join(c).is_file());
     f.cover_offsite = !f.cover
@@ -367,21 +370,23 @@ fn steps(f: &Facts, rel: &str, mmdd: &str) -> Vec<Step> {
     };
     out.push(review_step("反向核验", f.reverse_reports, "reverse"));
 
-    out.push(Step {
-        name: "封面",
-        state: state(f.cover || f.cover_offsite),
-        detail: if f.cover {
-            "00-cover.png 在"
-        } else if f.cover_offsite {
-            "只在 offsite.tsv（需要时从 OpenList 取回）"
-        } else {
-            "没有 images/publish/00-cover.png"
-        }
-        .into(),
-        next: format!(
-            "barking cover-draw {rel}，按 templates/codex-cover.md 生图，cover-compare 验收后复制为 images/publish/00-cover.png"
-        ),
-    });
+    if !f.no_cover {
+        out.push(Step {
+            name: "封面",
+            state: state(f.cover || f.cover_offsite),
+            detail: if f.cover {
+                "00-cover.png 在"
+            } else if f.cover_offsite {
+                "只在 offsite.tsv（需要时从 OpenList 取回）"
+            } else {
+                "没有 images/publish/00-cover.png"
+            }
+            .into(),
+            next: format!(
+                "barking cover-draw {rel}，按 templates/codex-cover.md 生图，cover-compare 验收后复制为 images/publish/00-cover.png"
+            ),
+        });
+    }
 
     let cards_ok = f.card_spec && f.cards_missing.is_empty();
     out.push(Step {
@@ -553,5 +558,16 @@ mod tests {
         fs::write(&tsv, "images/publish/01-tldr.png\t10\tab\n\n").unwrap();
         assert!(offsite_paths(&tsv).contains("images/publish/01-tldr.png"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_layout_without_a_cover_has_no_cover_step() {
+        let f = Facts {
+            no_cover: true,
+            cover: false,
+            ..finished()
+        };
+        assert!(states(&f).iter().all(|(name, _)| *name != "封面"));
+        assert!(states(&finished()).iter().any(|(name, _)| *name == "封面"));
     }
 }
