@@ -213,7 +213,8 @@ barking shot <期次目录> <组前缀> cropbox (<name> | --from <png>) <out.png
 barking shot <期次目录> <组前缀> stack   <out.png> --part <png>:<x0>,<y0>,<x1>,<y1> [--part ...]... [--gap 24] [--bg auto|#rrggbb] [--url <url>]
 ```
 - 中间渲染放 `std::env::temp_dir()/barking-shot/<YYMM><MMDD>-<组>/<name>.png`；`<name>` 只允许 `[a-z0-9-]`。
-- `render` 的 `--chrome-arg --no-sandbox` 只接受 `file://` 本地页面；http(s) 页面一律拒绝（2026-12-09）。拦不住经 `BARKING_CHROME` 包装脚本加参数，那一层靠仓库约定。
+- `render` 的 `--chrome-arg --no-sandbox` 只接受 `file://` 本地页面；http(s) 页面一律拒绝（2026-12-09）。`file://` 只接受本机文件（主机名为空或 `localhost`），`--chrome-arg` 首尾与参数名里不许有空白：检查的参数表就是启动用的参数表。报错里的网址与参数一律先脱敏。
+- 已知限制：本地页面仍可加载远程内容（`<iframe>`、`<script src>`、重定向），沙箱关闭时这些内容也在沙箱外；不做网络隔离。拦不住经 `BARKING_CHROME` 包装脚本加参数，那一层靠仓库约定。
 - `render`：无头 Chrome（`card::find_chrome` 找可执行文件；**不要复用 `card::chrome_cmd`**，它写死了 scale 1 与 `--allow-file-access-from-files`，自己构造 `Command`），参数：`--headless=new`、临时 `--user-data-dir`、`--disable-gpu`、`--hide-scrollbars`、`--force-device-scale-factor=<scale>`、`--window-size=<width>,<height>`、`--timeout=30000`、`--lang=en-US`、`--screenshot=<绝对路径>`；不用 `--virtual-time-budget`。打印输出路径与像素尺寸（`card::png_size`）。同名重渲会替换中间图（成功后才替换；中间图是草稿不是证据，日志已逐次记录渲染），正式输出 `images/` 仍拒绝覆盖。日志里的 URL 与 `--chrome-arg` 先净化：`file://` 只记仓库内相对路径或文件名，http(s) 去掉 `user:pass@`，键名含 token/key/secret/auth/sig/session/password/cookie/access 的查询参数值记 `[REDACTED]`。
 - `pdf`：用 poppler `pdftoppm -r <dpi> -f p -l p -png <pdf> <base>` 渲到中间目录（找到生成的文件改名为 `<name>.png`），同时用 `pdftotext -enc UTF-8 -bbox-layout -f p -l p <pdf> -` 解析 `<line xMin yMin xMax yMax>…<word>…</line>`，把各行文本与 y 范围（pt × dpi/72 → 像素）写到 sidecar `<name>.lines.tsv`（`y0\ty1\ttext`，HTML 实体解码）。
 - `lines`：若 sidecar 存在则打印它；否则对图跑 Tesseract（`card::run_ocr` 按 `line` 字段聚合成行）打印 `y0 y1 文本`，用于找锚点。

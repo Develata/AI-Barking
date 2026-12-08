@@ -311,9 +311,32 @@ fn check_url(url: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "URL「{url}」须以 http://、https:// 或 file:// 开头"
+            "URL「{}」须以 http://、https:// 或 file:// 开头",
+            log_url(Path::new(""), url)
         ))
     }
+}
+
+/// A `file://` page that really is a file of this machine: no host (or
+/// `localhost`) and no spelling Chrome could read as a network share. Only
+/// such a page may render without the sandbox.
+fn local_file_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("file://") else {
+        return false;
+    };
+    // Chrome strips tabs and newlines and reads `\` as `/`; refuse what it
+    // would rewrite rather than guess what is left.
+    if url
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return false;
+    }
+    let (host, path) = match rest.find(['/', '?', '#']) {
+        Some(i) => rest.split_at(i),
+        None => (rest, ""),
+    };
+    (host.is_empty() || host.eq_ignore_ascii_case("localhost")) && !path.starts_with("//")
 }
 
 /// `--no-sandbox`, with or without a value; Windows ignores switch case.
@@ -393,18 +416,36 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
             let url = pos.next("<url>")?;
             let name = pos.next("<name>")?;
             check_url(&url)?;
+            if url.starts_with("file://") && !local_file_url(&url) {
+                return Err(format!(
+                    "file:// 只接受本机文件（主机名为空或 localhost，不含空白、控制字符与反斜杠；含空格的路径写成 %20）：{}",
+                    log_url(Path::new(""), &url)
+                ));
+            }
             check_name("name", &name)?;
             let chrome_args = a.take_all("chrome-arg");
-            if let Some(bad) = chrome_args.iter().find(|c| !c.starts_with("--")) {
+            // Chrome trims each argument, so a padded one would pass the
+            // checks below and still take effect: the list that is checked
+            // here is the list that is launched, byte for byte.
+            let padded = |c: &String| {
+                let name = c.split_once('=').map_or(c.as_str(), |(name, _)| name);
+                c.trim() != c || name.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+            };
+            if let Some(bad) = chrome_args
+                .iter()
+                .find(|c| !c.starts_with("--") || padded(c))
+            {
                 return Err(format!(
-                    "--chrome-arg「{bad}」应是以 -- 开头的 Chrome 参数（否则 Chrome 会把它当网址）"
+                    "--chrome-arg「{}」应是以 -- 开头、首尾与参数名里没有空白的 Chrome 参数（否则 Chrome 会改写它或把它当网址）",
+                    log_chrome_arg(Path::new(""), bad)
                 ));
             }
             // A page from the network never renders outside the sandbox; a
             // local file may (some restricted shells cannot start it).
             if !url.starts_with("file://") && chrome_args.iter().any(|c| disables_sandbox(c)) {
                 return Err(format!(
-                    "拒绝对网络页面使用 --no-sandbox：{url}（只有 file:// 本地页面可以；改在能启动沙箱的终端里运行）"
+                    "拒绝对网络页面使用 --no-sandbox：{}（只有 file:// 本地页面可以；改在能启动沙箱的终端里运行）",
+                    log_url(Path::new(""), &url)
                 ));
             }
             let width: u32 = a.number("width", 700)?;
@@ -3783,6 +3824,74 @@ mod tests {
             "ex",
             "--chrome-arg=--no-sandbox-and-elevated",
         ]);
+    }
+
+    #[test]
+    fn only_local_files_and_unpadded_args_render() {
+        for url in [
+            "file://server/share/x.html",
+            "file:////server/share/x.html",
+            "file://user@localhost/x",
+            "file:///a\tb",
+            "file:///a b",
+            "file:\\\\server",
+            "file://\\\\server\\share",
+        ] {
+            if !url.starts_with("file://") {
+                assert!(parse_err(&["d", "a", "render", url, "ex"]).contains("URL"));
+                continue;
+            }
+            assert!(
+                parse_err(&["d", "a", "render", url, "ex"]).contains("本机文件"),
+                "{url}"
+            );
+        }
+        for url in [
+            "file:///tmp/x.html",
+            "file://localhost/tmp/x.html",
+            "file://LocalHost/C:/x%20y.html",
+        ] {
+            parse_ok(&["d", "a", "render", url, "ex", "--chrome-arg=--no-sandbox"]);
+        }
+        for bad in [
+            "--no-sandbox ",
+            " --no-sandbox",
+            "--no-sandbox\n",
+            "--no-sandbox =1",
+        ] {
+            let flag = format!("--chrome-arg={bad}");
+            let e = parse_err(&["d", "a", "render", "https://e.com", "ex", &flag]);
+            assert!(e.contains("空白"), "{bad:?}: {e}");
+        }
+        // A value may hold spaces; only the ends and the name may not.
+        parse_ok(&[
+            "d",
+            "a",
+            "render",
+            "https://e.com",
+            "ex",
+            "--chrome-arg=--user-agent=a b",
+        ]);
+    }
+
+    #[test]
+    fn rejection_messages_are_redacted() {
+        let url = "https://user:hunter2@e.com/x?token=abc123";
+        for args in [
+            &["d", "a", "render", url, "ex", "--chrome-arg=--no-sandbox"][..],
+            &["d", "a", "render", "ftp://user:hunter2@e.com/x", "ex"],
+            &[
+                "d",
+                "a",
+                "render",
+                "https://e.com",
+                "ex",
+                "--chrome-arg=proxy-password=hunter2",
+            ],
+        ] {
+            let e = parse_err(args);
+            assert!(!e.contains("hunter2") && !e.contains("abc123"), "{e}");
+        }
     }
 
     #[test]
