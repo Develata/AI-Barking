@@ -478,6 +478,11 @@ impl Spec {
     /// Entries for a card this repository's layout does not make.
     fn absent_card_errors(&self) -> Vec<String> {
         let l = &self.layout;
+        let no_posts = l.annot_post == AnnotPost::Roundup
+            && (self.kind == Kind::Roundup || self.main_entries().next().is_some());
+        let main = no_posts.then(|| {
+            "一条新闻一页的版式（[cards] annot_post = \"roundup\"）没有主帖：不写 kind = \"roundup\" 或 main = true".to_string()
+        });
         [
             (l.tldr, self.tldr.len(), "[[tldr]]"),
             (l.roundup, self.roundup.len(), "[[roundup]]"),
@@ -493,6 +498,7 @@ impl Spec {
         .map(|(_, _, what)| {
             format!("本仓库的版式（barking.toml [cards]）不做 {what} 对应的卡片，删掉这些条目")
         })
+        .chain(main)
         .collect()
     }
 
@@ -4385,6 +4391,17 @@ note = []
             "underline 需要 quote",
         ] {
             assert!(all.contains(want), "{want}\n{all}");
+        }
+        for text in [
+            "date = \"d\"\nkind = \"roundup\"\n[[roundup]]\ntag = \"t\"\ntext = \"u\"\n",
+            "date = \"d\"\n[[roundup]]\ntag = \"t\"\ntext = \"u\"\nmain = true\n",
+        ] {
+            fs::write(images.join(SPEC_FILE), text).unwrap();
+            let errs = load_spec(&images).unwrap().unwrap().structure_errors();
+            assert!(
+                errs.iter().any(|e| e.contains("没有主帖：不写")),
+                "{errs:?}"
+            );
         }
         fs::write(images.join(SPEC_FILE), "date = \"d\"\n").unwrap();
         let empty = load_spec(&images).unwrap().unwrap();

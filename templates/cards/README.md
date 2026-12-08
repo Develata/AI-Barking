@@ -13,7 +13,19 @@
 
 ## 版式配置
 
-本文写的是 AI-Barking 的版式，即 `barking.toml` 没有 `[cards]` 节时的默认值。别的内容仓库用 `[cards]` 改卡种与版式（有无封面、省流卡、速览图，每个主帖做哪些卡，`[[annot]] post` 数主帖还是速览条目，能否只写译注，主题 CSS 与速览行模板），键名与占位符见 `tools/barking/DESIGN.md` §0。模板取自期次所在仓库的 `[templates] dir`。
+本文写的是 AI-Barking 的版式，即 `barking.toml` 没有 `[cards]` 节时的默认值。别的内容仓库用 `[cards]` 改卡种与版式（有无封面、省流卡、速览图，每个主帖做哪些卡，`[[annot]] post` 数主帖还是速览条目，能否只写译注，主题 CSS 与速览行模板），模板取自期次所在仓库的 `[templates] dir`。只写与默认不同的键；占位符细节与 AI4Edu Radar 的整段配置见 `tools/barking/DESIGN.md` §0。
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `cover` | `"picked"` | `picked`（主帖生图、速览专帖模板渲染）或 `none` |
+| `tldr` / `roundup` | true / true | 省流卡 / 速览聚合图 |
+| `roundup_min` / `roundup_max` | 按期号（5，1116 起 7）/ 10 | 速览条数 |
+| `post_cards` | `["event", "bark"]` | 每个主帖的卡片及顺序 |
+| `annot_post` | `"main"` | `[[annot]] post` 数主帖（`main`）还是速览条目（`roundup`） |
+| `entry_pages` | 不限 | 每条速览的截图页数 `[最少, 最多]`（仅 `roundup`） |
+| `gloss_only` | false | note 可以只写 `gloss` |
+| `theme` | 无 | 填进 `{{THEME}}` 的 CSS 文件 |
+| `roundup_item` | 内置行 | 一条速览行的 HTML 模板 |
 
 ## 步骤
 
