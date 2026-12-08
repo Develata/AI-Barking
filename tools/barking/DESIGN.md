@@ -106,6 +106,8 @@ roundup_item = "cards/roundup-item.html"
 | `verified_manifest` | false | `sources/offsite.tsv` 只在全部上传并核对后写，首行 `# openlist: size-verified`；只列清单时写 `sources/offsite-local.tsv`（应在 `.gitignore`）；远端大小一致、但本地指纹与上次核对不同的文件重传；上传前文件变了则报错。不能与 `[publish] steps` 的 `offsite` 同用 |
 | `materials_only` | false | 只归档 `images/` 下的图片与 `sources/` 下的图片、文档、网页、音视频；隐藏文件与控制字符文件名跳过，符号链接拒绝 |
 
+  任何仓库的 `offsite --upload`（含 `ship`）在写清单和发请求之前拒绝：凭据或会话状态类文件名、含反斜杠的文件名、旧 `offsite.tsv` 有而本地没有的条目。只列清单（不带 `--upload`）不做这些检查。规则与账号取期次所在仓库的配置，与启动目录无关。远端错误里的服务器、账号、口令、token、归档路径一律显示为 `***`，目录按归档根下的相对路径打印。
+  固定归档根按账号基本路径换算：基本路径是固定根的前几段时去掉这几段（`/team` + `/team/radar` → `/radar`）；本机用 `OPENLIST_ACCOUNT_BASE_PATH` 指明的其它基本路径视为固定根的上级目录；位于固定根之内的基本路径拒绝。
   `barking offsite --check-remote`（任何仓库可用）：登录并列一次归档目录，不上传、不写文件。
 
 - **`[publish]`**：`steps` 是 `publish-check` 依次执行、遇错即停的步骤，默认 `["lint", "markers", "oxipng", "offsite", "size", "identity", "secrets"]`；另有 `"outputs"`（卡片配置检查、标题不超过 `[lint] title_max`、`sources/fact-check.md` 非空、底图可读、成图 1080×1440、`images/publish/` 没有多余 PNG）。步骤里缺 `lint`、`markers`、`size`、`identity`、`secrets` 任一项时 `ship` 拒绝运行（它靠这些门禁提交与推送）。`scan_rows = "tables"`（默认，写 README 与 daily-scan 的行）或 `"print"`（只打印速览条目作去重索引）。

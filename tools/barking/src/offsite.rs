@@ -87,18 +87,26 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let root = match crate::repo_root() {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("error: {e}");
-            return ExitCode::from(2);
-        }
-    };
-
     // Logged in on first use, so listing alone needs no credentials.
     let mut client: Option<OpenList> = None;
+    let mut client_root: Option<PathBuf> = None;
     let mut failed = 0usize;
     for d in &opts.dirs {
+        // The rules and the account are those of the repository holding the
+        // issue, wherever the command is run from.
+        let root = match crate::config::find_root(Path::new(d))
+            .or_else(|_| crate::repo_root().map_err(|e| e.to_string()))
+        {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        if client_root.as_ref() != Some(&root) {
+            client = None;
+            client_root = Some(root.clone());
+        }
         println!("== {d}");
         match process(&root, Path::new(d), opts.upload, opts.jobs, &mut client) {
             Ok(n) => failed += n,
@@ -167,11 +175,14 @@ pub(crate) fn process(
     let config = crate::config::for_dir(root)?;
     let verified = config.offsite().verified_manifest;
     let entries = ignored_files(root, &yymm, &mmdd)?;
+    let issue = root.join("docs").join(&yymm).join(&mmdd);
+    if upload {
+        check_upload_set(&issue, &entries)?;
+    }
     if entries.is_empty() {
         println!("没有不入库的原件");
         return Ok(0);
     }
-    let issue = root.join("docs").join(&yymm).join(&mmdd);
     if !verified {
         write_manifest(&issue, &entries)?;
     }
@@ -233,10 +244,11 @@ pub(crate) fn process(
     let missing: BTreeSet<String> = unlisted
         .into_iter()
         .map(|(d, e)| {
+            let shown = ol.shown(&d);
             if e.contains("object not found") {
-                println!("note: 远端还没有 {d}，该目录的文件全部上传");
+                println!("note: 远端还没有 {shown}，该目录的文件全部上传");
             } else {
-                println!("note: 远端列不出 {d}（{e}），按空目录处理");
+                println!("note: 远端列不出 {shown}（{e}），按空目录处理");
             }
             d
         })
@@ -354,7 +366,7 @@ fn verify(ol: &OpenList, entries: &[Entry], files: &[(String, u64)], sent: Vec<u
     }
     if !pending.is_empty() {
         for (d, e) in unlisted {
-            println!("note: 核对时列不出 {d}（{e}）");
+            println!("note: 核对时列不出 {}（{e}）", ol.shown(&d));
         }
     }
     pending.len()
@@ -508,6 +520,84 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+/// `.env*` (except the example), `cookies.*`, `storage-state*.json`, or
+/// anything under `.playwright-cli/`: names that carry credentials or a
+/// logged-in browser session.
+pub(crate) fn is_secret_name(rel: &str) -> bool {
+    let lower = rel.to_lowercase();
+    if lower.split('/').any(|c| c == ".playwright-cli") {
+        return true;
+    }
+    let base = lower.rsplit('/').next().unwrap_or("");
+    (base.starts_with(".env") && base != ".env.example")
+        || base.starts_with("cookies.")
+        || (base.starts_with("storage-state") && base.ends_with(".json"))
+}
+
+/// Paths in the old manifest (`old`, as [`parse_manifest`] gives
+/// them) that the rewritten manifest would lose because they are not among
+/// the offsite files found now (`present`). In manifest order, deduplicated.
+pub(crate) fn missing_offsite(
+    old: &[(String, u64, String)],
+    present: &BTreeSet<&str>,
+) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    old.iter()
+        .map(|(p, _, _)| p.as_str())
+        .filter(|p| !present.contains(p) && seen.insert(*p))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Checks on what an upload is about to send and record, made before the
+/// manifest is rewritten and before any request: once a file has left the
+/// machine, a later gate cannot take it back.
+fn check_upload_set(issue: &Path, entries: &[Entry]) -> Result<(), String> {
+    let names = |keep: fn(&str) -> bool| -> Vec<&str> {
+        entries
+            .iter()
+            .map(|e| e.rel.as_str())
+            .filter(|p| keep(p))
+            .collect()
+    };
+    let secrets = names(is_secret_name);
+    if !secrets.is_empty() {
+        return Err(format!(
+            "不入库原件里有凭据或会话状态类文件，不登记、不上传：{}",
+            secrets.join("、")
+        ));
+    }
+    let backslash = names(|p| p.contains('\\'));
+    if !backslash.is_empty() {
+        return Err(format!(
+            "文件名含反斜杠（OpenList 会当成目录分隔符），先改名：{}",
+            backslash.join("、")
+        ));
+    }
+    let path = issue.join("sources").join(MANIFEST);
+    let old = match fs::read_to_string(&path) {
+        Ok(t) => parse_manifest(&t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let present: BTreeSet<&str> = entries.iter().map(|e| e.rel.as_str()).collect();
+    let missing = missing_offsite(&old, &present);
+    if !missing.is_empty() {
+        let shown: Vec<&str> = missing.iter().take(10).map(String::as_str).collect();
+        return Err(format!(
+            "sources/{MANIFEST} 已登记、但本地不在不入库原件里的文件有 {} 个：{}{}。重写清单会丢掉它们的大小与 SHA-256，未写入、未上传；先从 OpenList 取回，确属删除的手动从清单删行",
+            missing.len(),
+            shown.join("、"),
+            if missing.len() > shown.len() {
+                " 等"
+            } else {
+                ""
+            }
+        ));
+    }
+    Ok(())
 }
 
 /// `[offsite] materials_only`: images under `images/`; images, documents,
@@ -681,6 +771,29 @@ pub(crate) struct OpenList {
     token: String,
     /// Archive root: leading `/`, no trailing `/` (empty for the user's base path).
     root: String,
+    /// Values no message may show; see `redact`.
+    hidden: Vec<String>,
+}
+
+/// Adds `value` and the spellings a server or the HTTP client might echo to
+/// `hidden`, longest first. Strings under three characters would blank out
+/// ordinary words and identify nothing.
+fn hide(hidden: &mut Vec<String>, value: &str) {
+    let bare = value.trim_matches('/');
+    for v in [value, bare, &encode_path(value), &encode_path(bare)] {
+        if v.chars().count() >= 3 && !hidden.iter().any(|h| h == v) {
+            hidden.push(v.to_string());
+        }
+    }
+    hidden.sort_by_key(|h| std::cmp::Reverse(h.len()));
+}
+
+/// Remote errors can carry the server, the account or the archive path (the
+/// server's own `message`, or a URL in a client error).
+fn redact(text: &str, hidden: &[String]) -> String {
+    hidden
+        .iter()
+        .fold(text.to_string(), |t, h| t.replace(h.as_str(), "***"))
 }
 
 /// What a login needs, with the `[offsite]` guards already applied.
@@ -700,6 +813,24 @@ struct Pinned {
 }
 
 impl Settings {
+    /// The secret-class values known before any request.
+    fn hidden(&self) -> Vec<String> {
+        let mut hidden = Vec::new();
+        let account = self.pinned.as_ref().and_then(|p| p.account.as_deref());
+        for v in [&self.base, &self.username, &self.password, &self.root] {
+            hide(&mut hidden, v);
+        }
+        hide(&mut hidden, account.unwrap_or(""));
+        if let Some((_, rest)) = self.base.split_once("://") {
+            let authority = rest.split('/').next().unwrap_or(rest);
+            let host = authority.rsplit('@').next().unwrap_or(authority);
+            hide(&mut hidden, authority);
+            hide(&mut hidden, host);
+            hide(&mut hidden, host.rsplit_once(':').map_or(host, |(h, _)| h));
+        }
+        hidden
+    }
+
     fn load(cfg: &Config) -> Result<Self, String> {
         let get = |k: &str| {
             cfg.get(k)
@@ -733,9 +864,10 @@ impl Settings {
                 }
                 let want = &p.rules.pinned_root;
                 if root.trim_end_matches('/') != want {
-                    return Err(format!(
-                        "OPENLIST_ROOT 必须是 {want}；拒绝写入旧归档或其它路径"
-                    ));
+                    return Err(
+                        "OPENLIST_ROOT 与 barking.toml [offsite] pinned_root 不一致；拒绝写入旧归档或其它路径"
+                            .into(),
+                    );
                 }
                 want.clone()
             }
@@ -754,10 +886,13 @@ impl Settings {
     }
 }
 
-/// Where a pinned archive lives as seen by this account: `""` when the
-/// account's base path already is the pinned root. The base path must be `/`,
-/// the pinned root, or the one this machine names in `expected`, and must not
-/// lie inside another project's archive.
+/// Where a pinned archive lives as seen by this account (OpenList joins the
+/// account's base path in front of every path it is given). A base path that is
+/// a leading run of the pinned root's segments is cut off it, so `""` means the
+/// base path already is the pinned root; any other base path this machine names
+/// is taken as the directory that holds the pinned root. The base path must be
+/// `/`, the pinned root, or the one named in `expected`, and must lie neither
+/// inside another project's archive nor inside the pinned root.
 fn archive_root(
     base_path: &str,
     expected: Option<&str>,
@@ -780,16 +915,19 @@ fn archive_root(
                 && s.split('/')
                     .all(|part| !part.is_empty() && part != "." && part != ".." && !foreign(part))
         });
+    let inside = base
+        .strip_prefix(pinned)
+        .is_some_and(|rest| rest.starts_with('/'));
     if !valid
+        || inside
         || expected.is_some_and(|p| p != base && p.strip_suffix('/') != Some(base))
         || (expected.is_none() && base != "/" && base != pinned)
     {
         return Err("OpenList 账号基本路径未获配置允许，拒绝写入".into());
     }
-    Ok(if base == pinned {
-        String::new()
-    } else {
-        pinned.to_string()
+    Ok(match pinned.strip_prefix(base) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => rest.to_string(),
+        _ => pinned.to_string(),
     })
 }
 
@@ -821,14 +959,16 @@ impl OpenList {
             None => builder,
         };
         let agent: ureq::Agent = builder.build().into();
+        let mut hidden = settings.hidden();
         let v = api(agent
             .post(format!("{base}/api/auth/login").as_str())
             .send_json(json!({ "username": settings.username, "password": settings.password })))
-        .map_err(|e| format!("OpenList 登录失败：{e}"))?;
+        .map_err(|e| format!("OpenList 登录失败：{}", redact(&e, &hidden)))?;
         let token = v["data"]["token"]
             .as_str()
             .ok_or("OpenList 登录响应缺少 token")?
             .to_string();
+        hide(&mut hidden, &token);
         let root = match &settings.pinned {
             None => settings.root.clone(),
             Some(p) => {
@@ -836,19 +976,29 @@ impl OpenList {
                     .get(format!("{base}/api/me").as_str())
                     .header("Authorization", token.as_str())
                     .call())
-                .map_err(|e| format!("无法核对 OpenList 账号基本路径：{e}"))?;
+                .map_err(|e| format!("无法核对 OpenList 账号基本路径：{}", redact(&e, &hidden)))?;
                 let base_path = me["data"]["base_path"]
                     .as_str()
                     .ok_or("OpenList 未返回账号基本路径，拒绝上传")?;
+                hide(&mut hidden, base_path);
                 archive_root(base_path, p.account.as_deref(), &p.rules)?
             }
         };
+        hide(&mut hidden, &root);
         Ok(Self {
             agent,
             base,
             token,
             root,
+            hidden,
         })
+    }
+
+    /// `dir` as messages may name it: below the archive root.
+    fn shown<'a>(&self, dir: &'a str) -> &'a str {
+        dir.strip_prefix(&self.root)
+            .unwrap_or(dir)
+            .trim_start_matches('/')
     }
 
     /// Remote file sizes under `dirs` keyed by full path, and the directories
@@ -876,8 +1026,16 @@ impl OpenList {
             .agent
             .post(format!("{}/api/fs/list", self.base).as_str())
             .header("Authorization", self.token.as_str())
-            .send_json(json!({ "path": dir, "password": "", "page": 1, "per_page": 0 })))?;
-        Ok(file_sizes(dir, &v["data"]["content"]))
+            .send_json(json!({ "path": dir, "password": "", "page": 1, "per_page": 0 })))
+        .map_err(|e| redact(&e, &self.hidden))?;
+        // An empty directory is `"content": null`; a reply without the field
+        // says nothing about the directory.
+        let content = v["data"]
+            .as_object()
+            .and_then(|d| d.get("content"))
+            .filter(|c| c.is_null() || c.is_array())
+            .ok_or("列目录响应缺少 data.content 或类型不对")?;
+        Ok(file_sizes(dir, content))
     }
 
     fn put(&self, path: &str, body: &[u8]) -> Result<(), String> {
@@ -890,6 +1048,7 @@ impl OpenList {
             .content_type("application/octet-stream")
             .send(body))
         .map(|_| ())
+        .map_err(|e| redact(&e, &self.hidden))
     }
 }
 
@@ -1088,6 +1247,17 @@ mod tests {
         assert_eq!(at("/radar", None).unwrap(), "");
         assert_eq!(at("/radar/", None).unwrap(), "");
         assert_eq!(at("/team", Some("/team/")).unwrap(), "/radar");
+        // A pinned root two segments deep: the base path is not repeated.
+        let nested = OffsiteRules {
+            pinned_root: "/team/radar".into(),
+            ..radar_rules()
+        };
+        let deep = |base: &str| archive_root(base, Some(base), &nested);
+        assert_eq!(deep("/").unwrap(), "/team/radar");
+        assert_eq!(deep("/team").unwrap(), "/radar");
+        assert_eq!(deep("/team/radar").unwrap(), "");
+        assert_eq!(deep("/tea").unwrap(), "/team/radar");
+        assert!(deep("/team/radar/sub").is_err());
         for (base, expected) in [
             ("/team", None),
             ("/team", Some("/other")),
@@ -1153,7 +1323,8 @@ mod tests {
     }
 
     /// A stand-in OpenList on 127.0.0.1: answers each request from `reply`
-    /// (given `"<METHOD> <path>"`) and records the request lines.
+    /// (given `"<METHOD> <path>"`) and records the request lines; a listing
+    /// also records the JSON `path` it asked for and a put its `File-Path`.
     fn fake(
         reply: impl Fn(&str) -> (u16, String) + Send + 'static,
     ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
@@ -1170,6 +1341,7 @@ mod tests {
                     continue;
                 }
                 let mut length = 0;
+                let mut file_path = None;
                 loop {
                     let mut line = String::new();
                     reader.read_line(&mut line).unwrap();
@@ -1181,11 +1353,26 @@ mod tests {
                     {
                         length = v.trim().parse().unwrap();
                     }
+                    if let Some((k, v)) = line.split_once(':')
+                        && k.eq_ignore_ascii_case("file-path")
+                    {
+                        file_path = Some(v.trim().to_string());
+                    }
                 }
-                reader.read_exact(&mut vec![0; length]).unwrap();
+                let mut sent = vec![0; length];
+                reader.read_exact(&mut sent).unwrap();
                 let line: Vec<&str> = first.split_whitespace().take(2).collect();
                 let line = line.join(" ");
-                seen.lock().unwrap().push(line.clone());
+                let target = match line.as_str() {
+                    "POST /api/fs/list" => serde_json::from_slice::<Value>(&sent)
+                        .ok()
+                        .and_then(|v| v["path"].as_str().map(str::to_string)),
+                    _ => file_path,
+                };
+                seen.lock().unwrap().push(match target {
+                    Some(t) => format!("{line} {t}"),
+                    None => line.clone(),
+                });
                 let (status, body) = reply(&line);
                 let head = format!(
                     "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nLocation: /elsewhere\r\nConnection: close\r\n\r\n",
@@ -1220,14 +1407,18 @@ mod tests {
         check_remote(&fake_settings(&url, true)).unwrap();
         assert_eq!(
             *log.lock().unwrap(),
-            ["POST /api/auth/login", "GET /api/me", "POST /api/fs/list"]
+            [
+                "POST /api/auth/login",
+                "GET /api/me",
+                "POST /api/fs/list /radar"
+            ]
         );
         // Unpinned: no /api/me.
         log.lock().unwrap().clear();
         check_remote(&fake_settings(&url, false)).unwrap();
         assert_eq!(
             *log.lock().unwrap(),
-            ["POST /api/auth/login", "POST /api/fs/list"]
+            ["POST /api/auth/login", "POST /api/fs/list /radar"]
         );
     }
 
@@ -1299,7 +1490,7 @@ mod tests {
             log.lock()
                 .unwrap()
                 .iter()
-                .filter(|l| *l == "PUT /api/fs/put")
+                .filter(|l| *l == "PUT /api/fs/put /radar/2612/1206/images/a.png")
                 .count()
         };
         assert_eq!(process(&root, &dir, true, 1, &mut client).unwrap(), 0);
@@ -1336,7 +1527,10 @@ mod tests {
         assert_eq!(process(&root, &dir, true, 1, &mut client).unwrap(), 0);
         assert_eq!(
             *log.lock().unwrap(),
-            ["POST /api/auth/login", "POST /api/fs/list"]
+            [
+                "POST /api/auth/login",
+                "POST /api/fs/list /radar/2612/1206/images"
+            ]
         );
         assert_eq!(fs::read_to_string(&manifest).unwrap(), text);
         let _ = fs::remove_dir_all(&root);
@@ -1356,6 +1550,113 @@ mod tests {
             assert_eq!(got.is_err(), refused, "{tag}");
             let _ = fs::remove_dir_all(&root);
         }
+    }
+
+    #[test]
+    fn a_reply_without_a_listing_is_an_error() {
+        for data in [
+            Value::Null,
+            json!({}),
+            json!([]),
+            json!({ "content": "none" }),
+        ] {
+            let sent = data.clone();
+            let (url, _) = fake(move |line| match line {
+                "POST /api/auth/login" => ok(json!({ "token": "t" })),
+                _ => ok(sent.clone()),
+            });
+            let err = check_remote(&fake_settings(&url, false)).unwrap_err();
+            assert!(err.contains("data.content"), "{data}: {err}");
+        }
+    }
+
+    #[test]
+    fn remote_errors_show_no_server_account_or_path() {
+        // A server that echoes everything back.
+        let echo = "user=svc-user pass=s3cr3t-pw tok=tok-123456 dir=/radar/2612 base=/team/home";
+        let (url, _) = fake(move |line| match line {
+            "POST /api/auth/login" => ok(json!({ "token": "tok-123456" })),
+            "GET /api/me" => ok(json!({ "base_path": "/team/home" })),
+            _ => (200, json!({ "code": 500, "message": echo }).to_string()),
+        });
+        let mut s = fake_settings(&url, true);
+        s.username = "svc-user".into();
+        s.password = "s3cr3t-pw".into();
+        s.pinned.as_mut().unwrap().account = Some("/team/home".into());
+        let client = OpenList::connect(&s, 1).unwrap();
+        let host = url.trim_start_matches("http://");
+        let listed = client.list("/radar/2612").unwrap_err();
+        let put = client.put("/radar/2612/a.png", b"x").unwrap_err();
+        for err in [listed, put, check_remote(&s).unwrap_err()] {
+            for secret in [
+                "svc-user",
+                "s3cr3t-pw",
+                "tok-123456",
+                "radar",
+                "team/home",
+                host,
+            ] {
+                assert!(!err.contains(secret), "{secret}: {err}");
+            }
+            assert!(err.contains("code 500"), "{err}");
+        }
+        assert_eq!(client.shown("/radar/2612/1206"), "2612/1206");
+        // Client-side errors carry the URL; so does a refused root.
+        s.base = "http://127.0.0.1:1".into();
+        let err = check_remote(&s).unwrap_err();
+        assert!(!err.contains("127.0.0.1"), "{err}");
+        let err = settings("https://h", "/elsewhere", true).err().unwrap();
+        assert!(
+            !err.contains("radar") && !err.contains("elsewhere"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn upload_refuses_credential_names_and_a_shrunken_manifest() {
+        // No client and no settings: reaching the network would fail with
+        // another message.
+        for (tag, toml) in [
+            ("guard", ""),
+            (
+                "guard-verified",
+                "[offsite]\nverified_manifest = true\n[publish]\nsteps = [\"outputs\"]\n",
+            ),
+        ] {
+            let root = archive_repo(tag, toml);
+            fs::write(root.join(".gitignore"), "*.png\n*.json\n").unwrap();
+            let dir = root.join("docs/2612/1206");
+            let manifest = dir.join("sources/offsite.tsv");
+            fs::create_dir_all(dir.join("sources")).unwrap();
+            let secret = dir.join("sources/cookies.json");
+            fs::write(&secret, b"{}").unwrap();
+            let err = process(&root, &dir, true, 1, &mut None).unwrap_err();
+            assert!(err.contains("凭据") && !manifest.exists(), "{err}");
+            fs::remove_file(&secret).unwrap();
+
+            let old = "# openlist: size-verified\nimages/a.png\t5\tx\nimages/gone.png\t7\ty\n";
+            fs::write(&manifest, old).unwrap();
+            let err = process(&root, &dir, true, 1, &mut None).unwrap_err();
+            assert!(err.contains("images/gone.png"), "{err}");
+            assert_eq!(fs::read_to_string(&manifest).unwrap(), old);
+            // Nothing left locally is the same loss.
+            fs::remove_file(dir.join("images/a.png")).unwrap();
+            let err = process(&root, &dir, true, 1, &mut None).unwrap_err();
+            assert!(err.contains("有 2 个"), "{err}");
+            assert_eq!(fs::read_to_string(&manifest).unwrap(), old);
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn upload_refuses_a_backslash_in_a_name() {
+        let root = archive_repo("backslash", "");
+        let dir = root.join("docs/2612/1206");
+        fs::write(dir.join("images/a\\b.png"), b"1").unwrap();
+        let err = process(&root, &dir, true, 1, &mut None).unwrap_err();
+        assert!(err.contains("反斜杠"), "{err}");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

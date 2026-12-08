@@ -18,6 +18,7 @@ use crate::card::{self, Kind};
 use crate::config::{self, PublishRules, PublishStep};
 use crate::lint::{self, Level};
 use crate::offsite;
+use crate::offsite::{is_secret_name, missing_offsite};
 use crate::repo::{self, Issue, human_size};
 
 const CHECK_USAGE: &str = "用法：barking publish-check <期次目录>";
@@ -566,18 +567,6 @@ fn step_offsite(issue: &Issue) -> Step {
     )])
 }
 
-/// Paths in the old manifest (`old`, as [`offsite::parse_manifest`] gives
-/// them) that the rewritten manifest would lose because they are not among
-/// the offsite files found now (`present`). In manifest order, deduplicated.
-fn missing_offsite(old: &[(String, u64, String)], present: &BTreeSet<&str>) -> Vec<String> {
-    let mut seen = BTreeSet::new();
-    old.iter()
-        .map(|(p, _, _)| p.as_str())
-        .filter(|p| !present.contains(p) && seen.insert(*p))
-        .map(str::to_string)
-        .collect()
-}
-
 /// Files that would go into the commits: pending files of the issue and of
 /// `.handoff/`, plus the two repo-layer files. Deleted files drop out.
 fn candidates(issue: &Issue, rows: &[(String, String)]) -> Vec<String> {
@@ -734,20 +723,6 @@ fn step_identity(issue: &Issue) -> Step {
         notes.push(format!("…另有 {rest} 处"));
     }
     Step::fail(notes)
-}
-
-/// `.env*` (except the example), `cookies.*`, `storage-state*.json`, or
-/// anything under `.playwright-cli/`: names that carry credentials or a
-/// logged-in browser session.
-fn is_secret_name(rel: &str) -> bool {
-    let lower = rel.to_lowercase();
-    if lower.split('/').any(|c| c == ".playwright-cli") {
-        return true;
-    }
-    let base = lower.rsplit('/').next().unwrap_or("");
-    (base.starts_with(".env") && base != ".env.example")
-        || base.starts_with("cookies.")
-        || (base.starts_with("storage-state") && base.ends_with(".json"))
 }
 
 /// `git check-ignore -q`: exit 0 = ignored, 1 = not ignored, else an error.
