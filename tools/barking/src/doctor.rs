@@ -118,7 +118,7 @@ pub fn run(args: &[String]) -> ExitCode {
             }
         }),
     });
-    let pdftotext = shot::pick_tool(&shot::poppler_dirs(), "pdftotext");
+    let pdftotext = shot::pick_tool(&shot::poppler_dirs().unwrap_or_default(), "pdftotext");
     rows.push(Row {
         name: "poppler",
         used_by: "shot pdf、fetch 的 PDF 转文本（须支持 -bbox-layout）",
@@ -141,7 +141,7 @@ pub fn run(args: &[String]) -> ExitCode {
             )),
         },
     });
-    let pdftoppm = shot::pick_tool(&shot::poppler_dirs(), "pdftoppm");
+    let pdftoppm = shot::pick_tool(&shot::poppler_dirs().unwrap_or_default(), "pdftoppm");
     rows.push(Row {
         name: "pdftoppm",
         used_by: "shot pdf 渲页",
@@ -218,7 +218,10 @@ pub fn run(args: &[String]) -> ExitCode {
         &["--version"],
         "bun add -g @jackwener/opencli".into(),
     ));
-    let codex = crate::config::get("BARKING_CODEX").unwrap_or_else(|| "codex".into());
+    let codex = crate::config::get("BARKING_CODEX")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "codex".into());
     rows.push(tool(
         "codex",
         "review --reviewer codex、封面生图",
@@ -227,7 +230,10 @@ pub fn run(args: &[String]) -> ExitCode {
         &["--version"],
         "bun add -g @openai/codex，或设 BARKING_CODEX".into(),
     ));
-    let claude = crate::config::get("BARKING_CLAUDE").unwrap_or_else(|| "claude".into());
+    let claude = crate::config::get("BARKING_CLAUDE")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "claude".into());
     rows.push(tool(
         "claude",
         "review --reviewer claude",

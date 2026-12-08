@@ -1293,15 +1293,15 @@ fn cut_warnings(lines: &[Line], rect: Rect) -> Vec<String> {
 // ---------------------------------------------------------------------------
 // External programs
 
-pub(crate) fn poppler_dirs() -> Vec<PathBuf> {
+pub(crate) fn poppler_dirs() -> Result<Vec<PathBuf>, String> {
     let mut dirs = Vec::new();
-    if let Some(d) = crate::config::get("BARKING_POPPLER") {
+    if let Some(d) = crate::config::get("BARKING_POPPLER")? {
         dirs.push(PathBuf::from(d));
     }
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
         dirs.push(Path::new(&home).join("scoop/apps/poppler/current/bin"));
     }
-    dirs
+    Ok(dirs)
 }
 
 /// `name` in the first directory that has it, else the bare name for PATH
@@ -2109,7 +2109,7 @@ struct PageRender {
 /// into `work`; nothing outside `work` is touched, so the caller can discard a
 /// failure by removing it.
 fn render_page(p: &PdfPage, work: &Path) -> Result<PageRender, String> {
-    let dirs = poppler_dirs();
+    let dirs = poppler_dirs()?;
     let (page, dpi) = (p.page.to_string(), p.dpi.to_string());
     let txt = pick_tool(&dirs, "pdftotext");
     let text = run_capture(

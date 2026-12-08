@@ -2181,7 +2181,7 @@ pub(crate) fn file_url(path: &Path) -> Result<String, String> {
 }
 
 pub(crate) fn find_chrome() -> Result<PathBuf, String> {
-    if let Some(p) = crate::config::get("BARKING_CHROME") {
+    if let Some(p) = crate::config::get("BARKING_CHROME")? {
         return Ok(PathBuf::from(p));
     }
     [

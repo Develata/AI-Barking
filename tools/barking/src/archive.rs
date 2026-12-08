@@ -2099,6 +2099,10 @@ pub fn run(args: &[String]) -> ExitCode {
         Err(e) => return usage_error(&e),
     };
     let sources = issue.sources();
+    let dirs = match poppler_dirs() {
+        Ok(d) => d,
+        Err(e) => return usage_error(&e),
+    };
     if !a.force {
         // Before any request: a batch half-written over old files would
         // mix two moments in time.
@@ -2136,7 +2140,7 @@ pub fn run(args: &[String]) -> ExitCode {
         group: &a.group,
         force: a.force,
         net: Net::new(),
-        pdftotext: pick_tool(&poppler_dirs(), "pdftotext"),
+        pdftotext: pick_tool(&dirs, "pdftotext"),
     };
     // Appends that failed, reported at the end.
     let log_errors: Mutex<Vec<String>> = Mutex::new(Vec::new());

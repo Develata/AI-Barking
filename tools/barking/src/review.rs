@@ -339,7 +339,7 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     } else {
         let executor = match opts.executor {
             Some(f) => Some(f),
-            None => match crate::config::get("BARKING_EXECUTOR") {
+            None => match crate::config::get("BARKING_EXECUTOR")? {
                 Some(v) => Some(
                     Family::parse(&v)
                         .map_err(|e| format!("BARKING_EXECUTOR（环境变量或 .env）：{e}"))?,
@@ -401,15 +401,15 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     let secs = timeout_secs(&opts.effort);
     let invocation = match opts.reviewer {
         Reviewer::Codex => {
-            let model = crate::config::get("BARKING_CODEX_MODEL")
+            let model = crate::config::get("BARKING_CODEX_MODEL")?
                 .unwrap_or_else(|| DEFAULT_CODEX_MODEL.into());
             if !safe_arg(&model) {
                 return Err(format!("BARKING_CODEX_MODEL「{model}」含非法字符"));
             }
             let (host, binary, timeout_bin) = if cfg!(windows) {
-                let distro = crate::config::get("BARKING_WSL_DISTRO")
+                let distro = crate::config::get("BARKING_WSL_DISTRO")?
                     .unwrap_or_else(|| DEFAULT_DISTRO.into());
-                let codex = crate::config::get("BARKING_WSL_CODEX")
+                let codex = crate::config::get("BARKING_WSL_CODEX")?
                     .unwrap_or_else(|| DEFAULT_WSL_CODEX.into());
                 if !codex.starts_with('/') {
                     return Err(format!(
@@ -418,7 +418,7 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
                 }
                 (Host::Wsl { distro }, codex, Some("timeout".to_string()))
             } else {
-                let codex = crate::config::get("BARKING_CODEX")
+                let codex = crate::config::get("BARKING_CODEX")?
                     .unwrap_or_else(|| DEFAULT_NATIVE_CODEX.into());
                 (Host::Native, codex, find_timeout())
             };
@@ -439,13 +439,13 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
             }
         }
         Reviewer::Claude => {
-            let model = crate::config::get("BARKING_CLAUDE_MODEL")
+            let model = crate::config::get("BARKING_CLAUDE_MODEL")?
                 .unwrap_or_else(|| DEFAULT_CLAUDE_MODEL.into());
             if !safe_arg(&model) {
                 return Err(format!("BARKING_CLAUDE_MODEL「{model}」含非法字符"));
             }
             let binary =
-                crate::config::get("BARKING_CLAUDE").unwrap_or_else(|| DEFAULT_CLAUDE.into());
+                crate::config::get("BARKING_CLAUDE")?.unwrap_or_else(|| DEFAULT_CLAUDE.into());
             let host = Host::Native;
             let tools = match opts.mode {
                 Mode::Reverse => CLAUDE_REVERSE_TOOLS,

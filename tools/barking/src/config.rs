@@ -29,6 +29,27 @@ pub const FILE: &str = "barking.toml";
 const DEFAULT_NAME: &str = "barking";
 const DEFAULT_PREFIX: &str = "BARKING";
 const DEFAULT_TEMPLATES: &str = "templates";
+/// Every machine key a command reads. `[machine]` accepts these and, with
+/// `[app] env_prefix`, their prefixed forms; anything else is a typo.
+pub const MACHINE_KEYS: [&str; 17] = [
+    "BARKING_CHROME",
+    "BARKING_CLAUDE",
+    "BARKING_CLAUDE_MODEL",
+    "BARKING_CODEX",
+    "BARKING_CODEX_MODEL",
+    "BARKING_EXECUTOR",
+    "BARKING_IDENTITY_ALLOW",
+    "BARKING_IDENTITY_HANDLES",
+    "BARKING_IDENTITY_PATTERNS",
+    "BARKING_POPPLER",
+    "BARKING_WSL_CODEX",
+    "BARKING_WSL_DISTRO",
+    "OPENLIST_ACCOUNT_BASE_PATH",
+    "OPENLIST_PASSWORD",
+    "OPENLIST_ROOT",
+    "OPENLIST_URL",
+    "OPENLIST_USERNAME",
+];
 
 #[derive(Deserialize, Default, Debug)]
 #[serde(deny_unknown_fields)]
@@ -352,6 +373,7 @@ impl Layer {
 
 #[derive(Debug)]
 pub struct Config {
+    root: PathBuf,
     name: String,
     prefix: String,
     templates: PathBuf,
@@ -386,8 +408,33 @@ impl Config {
                 path.display()
             ));
         }
-        let templates =
-            root.join(nonempty(file.templates.dir).unwrap_or_else(|| DEFAULT_TEMPLATES.into()));
+        // The name becomes part of temporary directories that some commands
+        // remove recursively.
+        if !is_one_component(&name) {
+            return Err(format!(
+                "{}: [app] name 须是单个普通目录名（不含路径分隔符，也不是 . 或 ..）",
+                path.display()
+            ));
+        }
+        let templates = nonempty(file.templates.dir).unwrap_or_else(|| DEFAULT_TEMPLATES.into());
+        if !stays_below(&templates) {
+            return Err(format!(
+                "{}: [templates] dir 须是仓库内的相对路径",
+                path.display()
+            ));
+        }
+        let templates = root.join(templates);
+        let known: Vec<String> = MACHINE_KEYS
+            .iter()
+            .flat_map(|k| aliases(&prefix, k))
+            .collect();
+        if let Some(bad) = file.machine.keys().find(|k| !known.contains(k)) {
+            return Err(format!(
+                "{}: [machine] 不认识键 {bad}；可用：{}",
+                path.display(),
+                known.join("、")
+            ));
+        }
         file.cards
             .check()
             .map_err(|e| format!("{}: [cards] {e}", path.display()))?;
@@ -413,7 +460,16 @@ impl Config {
                 path.display()
             ));
         }
+        // Absent is the normal case; anything else must not pass for "empty".
+        // The error carries no file content.
+        let dotenv_path = root.join(".env");
+        let dotenv = match fs::read_to_string(&dotenv_path) {
+            Ok(text) => parse_dotenv(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(e) => return Err(format!("{}: {e}", dotenv_path.display())),
+        };
         Ok(Config {
+            root: root.to_path_buf(),
             name,
             prefix,
             templates,
@@ -423,7 +479,7 @@ impl Config {
             offsite: file.offsite,
             publish: file.publish,
             review: file.review,
-            dotenv: parse_dotenv(&fs::read_to_string(root.join(".env")).unwrap_or_default()),
+            dotenv,
         })
     }
 
@@ -464,12 +520,7 @@ impl Config {
 
     /// The names a key is looked up under, in order.
     fn aliases(&self, key: &str) -> Vec<String> {
-        match key.strip_prefix("BARKING_") {
-            Some(rest) if self.prefix != DEFAULT_PREFIX => {
-                vec![format!("{}_{rest}", self.prefix), key.to_string()]
-            }
-            _ => vec![key.to_string()],
-        }
+        aliases(&self.prefix, key)
     }
 
     /// A machine key's value and its layer; empty values count as unset.
@@ -502,18 +553,51 @@ impl Config {
         self.lookup(key).map(|(v, _)| v)
     }
 
-    /// A template file's text, relative to the template directory.
+    /// A template file's text, relative to the template directory, bytes as
+    /// checked out (callers that want LF fold it themselves). It must resolve
+    /// inside the repository.
     pub fn template(&self, rel: &str) -> Result<String, String> {
         let path = self.templates.join(rel);
-        fs::read_to_string(&path)
-            .map(|t| t.replace("\r\n", "\n"))
-            .map_err(|e| {
-                format!(
-                    "模板 {}: {e}（模板目录由 {FILE} 的 [templates] dir 指定）",
-                    path.display()
-                )
-            })
+        let fail = |why: String| {
+            format!(
+                "模板 {}: {why}（模板目录由 {FILE} 的 [templates] dir 指定）",
+                path.display()
+            )
+        };
+        if !stays_below(rel) {
+            return Err(fail("须是模板目录内的相对路径".into()));
+        }
+        let real = path.canonicalize().map_err(|e| fail(e.to_string()))?;
+        let root = self.root.canonicalize().map_err(|e| fail(e.to_string()))?;
+        if !real.starts_with(&root) {
+            return Err(fail("指向仓库之外".into()));
+        }
+        fs::read_to_string(&real).map_err(|e| fail(e.to_string()))
     }
+}
+
+fn aliases(prefix: &str, key: &str) -> Vec<String> {
+    match key.strip_prefix("BARKING_") {
+        Some(rest) if prefix != DEFAULT_PREFIX => {
+            vec![format!("{prefix}_{rest}"), key.to_string()]
+        }
+        _ => vec![key.to_string()],
+    }
+}
+
+/// Relative, and no step leads upwards.
+fn stays_below(path: &str) -> bool {
+    use std::path::Component;
+    Path::new(path)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+fn is_one_component(name: &str) -> bool {
+    use std::path::Component;
+    let mut parts = Path::new(name).components();
+    matches!((parts.next(), parts.next()), (Some(Component::Normal(p)), None) if p == name)
+        && !name.contains('\\')
 }
 
 fn nonempty(s: Option<String>) -> Option<String> {
@@ -545,11 +629,16 @@ fn unquote(v: &str) -> &str {
         .unwrap_or(v)
 }
 
-/// The repository root: the nearest ancestor of `dir` holding `barking.toml`
-/// or `EDITORIAL.md`.
+/// The repository root: the nearest ancestor of `dir` that is a git work tree
+/// (`.git`, a file in linked worktrees) and holds `barking.toml` or
+/// `EDITORIAL.md`, so a stray `barking.toml` deeper down cannot swap the
+/// rules. Outside any git work tree (tests, scratch copies) the nearest
+/// ancestor holding either file.
 pub fn find_root(dir: &Path) -> Result<PathBuf, String> {
     let abs = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let in_git = abs.ancestors().any(|p| p.join(".git").exists());
     abs.ancestors()
+        .filter(|p| !in_git || p.join(".git").exists())
         .find(|p| p.join(FILE).is_file() || p.join("EDITORIAL.md").is_file())
         .map(Path::to_path_buf)
         .ok_or_else(|| {
@@ -588,10 +677,19 @@ pub fn scratch(what: &str) -> PathBuf {
         .unwrap_or_else(|_| std::env::temp_dir().join(format!("{DEFAULT_NAME}-{what}")))
 }
 
-/// A machine key from the current repository's layers; `None` outside a
-/// repository or when unset everywhere.
-pub fn get(key: &str) -> Option<String> {
-    current().ok()?.get(key)
+/// A machine key from the current repository's layers. Outside a repository
+/// only the process environment counts; a repository whose configuration
+/// cannot be read is an error, not "unset".
+pub fn get(key: &str) -> Result<Option<String>, String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("当前目录：{e}"))?;
+    get_from(&cwd, key)
+}
+
+fn get_from(dir: &Path, key: &str) -> Result<Option<String>, String> {
+    if find_root(dir).is_err() {
+        return Ok(std::env::var(key).ok().filter(|v| !v.trim().is_empty()));
+    }
+    Ok(for_dir(dir)?.get(key))
 }
 
 #[cfg(test)]
@@ -626,21 +724,26 @@ mod tests {
         let dir = repo(
             "layers",
             Some(
-                "[app]\nname = \"radar\"\nenv_prefix = \"RADAR\"\n[machine]\nBARKING_ZZ_A = \"file\"\nBARKING_ZZ_B = \"file\"\nOPENLIST_ZZ_ROOT = \"/radar\"\n",
+                "[app]\nname = \"radar\"\nenv_prefix = \"RADAR\"\n[machine]\nBARKING_WSL_DISTRO = \"file\"\nRADAR_WSL_CODEX = \"file\"\nOPENLIST_ROOT = \"/radar\"\n",
             ),
-            Some("# c\nexport RADAR_ZZ_B='dot'\nBARKING_ZZ_C=\"dot-generic\"\nBARKING_ZZ_EMPTY=\n"),
+            Some(
+                "# c\nexport RADAR_WSL_CODEX='dot'\nBARKING_ZZ_C=\"dot-generic\"\nBARKING_ZZ_EMPTY=\n",
+            ),
         );
         let c = Config::load(&dir).unwrap();
-        assert_eq!(c.lookup("BARKING_ZZ_A"), Some(("file".into(), Layer::File)));
         assert_eq!(
-            c.lookup("BARKING_ZZ_B"),
+            c.lookup("BARKING_WSL_DISTRO"),
+            Some(("file".into(), Layer::File))
+        );
+        assert_eq!(
+            c.lookup("BARKING_WSL_CODEX"),
             Some(("dot".into(), Layer::DotEnv))
         );
         assert_eq!(
             c.lookup("BARKING_ZZ_C"),
             Some(("dot-generic".into(), Layer::DotEnv))
         );
-        assert_eq!(c.get("OPENLIST_ZZ_ROOT").as_deref(), Some("/radar"));
+        assert_eq!(c.get("OPENLIST_ROOT").as_deref(), Some("/radar"));
         assert_eq!(c.get("BARKING_ZZ_EMPTY"), None);
         assert_eq!(
             c.aliases("BARKING_CHROME"),
@@ -762,6 +865,80 @@ mod tests {
             assert!(Config::load(&d).is_err(), "{bad}");
             let _ = fs::remove_dir_all(&d);
         }
+    }
+
+    #[test]
+    fn unknown_machine_keys_bad_names_and_escaping_templates_are_errors() {
+        for (i, bad) in [
+            "[machine]\nBARKING_CHORME = \"x\"",
+            "[machine]\nRADAR_CHROME = \"x\"",
+            "[app]\nname = \"/tmp/x\"",
+            "[app]\nname = \"..\"",
+            "[app]\nname = \"a/b\"",
+            "[app]\nname = \"a\\\\b\"",
+            "[templates]\ndir = \"../x\"",
+            "[templates]\ndir = \"/etc\"",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let d = repo(&format!("p5-bad{i}"), Some(bad), None);
+            assert!(Config::load(&d).is_err(), "{bad}");
+            let _ = fs::remove_dir_all(&d);
+        }
+        let d = repo(
+            "p5-ok",
+            Some("[app]\nenv_prefix = \"RADAR\"\n[machine]\nRADAR_CHROME = \"x\""),
+            None,
+        );
+        fs::create_dir_all(d.join("templates")).unwrap();
+        // Bytes as checked out: a CRLF checkout keeps its CRLF.
+        fs::write(d.join("templates/a.html"), "<p>\r\n</p>\r\n").unwrap();
+        let c = Config::load(&d).unwrap();
+        assert_eq!(c.template("a.html").unwrap(), "<p>\r\n</p>\r\n");
+        assert!(c.template("../barking.toml").is_err());
+        assert!(c.template("/etc/hosts").is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/hosts", d.join("templates/out")).unwrap();
+            assert!(c.template("out").is_err());
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn unreadable_dotenv_is_an_error_without_its_content() {
+        let d = repo("p5-dotenv", None, None);
+        fs::write(d.join(".env"), b"OPENLIST_PASSWORD=hunter2\xff\n").unwrap();
+        let err = Config::load(&d).unwrap_err();
+        assert!(err.contains(".env") && !err.contains("hunter2"), "{err}");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_nested_barking_toml_does_not_shadow_the_work_tree() {
+        let d = repo("p5-root", Some(""), None);
+        let nested = d.join("docs/2612/1206/images");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join(FILE), "").unwrap();
+        // No git anywhere: the nearest file wins, as before.
+        assert_eq!(find_root(&nested).unwrap(), nested);
+        // `.git` may be a file (linked worktree).
+        fs::write(d.join(".git"), "gitdir: x\n").unwrap();
+        assert_eq!(find_root(&nested).unwrap(), d);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn outside_a_repository_the_environment_still_counts() {
+        let d = std::env::temp_dir().join(format!("barking-norepo-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        // PATH is set in every test environment and is not a config key.
+        assert!(get_from(&d, "PATH").unwrap().is_some());
+        assert_eq!(get_from(&d, "BARKING_ZZ_UNSET").unwrap(), None);
+        fs::write(d.join(FILE), "[nope]\n").unwrap();
+        assert!(get_from(&d, "PATH").is_err());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
