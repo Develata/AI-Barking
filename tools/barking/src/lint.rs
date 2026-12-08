@@ -556,6 +556,14 @@ pub fn key_numbers(line: &str) -> Vec<String> {
     out
 }
 
+/// Top-level repo folders holding assets shared across issues; a path under
+/// one in `images/README.md` is repo-relative, not issue-relative.
+const REPO_ASSET_DIRS: &[&str] = &["common_images/", "brand/"];
+
+fn is_repo_asset(tok: &str) -> bool {
+    REPO_ASSET_DIRS.iter().any(|d| tok.starts_with(d))
+}
+
 /// Relative image paths mentioned on one line, e.g. `01-a.png` or
 /// `../sources/usage/x.png`. URLs (containing `//`) are skipped.
 pub fn image_refs_in_line(line: &str) -> Vec<&str> {
@@ -779,8 +787,18 @@ fn lint_images(
     };
 
     let mut referenced = BTreeSet::new();
+    let root = card::repo_root(images).ok();
     for (i, line) in md.lines().enumerate() {
         for tok in image_refs_in_line(line) {
+            // A shared asset named by its repo path (the mascot reference) is
+            // not an issue image: it only has to exist at the repo root.
+            if is_repo_asset(tok) {
+                let found = root.as_ref().is_some_and(|r| r.join(tok).is_file());
+                if !found {
+                    sink.error(Some(i + 1), format!("配图说明提到的仓库素材 {tok} 不存在"));
+                }
+                continue;
+            }
             // Only `images/` itself is checked for unlisted files below.
             let in_publish = era.publish && tok.starts_with("publish/");
             if let Some(name) = Path::new(tok).file_name().and_then(|n| n.to_str())
@@ -2076,6 +2094,36 @@ mod tests {
                 "images/00-cover.png 未在配图说明中出现"
             ]
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn repo_assets_resolve_from_the_repo_root() {
+        let root = std::env::temp_dir()
+            .join("barking-lint-test")
+            .join(format!("{}-asset", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("common_images")).unwrap();
+        fs::write(root.join("EDITORIAL.md"), "x").unwrap();
+        fs::write(root.join("common_images").join("mascot-reference.png"), b"x").unwrap();
+        let images = root.join("docs").join("2612").join("1209").join("images");
+        fs::create_dir_all(&images).unwrap();
+        fs::write(
+            images.join("README.md"),
+            "## 正式配图\n\n## 备用图\n\n参考 common_images/mascot-reference.png 与 common_images/gone.png\n",
+        )
+        .unwrap();
+        let mut era = PUBLISH_ERA;
+        era.publish = false;
+        let mut out = Vec::new();
+        lint_images(&images, era, None, &BTreeSet::new(), &mut out);
+        // Missing covers etc. are expected here; only path findings matter.
+        let msgs: Vec<&str> = out
+            .iter()
+            .map(|f| f.msg.as_str())
+            .filter(|m| m.contains("common_images"))
+            .collect();
+        assert_eq!(msgs, ["配图说明提到的仓库素材 common_images/gone.png 不存在"]);
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -16,7 +16,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
@@ -319,12 +318,14 @@ fn ledger_line(deck: &Deck, e: &Entry) -> String {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
-    const USAGE: &str = "用法：barking cover-draw <期次目录> [--seed N]";
+    const USAGE: &str = "用法：barking cover-draw <期次目录> [--redraw | --seed N]";
     let mut dir: Option<PathBuf> = None;
     let mut seed: Option<u64> = None;
+    let mut redraw = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--redraw" => redraw = true,
             "--seed" => match it.next().and_then(|s| s.parse().ok()) {
                 Some(s) => seed = Some(s),
                 None => {
@@ -343,7 +344,16 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    match draw_report(&dir, seed) {
+    if redraw && seed.is_some() {
+        eprintln!("--redraw 与 --seed 只能二选一\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let pick = match (seed, redraw) {
+        (Some(s), _) => Pick::Seed(s),
+        (None, true) => Pick::Redraw,
+        (None, false) => Pick::First,
+    };
+    match draw_report(&dir, pick) {
         Ok(text) => {
             print!("{text}");
             ExitCode::SUCCESS
@@ -355,20 +365,40 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn draw_report(dir: &Path, seed: Option<u64>) -> Result<String, String> {
+/// Which draw to make. The default is fixed per issue, so rerunning the
+/// command reproduces the draw already recorded in `images/README.md`;
+/// EDITORIAL allows one redraw, which is also fixed.
+#[derive(Clone, Copy)]
+enum Pick {
+    First,
+    Redraw,
+    Seed(u64),
+}
+
+/// FNV-1a over the issue path: a stable seed per issue.
+fn issue_seed(yymm: &str, mmdd: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in format!("barking-cover:{yymm}/{mmdd}").bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+fn draw_report(dir: &Path, pick: Pick) -> Result<String, String> {
     let issue = Issue::resolve(dir)?;
     let deck = Deck::load(&issue.root)?;
     let hist = history(&issue.root, issue.key())?;
     let banned = deck.banned(&hist);
-    let seed = seed.unwrap_or_else(|| {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
-        nanos ^ (u64::from(std::process::id()) << 32)
-    });
+    let base = issue_seed(&issue.yymm, &issue.mmdd);
+    let (seed, label) = match pick {
+        Pick::First => (base, "首抽"),
+        Pick::Redraw => (base.wrapping_add(1), "重抽"),
+        Pick::Seed(s) => (s, "指定种子"),
+    };
     let (a, b) = draw(&deck, &banned, seed);
 
-    let mut s = format!("{} 期封面抽签（种子 {seed}）\n本期排除：\n", issue.mmdd);
+    let mut s = format!("{} 期封面抽签（{label}，种子 {seed}）\n本期排除：\n", issue.mmdd);
     for axis in &deck.axis {
         let used: Vec<String> = banned[&axis.key]
             .iter()
@@ -589,5 +619,11 @@ values = [
             ledger_line(&d, &entry("底色=浅；画风=甲")),
             "封面抽签：画风=甲；底色=浅"
         );
+    }
+
+    #[test]
+    fn issue_seed_is_stable_and_distinct() {
+        assert_eq!(issue_seed("2612", "1209"), issue_seed("2612", "1209"));
+        assert_ne!(issue_seed("2612", "1209"), issue_seed("2612", "1210"));
     }
 }
