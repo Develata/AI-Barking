@@ -262,6 +262,19 @@ fn commit_exact(root: &Path, files: &[String], msg: &str) -> Result<(), String> 
     Ok(())
 }
 
+/// The rehearsal's stand-in for `git fetch`, which writes: the gate reads
+/// `origin/main`, so it must still be what the remote has.
+fn check_remote_head(root: &Path) -> Result<(), String> {
+    let remote = repo::git(root, &["ls-remote", "origin", "refs/heads/main"])?;
+    let local = repo::git(root, &["rev-parse", "refs/remotes/origin/main"])?;
+    if remote.split_whitespace().next() != Some(local.trim()) {
+        return Err(
+            "远端 main 与本地记录的 origin/main 不一致：先 git fetch origin，再预演".into(),
+        );
+    }
+    Ok(())
+}
+
 fn ship(opts: &Opts) -> Result<(), String> {
     let issue = Issue::resolve(&opts.dir)?;
     let root = issue.root.clone();
@@ -278,8 +291,17 @@ fn ship(opts: &Opts) -> Result<(), String> {
         ));
     }
 
-    println!("== [1/6] 同步远端与门禁（git fetch origin）");
-    repo::git(&root, &["fetch", "-q", "origin"])?;
+    // Everything the upload would refuse, before the fetch, the manifest and
+    // the commits.
+    offsite::prepare(&root, &issue.dir, true)?;
+
+    if opts.go {
+        println!("== [1/6] 同步远端与门禁（git fetch origin）");
+        repo::git(&root, &["fetch", "-q", "origin"])?;
+    } else {
+        println!("== [1/6] 门禁（预演不 fetch，只核对远端 main）");
+        check_remote_head(&root)?;
+    }
     let branch = repo::git(&root, &["rev-parse", "--abbrev-ref", "HEAD"])?;
     if branch.trim() != "main" {
         return Err(format!(
@@ -292,8 +314,12 @@ fn ship(opts: &Opts) -> Result<(), String> {
     }
     gate(&root, &mmdd, "开工前")?;
 
-    println!("== [2/6] publish-check（会就地压缩 PNG、补 offsite.tsv）");
-    if publish::check(&issue) != ExitCode::SUCCESS {
+    if opts.go {
+        println!("== [2/6] publish-check（会就地压缩 PNG、补 offsite.tsv）");
+    } else {
+        println!("== [2/6] publish-check（预演：只检查，不改文件）");
+    }
+    if publish::check(&issue, opts.go) != ExitCode::SUCCESS {
         return Err("publish-check 未通过，已停止".into());
     }
 
@@ -326,7 +352,7 @@ fn ship(opts: &Opts) -> Result<(), String> {
     }
     if !opts.go {
         println!(
-            "-- 预演结束：未暂存、未提交、未上传、未推送（publish-check 可能已压缩 PNG、补写 offsite.tsv）。确认无误后加 --go 执行。"
+            "-- 预演结束：没有改任何文件，未暂存、未提交、未上传、未推送；offsite.tsv 在 --go 时写入并进第 2 批。确认无误后加 --go 执行。"
         );
         return Ok(());
     }

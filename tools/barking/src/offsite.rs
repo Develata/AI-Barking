@@ -11,8 +11,10 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -87,30 +89,99 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // Logged in on first use, so listing alone needs no credentials.
-    let mut client: Option<OpenList> = None;
-    let mut client_root: Option<PathBuf> = None;
-    let mut failed = 0usize;
+    // The rules and the account are those of the repository holding each
+    // issue, wherever the command is run from.
+    let mut targets = Vec::new();
     for d in &opts.dirs {
-        // The rules and the account are those of the repository holding the
-        // issue, wherever the command is run from.
         let found = crate::config::locate(Path::new(d)).and_then(|root| match root {
             Some(r) => Ok(r),
             None => crate::repo_root().map_err(|e| e.to_string()),
         });
-        let root = match found {
-            Ok(r) => r,
+        match found {
+            Ok(root) => targets.push((d, root)),
             Err(e) => {
                 eprintln!("error: {e}");
                 return ExitCode::from(2);
             }
-        };
-        if client_root.as_ref() != Some(&root) {
-            client = None;
-            client_root = Some(root.clone());
         }
+    }
+    let failed = if opts.upload {
+        upload_all(&targets, opts.jobs)
+    } else {
+        let mut failed = 0;
+        for (d, root) in &targets {
+            println!("== {d}");
+            if let Err(e) = process(root, Path::new(d), false, opts.jobs, &mut None) {
+                println!("error: {e}");
+                failed += 1;
+            }
+        }
+        failed
+    };
+    println!("-- {failed} 个失败");
+    if failed > 0 {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// Uploads several issues. Every upload set is checked, and every remote
+/// directory listed, before anything is written or sent: one bad issue stops
+/// them all. Returns the number of failures.
+fn upload_all(targets: &[(&String, PathBuf)], jobs: usize) -> usize {
+    let refused = |d: &str, e: String| println!("== {d}\nerror: {e}");
+    let mut prepared = Vec::new();
+    let mut failed = 0;
+    for (d, root) in targets {
+        match prepare(root, Path::new(d), true) {
+            Ok(t) => prepared.push((d, t)),
+            Err(e) => {
+                refused(d, e);
+                failed += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        return failed;
+    }
+    // Logged in on first use; one account per repository.
+    let mut clients: Vec<(PathBuf, OpenList)> = Vec::new();
+    let mut plans = Vec::new();
+    for (d, target) in prepared {
+        if target.entries.is_empty() {
+            plans.push((d, target, None));
+            continue;
+        }
+        let known = clients.iter().position(|(r, _)| *r == target.root);
+        let listed = known.map_or_else(
+            || {
+                let settings = Settings::load(&target.config)?;
+                clients.push((target.root.clone(), OpenList::connect(&settings, jobs)?));
+                Ok(clients.len() - 1)
+            },
+            Ok,
+        );
+        let listed =
+            listed.and_then(|c: usize| list_target(&clients[c].1, &target).map(|l| (c, l)));
+        match listed {
+            Ok(l) => plans.push((d, target, Some(l))),
+            Err(e) => {
+                refused(d, e);
+                return 1;
+            }
+        }
+    }
+    for (d, target, listed) in plans {
         println!("== {d}");
-        match process(&root, Path::new(d), opts.upload, opts.jobs, &mut client) {
+        let done = match listed {
+            None => {
+                println!("没有不入库的原件");
+                Ok(0)
+            }
+            Some((c, listing)) => transfer(&clients[c].1, &target, listing, jobs),
+        };
+        match done {
             Ok(n) => failed += n,
             Err(e) => {
                 println!("error: {e}");
@@ -118,12 +189,7 @@ pub fn run(args: &[String]) -> ExitCode {
             }
         }
     }
-    println!("-- {failed} 个失败");
-    if failed > 0 {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    }
+    failed
 }
 
 fn parse_args(args: &[String]) -> Result<Opts, String> {
@@ -165,7 +231,75 @@ fn parse_jobs(s: &str) -> Result<usize, String> {
     }
 }
 
-/// Returns the number of files that failed to upload.
+/// One issue of an `offsite` run, checked and not yet touched.
+pub(crate) struct Target {
+    root: PathBuf,
+    config: Arc<Config>,
+    issue: PathBuf,
+    yymm: String,
+    mmdd: String,
+    entries: Vec<Entry>,
+}
+
+/// Enumerates and checks without writing or connecting. With `upload`, the
+/// checks of [`check_upload_set`]; without, only that the manifest this run
+/// would rewrite can be read and written.
+pub(crate) fn prepare(root: &Path, dir: &Path, upload: bool) -> Result<Target, String> {
+    let (yymm, mmdd) = issue_key(root, dir)?;
+    let config = crate::config::for_dir(root)?;
+    let entries = ignored_files(root, &yymm, &mmdd)?;
+    let issue = root.join("docs").join(&yymm).join(&mmdd);
+    if upload {
+        check_upload_set(&issue, &entries)?;
+    } else if !entries.is_empty() {
+        check_writable(&entries)?;
+        if !config.offsite().verified_manifest {
+            read_manifest(&issue.join("sources").join(MANIFEST))?;
+        }
+    }
+    Ok(Target {
+        root: root.to_path_buf(),
+        config,
+        issue,
+        yymm,
+        mmdd,
+        entries,
+    })
+}
+
+/// What the remote holds for one target.
+struct Listing {
+    /// (remote path, local size), index-aligned with the target's entries.
+    files: Vec<(String, u64)>,
+    sizes: HashMap<String, u64>,
+    /// Directories the remote does not have yet.
+    absent: BTreeSet<String>,
+}
+
+/// One listing per remote directory instead of one lookup per file. Only "not
+/// found" means a directory to create; any other failure stops the upload,
+/// since what is there cannot be known.
+fn list_target(ol: &OpenList, t: &Target) -> Result<Listing, String> {
+    let files: Vec<(String, u64)> = t
+        .entries
+        .iter()
+        .map(|e| {
+            let path = format!("{}/{}/{}/{}", ol.root, t.yymm, t.mmdd, e.rel);
+            (path, e.size)
+        })
+        .collect();
+    let (sizes, absent) = ol
+        .snapshot(parents(&files, 0..files.len()))
+        .map_err(|(d, e)| format!("列不出远端 {}：{e}；未上传任何文件", ol.shown(&d)))?;
+    Ok(Listing {
+        files,
+        sizes,
+        absent,
+    })
+}
+
+/// Lists, or uploads, one issue. Returns the number of files that failed to
+/// upload.
 pub(crate) fn process(
     root: &Path,
     dir: &Path,
@@ -173,51 +307,48 @@ pub(crate) fn process(
     jobs: usize,
     client: &mut Option<OpenList>,
 ) -> Result<usize, String> {
-    let (yymm, mmdd) = issue_key(root, dir)?;
-    let config = crate::config::for_dir(root)?;
-    let verified = config.offsite().verified_manifest;
-    let entries = ignored_files(root, &yymm, &mmdd)?;
-    let issue = root.join("docs").join(&yymm).join(&mmdd);
-    if upload {
-        check_upload_set(&issue, &entries)?;
-    }
-    if entries.is_empty() {
+    let target = prepare(root, dir, upload)?;
+    if target.entries.is_empty() {
         println!("没有不入库的原件");
         return Ok(0);
     }
-    if !verified {
-        write_manifest(&issue, &entries)?;
-    }
     if !upload {
-        if verified {
-            write_state(&issue, LOCAL_MANIFEST, UNVERIFIED, &entries)?;
+        if target.config.offsite().verified_manifest {
+            write_state(&target.issue, LOCAL_MANIFEST, UNVERIFIED, &target.entries)?;
+        } else {
+            write_manifest(&target.issue, &target.entries)?;
         }
         return Ok(0);
     }
-    // Fingerprints of the last verified upload: a file that changed without
-    // changing size must be sent again.
-    let previous = if verified {
-        // Before anything is sent: the manifest must be writable afterwards.
-        checked_manifest_path(&issue, MANIFEST)?;
-        verified_fingerprints(&issue)
-    } else {
-        HashMap::new()
-    };
-
     if client.is_none() {
-        *client = Some(OpenList::connect(&Settings::load(&config)?, jobs)?);
+        *client = Some(OpenList::connect(&Settings::load(&target.config)?, jobs)?);
     }
     let Some(ol) = client.as_ref() else {
         unreachable!("client was just set")
     };
-    // (remote path, local size), index-aligned with `entries`.
-    let files: Vec<(String, u64)> = entries
-        .iter()
-        .map(|e| (format!("{}/{yymm}/{mmdd}/{}", ol.root, e.rel), e.size))
-        .collect();
+    let listing = list_target(ol, &target)?;
+    transfer(ol, &target, listing, jobs)
+}
 
-    // One listing per remote directory instead of one lookup per file.
-    let (remote, unlisted) = ol.snapshot(parents(&files, 0..files.len()));
+fn transfer(ol: &OpenList, t: &Target, listing: Listing, jobs: usize) -> Result<usize, String> {
+    let Listing {
+        files,
+        sizes: remote,
+        absent: missing,
+    } = listing;
+    let (entries, issue) = (&t.entries, &t.issue);
+    let verified = t.config.offsite().verified_manifest;
+    // Fingerprints of the last verified upload: a file that changed without
+    // changing size must be sent again.
+    let previous = if verified {
+        // Before anything is sent: the manifest must be writable afterwards.
+        checked_manifest_path(issue, MANIFEST)?;
+        verified_fingerprints(issue)?
+    } else {
+        write_manifest(issue, entries)?;
+        HashMap::new()
+    };
+
     let mut todo = unmatched(&files, &remote, 0..files.len());
     if verified {
         todo.extend((0..files.len()).filter(|&i| {
@@ -237,24 +368,15 @@ pub(crate) fn process(
     if todo.is_empty() {
         if verified {
             println!("远端已有全部 {skipped} 个文件，{same}");
-            write_state(&issue, MANIFEST, VERIFIED, &entries)?;
+            write_state(issue, MANIFEST, VERIFIED, entries)?;
         } else {
             println!("远端已有全部 {skipped} 个文件，{same}，跳过");
         }
         return Ok(0);
     }
-    let missing: BTreeSet<String> = unlisted
-        .into_iter()
-        .map(|(d, e)| {
-            let shown = ol.shown(&d);
-            if e.contains("object not found") {
-                println!("note: 远端还没有 {shown}，该目录的文件全部上传");
-            } else {
-                println!("note: 远端列不出 {shown}（{e}），按空目录处理");
-            }
-            d
-        })
-        .collect();
+    for d in &missing {
+        println!("note: 远端还没有 {}，该目录的文件全部上传", ol.shown(d));
+    }
     let mode = match jobs {
         1 => "串行".to_string(),
         n => format!("{n} 路并发"),
@@ -306,14 +428,14 @@ pub(crate) fn process(
         }
     }
     let uploaded = sent.len();
-    let bad = verify(ol, &entries, &files, sent);
+    let bad = verify(ol, entries, &files, sent);
     failed += bad;
     println!(
         "已上传并核对 {} 个，跳过 {skipped} 个，失败 {failed} 个",
         uploaded - bad
     );
     if verified && failed == 0 {
-        write_state(&issue, MANIFEST, VERIFIED, &entries)?;
+        write_state(issue, MANIFEST, VERIFIED, entries)?;
     }
     Ok(failed)
 }
@@ -347,12 +469,23 @@ fn put_with_retry(ol: &OpenList, e: &Entry, remote: &str, unchanged: bool) -> Re
 fn verify(ol: &OpenList, entries: &[Entry], files: &[(String, u64)], sent: Vec<usize>) -> usize {
     let mut pending = sent;
     let mut round = 0;
-    let (remote, unlisted) = loop {
-        let (remote, unlisted) = ol.snapshot(parents(files, pending.iter().copied()));
-        pending = unmatched(files, &remote, pending);
-        // Only an absent file is worth waiting for; a wrong size stays wrong.
-        if round == VERIFY_RETRIES || pending.iter().all(|&i| remote.contains_key(&files[i].0)) {
-            break (remote, unlisted);
+    let (remote, absent) = loop {
+        match ol.snapshot(parents(files, pending.iter().copied())) {
+            Ok((remote, absent)) => {
+                pending = unmatched(files, &remote, pending);
+                // Only an absent file is worth waiting for; a wrong size
+                // stays wrong.
+                if round == VERIFY_RETRIES
+                    || pending.iter().all(|&i| remote.contains_key(&files[i].0))
+                {
+                    break (remote, absent);
+                }
+            }
+            Err((d, e)) if round == VERIFY_RETRIES => {
+                println!("error: 核对时列不出 {}：{e}", ol.shown(&d));
+                return pending.len();
+            }
+            Err(_) => {}
         }
         round += 1;
         std::thread::sleep(VERIFY_WAIT);
@@ -367,8 +500,8 @@ fn verify(ol: &OpenList, entries: &[Entry], files: &[(String, u64)], sent: Vec<u
         }
     }
     if !pending.is_empty() {
-        for (d, e) in unlisted {
-            println!("note: 核对时列不出 {}（{e}）", ol.shown(&d));
+        for d in absent {
+            println!("note: 核对时远端没有 {}", ol.shown(&d));
         }
     }
     pending.len()
@@ -553,10 +686,25 @@ pub(crate) fn missing_offsite(
         .collect()
 }
 
-/// Checks on what an upload is about to send and record, made before the
-/// manifest is rewritten and before any request: once a file has left the
-/// machine, a later gate cannot take it back.
-fn check_upload_set(issue: &Path, entries: &[Entry]) -> Result<(), String> {
+/// Names an `offsite.tsv` row cannot hold.
+fn check_writable(entries: &[Entry]) -> Result<(), String> {
+    let bad: Vec<String> = entries
+        .iter()
+        .filter(|e| e.rel.contains(['\t', '\n', '\r']))
+        .map(|e| e.rel.escape_debug().to_string())
+        .collect();
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "文件名含制表符或换行，清单记不下，先改名：{}",
+            bad.join("、")
+        ))
+    }
+}
+
+/// Names that must not be recorded or sent.
+pub(crate) fn check_names(entries: &[Entry]) -> Result<(), String> {
     let names = |keep: fn(&str) -> bool| -> Vec<&str> {
         entries
             .iter()
@@ -578,12 +726,15 @@ fn check_upload_set(issue: &Path, entries: &[Entry]) -> Result<(), String> {
             backslash.join("、")
         ));
     }
-    let path = issue.join("sources").join(MANIFEST);
-    let old = match fs::read_to_string(&path) {
-        Ok(t) => parse_manifest(&t),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
+    check_writable(entries)
+}
+
+/// Checks on what an upload is about to send and record, made before the
+/// manifest is rewritten and before any request: once a file has left the
+/// machine, a later gate cannot take it back.
+fn check_upload_set(issue: &Path, entries: &[Entry]) -> Result<(), String> {
+    check_names(entries)?;
+    let old = read_manifest(&issue.join("sources").join(MANIFEST))?;
     let present: BTreeSet<&str> = entries.iter().map(|e| e.rel.as_str()).collect();
     let missing = missing_offsite(&old, &present);
     if !missing.is_empty() {
@@ -697,31 +848,62 @@ pub(crate) fn git_ls_files(
 /// Write `text` unless the file already holds it; the working copy may have
 /// CRLF (`core.autocrlf`), so compare with line endings folded.
 pub(crate) fn write_if_changed(path: &Path, text: &str, what: &str) -> Result<(), String> {
+    write_when_different(path, text, what, |p, t| fs::write(p, t))
+}
+
+fn write_when_different(
+    path: &Path,
+    text: &str,
+    what: &str,
+    write: fn(&Path, &str) -> std::io::Result<()>,
+) -> Result<(), String> {
     let current = fs::read_to_string(path)
         .unwrap_or_default()
         .replace("\r\n", "\n");
     if current == text {
         println!("{} 未变（{what}）", path.display());
     } else {
-        fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         println!("写入 {}（{what}）", path.display());
     }
     Ok(())
 }
 
-/// Rows of an `offsite.tsv`: `(issue-relative path, bytes, sha256)`.
-/// Comment lines and malformed rows are skipped.
-pub(crate) fn parse_manifest(text: &str) -> Vec<(String, u64, String)> {
+/// `(issue-relative path, bytes, sha256)`.
+pub(crate) type Row = (String, u64, String);
+
+/// Rows of an `offsite.tsv`. Any other line is an error: a row skipped here
+/// would be dropped by the next rewrite, and with it the only proof of what
+/// was archived.
+pub(crate) fn parse_manifest(text: &str) -> Result<Vec<Row>, String> {
     text.lines()
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| {
-            let mut f = l.split('\t');
-            let path = f.next()?.trim();
-            let size = f.next()?.trim().parse().ok()?;
-            let sha = f.next()?.trim();
-            (!path.is_empty()).then(|| (path.to_string(), size, sha.to_string()))
+        .enumerate()
+        .filter(|(_, l)| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|(i, l)| {
+            let row = match l.split('\t').collect::<Vec<_>>()[..] {
+                [path, size, sha]
+                    if !path.is_empty()
+                        && sha.len() == 64
+                        && sha.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                {
+                    size.parse()
+                        .ok()
+                        .map(|n| (path.to_string(), n, sha.to_string()))
+                }
+                _ => None,
+            };
+            row.ok_or_else(|| format!("第 {} 行不是“路径<TAB>字节数<TAB>SHA-256”", i + 1))
         })
         .collect()
+}
+
+/// The manifest at `path`; none yet is no rows.
+pub(crate) fn read_manifest(path: &Path) -> Result<Vec<Row>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => parse_manifest(&text).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 pub(crate) fn write_manifest(issue: &Path, entries: &[Entry]) -> Result<(), String> {
@@ -742,25 +924,40 @@ fn write_state(issue: &Path, name: &str, state: &str, entries: &[Entry]) -> Resu
 }
 
 fn write_rows(path: &Path, mut text: String, entries: &[Entry]) -> Result<(), String> {
+    check_writable(entries)?;
     for e in entries {
         text.push_str(&format!("{}\t{}\t{}\n", e.rel, e.size, e.sha256));
     }
-    write_if_changed(path, &text, &format!("{} 个文件", entries.len()))
+    let what = format!("{} 个文件", entries.len());
+    write_when_different(path, &text, &what, replace_file)
+}
+
+/// Writes next to `path` and renames over it, so a run cut short leaves the
+/// old file whole.
+fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let written = fs::File::create(&temp)
+        .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
+        .and_then(|()| fs::rename(&temp, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    written
 }
 
 /// `(size, sha256)` per path of the last verified `offsite.tsv`; empty when it
 /// is absent or was not written by a verified upload.
-fn verified_fingerprints(issue: &Path) -> HashMap<String, (u64, String)> {
-    fs::read_to_string(issue.join("sources").join(MANIFEST))
-        .ok()
-        .filter(|text| text.lines().next() == Some(VERIFIED))
-        .map(|text| {
-            parse_manifest(&text)
-                .into_iter()
-                .map(|(path, size, sha)| (path, (size, sha)))
-                .collect()
-        })
-        .unwrap_or_default()
+fn verified_fingerprints(issue: &Path) -> Result<HashMap<String, (u64, String)>, String> {
+    let path = issue.join("sources").join(MANIFEST);
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    if text.lines().next() != Some(VERIFIED) {
+        return Ok(HashMap::new());
+    }
+    Ok(read_manifest(&path)?
+        .into_iter()
+        .map(|(path, size, sha)| (path, (size, sha)))
+        .collect())
 }
 
 /// Minimal OpenList API client: `/api/auth/login`, `/api/fs/list`, `/api/fs/put`
@@ -773,29 +970,38 @@ pub(crate) struct OpenList {
     token: String,
     /// Archive root: leading `/`, no trailing `/` (empty for the user's base path).
     root: String,
-    /// Values no message may show; see `redact`.
-    hidden: Vec<String>,
 }
 
-/// Adds `value` and the spellings a server or the HTTP client might echo to
-/// `hidden`, longest first. Strings under three characters would blank out
-/// ordinary words and identify nothing.
-fn hide(hidden: &mut Vec<String>, value: &str) {
-    let bare = value.trim_matches('/');
-    for v in [value, bare, &encode_path(value), &encode_path(bare)] {
-        if v.chars().count() >= 3 && !hidden.iter().any(|h| h == v) {
-            hidden.push(v.to_string());
+/// Why a request failed, in this program's own words. The server's `message`
+/// and the client library's error text can both carry the address, the
+/// account or the archive path, so neither is ever printed.
+#[derive(Debug, PartialEq)]
+enum Remote {
+    /// The server's explicit "object not found".
+    NotFound,
+    Http(u16),
+    Api(i64),
+    Transport(String),
+    Malformed(&'static str),
+}
+
+impl std::fmt::Display for Remote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Remote::NotFound => f.write_str("远端不存在"),
+            Remote::Http(status) => write!(f, "HTTP {status}"),
+            Remote::Api(code) => {
+                let kind = match code {
+                    401 => "（认证失败）",
+                    403 => "（无权限）",
+                    _ => "",
+                };
+                write!(f, "接口返回 code {code}{kind}")
+            }
+            Remote::Transport(kind) => write!(f, "请求失败：{kind}"),
+            Remote::Malformed(what) => write!(f, "响应{what}"),
         }
     }
-    hidden.sort_by_key(|h| std::cmp::Reverse(h.len()));
-}
-
-/// Remote errors can carry the server, the account or the archive path (the
-/// server's own `message`, or a URL in a client error).
-fn redact(text: &str, hidden: &[String]) -> String {
-    hidden
-        .iter()
-        .fold(text.to_string(), |t, h| t.replace(h.as_str(), "***"))
 }
 
 /// What a login needs, with the `[offsite]` guards already applied.
@@ -815,24 +1021,6 @@ struct Pinned {
 }
 
 impl Settings {
-    /// The secret-class values known before any request.
-    fn hidden(&self) -> Vec<String> {
-        let mut hidden = Vec::new();
-        let account = self.pinned.as_ref().and_then(|p| p.account.as_deref());
-        for v in [&self.base, &self.username, &self.password, &self.root] {
-            hide(&mut hidden, v);
-        }
-        hide(&mut hidden, account.unwrap_or(""));
-        if let Some((_, rest)) = self.base.split_once("://") {
-            let authority = rest.split('/').next().unwrap_or(rest);
-            let host = authority.rsplit('@').next().unwrap_or(authority);
-            hide(&mut hidden, authority);
-            hide(&mut hidden, host);
-            hide(&mut hidden, host.rsplit_once(':').map_or(host, |(h, _)| h));
-        }
-        hidden
-    }
-
     fn load(cfg: &Config) -> Result<Self, String> {
         let get = |k: &str| {
             cfg.get(k)
@@ -937,13 +1125,13 @@ fn check_remote(settings: &Settings) -> Result<(), String> {
     } else {
         &client.root
     };
-    client.list(dir).map(|_| ())
+    client.list(dir).map(|_| ()).map_err(|e| e.to_string())
 }
 
 impl OpenList {
     fn connect(settings: &Settings, jobs: usize) -> Result<Self, String> {
         let base = settings.base.clone();
-        // Status codes are read from the JSON `code` field, not the HTTP status.
+        // `api` reads the status itself, then the JSON `code`.
         // Keep one idle connection per upload thread (ureq keeps 3 per host),
         // so the threads do not redo the ~0.3 s TLS handshake on every file.
         let builder = ureq::Agent::config_builder()
@@ -957,16 +1145,14 @@ impl OpenList {
             None => builder,
         };
         let agent: ureq::Agent = builder.build().into();
-        let mut hidden = settings.hidden();
         let v = api(agent
             .post(format!("{base}/api/auth/login").as_str())
             .send_json(json!({ "username": settings.username, "password": settings.password })))
-        .map_err(|e| format!("OpenList 登录失败：{}", redact(&e, &hidden)))?;
+        .map_err(|e| format!("OpenList 登录失败：{e}"))?;
         let token = v["data"]["token"]
             .as_str()
             .ok_or("OpenList 登录响应缺少 token")?
             .to_string();
-        hide(&mut hidden, &token);
         let root = match &settings.pinned {
             None => settings.root.clone(),
             Some(p) => {
@@ -974,21 +1160,18 @@ impl OpenList {
                     .get(format!("{base}/api/me").as_str())
                     .header("Authorization", token.as_str())
                     .call())
-                .map_err(|e| format!("无法核对 OpenList 账号基本路径：{}", redact(&e, &hidden)))?;
+                .map_err(|e| format!("无法核对 OpenList 账号基本路径：{e}"))?;
                 let base_path = me["data"]["base_path"]
                     .as_str()
                     .ok_or("OpenList 未返回账号基本路径，拒绝上传")?;
-                hide(&mut hidden, base_path);
                 archive_root(base_path, p.account.as_deref(), &p.rules)?
             }
         };
-        hide(&mut hidden, &root);
         Ok(Self {
             agent,
             base,
             token,
             root,
-            hidden,
         })
     }
 
@@ -1000,43 +1183,47 @@ impl OpenList {
     }
 
     /// Remote file sizes under `dirs` keyed by full path, and the directories
-    /// that could not be listed (absent, or any other error) with the reason.
+    /// the remote does not have. Any other failure is returned with its
+    /// directory.
+    #[allow(clippy::type_complexity)]
     fn snapshot<'a>(
         &self,
         dirs: impl IntoIterator<Item = &'a str>,
-    ) -> (HashMap<String, u64>, Vec<(String, String)>) {
+    ) -> Result<(HashMap<String, u64>, BTreeSet<String>), (String, Remote)> {
         let mut sizes = HashMap::new();
-        let mut unlisted = Vec::new();
+        let mut absent = BTreeSet::new();
         for d in dirs {
             match self.list(d) {
                 Ok(m) => sizes.extend(m),
-                Err(e) => unlisted.push((d.to_string(), e)),
+                Err(Remote::NotFound) => {
+                    absent.insert(d.to_string());
+                }
+                Err(e) => return Err((d.to_string(), e)),
             }
         }
-        (sizes, unlisted)
+        Ok((sizes, absent))
     }
 
     /// Sizes of the files directly under `dir`. `per_page: 0` means all
     /// entries (`model.PageReq.Validate`); no `refresh`, so this reads
     /// OpenList's directory cache, which a put updates.
-    fn list(&self, dir: &str) -> Result<HashMap<String, u64>, String> {
+    fn list(&self, dir: &str) -> Result<HashMap<String, u64>, Remote> {
         let v = api(self
             .agent
             .post(format!("{}/api/fs/list", self.base).as_str())
             .header("Authorization", self.token.as_str())
-            .send_json(json!({ "path": dir, "password": "", "page": 1, "per_page": 0 })))
-        .map_err(|e| redact(&e, &self.hidden))?;
+            .send_json(json!({ "path": dir, "password": "", "page": 1, "per_page": 0 })))?;
         // An empty directory is `"content": null`; a reply without the field
         // says nothing about the directory.
         let content = v["data"]
             .as_object()
             .and_then(|d| d.get("content"))
             .filter(|c| c.is_null() || c.is_array())
-            .ok_or("列目录响应缺少 data.content 或类型不对")?;
-        Ok(file_sizes(dir, content))
+            .ok_or(Remote::Malformed("缺少 data.content 或类型不对"))?;
+        file_sizes(dir, content)
     }
 
-    fn put(&self, path: &str, body: &[u8]) -> Result<(), String> {
+    fn put(&self, path: &str, body: &[u8]) -> Result<(), Remote> {
         api(self
             .agent
             .put(format!("{}/api/fs/put", self.base).as_str())
@@ -1046,43 +1233,63 @@ impl OpenList {
             .content_type("application/octet-stream")
             .send(body))
         .map(|_| ())
-        .map_err(|e| redact(&e, &self.hidden))
     }
 }
 
 /// Files (not subdirectories) of an `fs/list` `content` array, keyed by full
-/// path; `null` content is an empty directory.
-fn file_sizes(dir: &str, content: &Value) -> HashMap<String, u64> {
-    content
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|o| o["is_dir"].as_bool() != Some(true))
-        .filter_map(|o| {
-            Some((
-                format!("{dir}/{}", o["name"].as_str()?),
-                o["size"].as_u64()?,
-            ))
-        })
-        .collect()
+/// path; `null` content is an empty directory. An entry without a plain name,
+/// a type and a size makes the whole listing unusable.
+fn file_sizes(dir: &str, content: &Value) -> Result<HashMap<String, u64>, Remote> {
+    let mut sizes = HashMap::new();
+    for o in content.as_array().into_iter().flatten() {
+        let name = o["name"]
+            .as_str()
+            .filter(|n| !n.is_empty() && !n.contains('/'));
+        match (name, o["is_dir"].as_bool(), o["size"].as_u64()) {
+            (Some(name), Some(false), Some(size)) => {
+                sizes.insert(format!("{dir}/{name}"), size);
+            }
+            (Some(_), Some(true), _) => {}
+            _ => return Err(Remote::Malformed("里有缺少名称、类型或大小的条目")),
+        }
+    }
+    Ok(sizes)
 }
 
-/// OpenList answers `{"code": 200, "message": ..., "data": ...}`; anything
-/// else is an error carrying its message.
-fn api(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value, String> {
-    let mut resp = r.map_err(|e| format!("请求失败：{e}"))?;
+/// OpenList answers HTTP 200 with `{"code": ..., "message": ..., "data": ...}`,
+/// errors included.
+fn api(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value, Remote> {
+    let mut resp = r.map_err(|e| Remote::Transport(transport_kind(&e)))?;
     let status = resp.status();
+    if !status.is_success() {
+        return Err(Remote::Http(status.as_u16()));
+    }
     let v: Value = resp
         .body_mut()
         .read_json()
-        .map_err(|e| format!("HTTP {status}，响应不是 JSON：{e}"))?;
+        .map_err(|_| Remote::Malformed("不是 JSON"))?;
     match v["code"].as_i64() {
         Some(200) => Ok(v),
-        code => Err(format!(
-            "HTTP {status}，code {}：{}",
-            code.map_or("?".into(), |c| c.to_string()),
-            v["message"].as_str().unwrap_or("")
-        )),
+        _ if v["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("object not found")) =>
+        {
+            Err(Remote::NotFound)
+        }
+        Some(code) => Err(Remote::Api(code)),
+        None => Err(Remote::Malformed("缺少 code")),
+    }
+}
+
+fn transport_kind(e: &ureq::Error) -> String {
+    match e {
+        ureq::Error::Timeout(_) => "超时".into(),
+        ureq::Error::HostNotFound => "域名解析失败".into(),
+        ureq::Error::ConnectionFailed => "连接失败".into(),
+        ureq::Error::Io(e) => format!("网络错误（{:?}）", e.kind()),
+        ureq::Error::BadUri(_) => "地址无效".into(),
+        ureq::Error::TooManyRedirects => "重定向过多".into(),
+        _ => "其它网络错误".into(),
     }
 }
 
@@ -1382,6 +1589,10 @@ mod tests {
         (url, log)
     }
 
+    fn listed(name: &str, size: u64) -> Value {
+        json!({ "content": [{ "name": name, "size": size, "is_dir": false }] })
+    }
+
     fn ok(data: Value) -> (u16, String) {
         (200, json!({ "code": 200, "data": data }).to_string())
     }
@@ -1467,7 +1678,7 @@ mod tests {
         assert!(!manifest.exists());
 
         // The remote reports another size after the put: no verified manifest.
-        let listing = |size: u64| ok(json!({ "content": [{ "name": "a.png", "size": size }] }));
+        let listing = |size: u64| ok(listed("a.png", size));
         let (url, _) = fake(move |line| match line {
             "POST /api/auth/login" => ok(json!({ "token": "t" })),
             "POST /api/fs/list" => listing(4),
@@ -1517,7 +1728,7 @@ mod tests {
         // Same size on the remote: nothing is sent, whatever was recorded.
         let (url, log) = fake(|line| match line {
             "POST /api/auth/login" => ok(json!({ "token": "t" })),
-            "POST /api/fs/list" => ok(json!({ "content": [{ "name": "a.png", "size": 5 }] })),
+            "POST /api/fs/list" => ok(listed("a.png", 5)),
             other => (404, format!("unexpected {other}")),
         });
         let mut client = Some(OpenList::connect(&fake_settings(&url, false), 1).unwrap());
@@ -1616,37 +1827,22 @@ mod tests {
     }
 
     #[test]
-    fn remote_errors_show_no_server_account_or_path() {
-        // A server that echoes everything back.
-        let echo = "user=svc-user pass=s3cr3t-pw tok=tok-123456 dir=/radar/2612 base=/team/home";
+    fn remote_errors_never_echo_the_server() {
+        // A server that echoes everything back, short values included.
+        let echo = "user=u pass=p tok=tk dir=/radar/2612 base=/team/home";
         let (url, _) = fake(move |line| match line {
-            "POST /api/auth/login" => ok(json!({ "token": "tok-123456" })),
-            "GET /api/me" => ok(json!({ "base_path": "/team/home" })),
+            "POST /api/auth/login" => ok(json!({ "token": "tk" })),
+            "GET /api/me" => ok(json!({ "base_path": "/" })),
             _ => (200, json!({ "code": 500, "message": echo }).to_string()),
         });
         let mut s = fake_settings(&url, true);
-        s.username = "svc-user".into();
-        s.password = "s3cr3t-pw".into();
-        s.pinned.as_mut().unwrap().account = Some("/team/home".into());
         let client = OpenList::connect(&s, 1).unwrap();
-        let host = url.trim_start_matches("http://");
         let listed = client.list("/radar/2612").unwrap_err();
-        let put = client.put("/radar/2612/a.png", b"x").unwrap_err();
-        for err in [listed, put, check_remote(&s).unwrap_err()] {
-            for secret in [
-                "svc-user",
-                "s3cr3t-pw",
-                "tok-123456",
-                "radar",
-                "team/home",
-                host,
-            ] {
-                assert!(!err.contains(secret), "{secret}: {err}");
-            }
-            assert!(err.contains("code 500"), "{err}");
-        }
+        assert_eq!(listed, Remote::Api(500));
+        assert_eq!(client.put("/radar/2612/a.png", b"x"), Err(Remote::Api(500)));
+        assert_eq!(check_remote(&s).unwrap_err(), "接口返回 code 500");
         assert_eq!(client.shown("/radar/2612/1206"), "2612/1206");
-        // Client-side errors carry the URL; so does a refused root.
+        // Client-side errors carry the URL; so did a refused root.
         s.base = "http://127.0.0.1:1".into();
         let err = check_remote(&s).unwrap_err();
         assert!(!err.contains("127.0.0.1"), "{err}");
@@ -1655,6 +1851,134 @@ mod tests {
             !err.contains("radar") && !err.contains("elsewhere"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn only_an_explicit_not_found_is_a_new_directory() {
+        for (reply, expected) in [
+            (
+                (
+                    200,
+                    json!({ "code": 500, "message": "object not found" }).to_string(),
+                ),
+                Remote::NotFound,
+            ),
+            // An HTTP failure never counts, whatever the body claims.
+            (
+                (
+                    500,
+                    json!({ "code": 200, "data": { "content": null } }).to_string(),
+                ),
+                Remote::Http(500),
+            ),
+            (
+                (
+                    404,
+                    json!({ "code": 500, "message": "object not found" }).to_string(),
+                ),
+                Remote::Http(404),
+            ),
+            ((200, json!({ "code": 403 }).to_string()), Remote::Api(403)),
+        ] {
+            let sent = reply.clone();
+            let (url, _) = fake(move |line| match line {
+                "POST /api/auth/login" => ok(json!({ "token": "t" })),
+                _ => sent.clone(),
+            });
+            let client = OpenList::connect(&fake_settings(&url, false), 1).unwrap();
+            assert_eq!(client.list("/radar").unwrap_err(), expected, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn a_listing_failure_stops_the_upload() {
+        let root = archive_repo("unlisted", "");
+        let dir = root.join("docs/2612/1206");
+        fs::create_dir_all(dir.join("sources")).unwrap();
+        let (url, log) = fake(|line| match line {
+            "POST /api/auth/login" => ok(json!({ "token": "t" })),
+            _ => (200, json!({ "code": 403, "message": "denied" }).to_string()),
+        });
+        let mut client = Some(OpenList::connect(&fake_settings(&url, false), 1).unwrap());
+        let err = process(&root, &dir, true, 1, &mut client).unwrap_err();
+        assert!(err.contains("未上传任何文件"), "{err}");
+        assert!(!log.lock().unwrap().iter().any(|l| l.starts_with("PUT")));
+        assert!(!dir.join("sources/offsite.tsv").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn one_refused_issue_stops_a_whole_upload() {
+        // The settings point nowhere: reaching the network would say so.
+        let root = archive_repo("several", "");
+        let second = root.join("docs/2612/1207");
+        fs::create_dir_all(second.join("sources")).unwrap();
+        fs::write(second.join("sources/offsite.tsv"), "broken\n").unwrap();
+        fs::write(second.join("a.png"), b"1").unwrap();
+        let first = root.join("docs/2612/1206");
+        fs::create_dir_all(first.join("sources")).unwrap();
+        let args = [
+            first.display().to_string(),
+            second.display().to_string(),
+            "--upload".to_string(),
+        ];
+        assert_eq!(run(&args), ExitCode::FAILURE);
+        assert!(!first.join("sources/offsite.tsv").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn manifest_rows_are_strict_and_replaced_whole() {
+        let sha = "0".repeat(64);
+        let good = format!("# h\n\nimages/a b.png\t5\t{sha}\r\n");
+        assert_eq!(
+            parse_manifest(&good).unwrap(),
+            [("images/a b.png".to_string(), 5, sha.clone())]
+        );
+        for bad in [
+            format!("images/a.png\tfive\t{sha}\n"),
+            "images/a.png\t5\n".to_string(),
+            "images/a.png\t5\tshort\n".to_string(),
+            format!("images/a.png\t5\t{sha}\textra\n"),
+            format!("\t5\t{sha}\n"),
+        ] {
+            assert!(parse_manifest(&bad).is_err(), "{bad:?}");
+        }
+        // A listing never rewrites a manifest it cannot read.
+        let root = archive_repo("broken", "");
+        let dir = root.join("docs/2612/1206");
+        fs::create_dir_all(dir.join("sources")).unwrap();
+        let manifest = dir.join("sources/offsite.tsv");
+        fs::write(&manifest, "images/old.png\tfive\tx\n").unwrap();
+        let err = process(&root, &dir, false, 1, &mut None).unwrap_err();
+        assert!(err.contains("第 1 行"), "{err}");
+        assert_eq!(
+            fs::read_to_string(&manifest).unwrap(),
+            "images/old.png\tfive\tx\n"
+        );
+        fs::remove_file(&manifest).unwrap();
+        process(&root, &dir, false, 1, &mut None).unwrap();
+        let left: Vec<_> = fs::read_dir(dir.join("sources"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["offsite.tsv"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_the_manifest_cannot_hold_is_refused() {
+        let root = archive_repo("tab", "");
+        let dir = root.join("docs/2612/1206");
+        fs::create_dir_all(dir.join("sources")).unwrap();
+        fs::write(dir.join("images/a\tb.png"), b"1").unwrap();
+        for upload in [false, true] {
+            let err = process(&root, &dir, upload, 1, &mut None).unwrap_err();
+            assert!(err.contains("制表符"), "{err}");
+            assert!(!dir.join("sources/offsite.tsv").exists());
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1679,7 +2003,7 @@ mod tests {
             assert!(err.contains("凭据") && !manifest.exists(), "{err}");
             fs::remove_file(&secret).unwrap();
 
-            let old = "# openlist: size-verified\nimages/a.png\t5\tx\nimages/gone.png\t7\ty\n";
+            let old = "# openlist: size-verified\nimages/a.png\t5\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nimages/gone.png\t7\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n";
             fs::write(&manifest, old).unwrap();
             let err = process(&root, &dir, true, 1, &mut None).unwrap_err();
             assert!(err.contains("images/gone.png"), "{err}");
@@ -1711,10 +2035,18 @@ mod tests {
             { "name": "sub", "size": 0, "is_dir": true },
             { "name": "b c.pdf", "size": 7, "is_dir": false },
         ]);
-        let m = file_sizes("/R/x", &content);
+        let m = file_sizes("/R/x", &content).unwrap();
         assert_eq!(m.len(), 2);
         assert_eq!(m["/R/x/a.png"], 5);
         assert_eq!(m["/R/x/b c.pdf"], 7);
-        assert!(file_sizes("/R/x", &Value::Null).is_empty());
+        assert!(file_sizes("/R/x", &Value::Null).unwrap().is_empty());
+        for bad in [
+            json!([{}]),
+            json!([{ "name": "a", "size": 1 }]),
+            json!([{ "name": "a", "is_dir": false }]),
+            json!([{ "name": "a/b", "size": 1, "is_dir": false }]),
+        ] {
+            assert!(file_sizes("/R/x", &bad).is_err(), "{bad}");
+        }
     }
 }

@@ -233,7 +233,14 @@ pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
 pub fn git_status(root: &Path) -> Result<Vec<(String, String)>, String> {
     let out = Command::new("git")
         .current_dir(root)
-        .args(["status", "--porcelain", "-z", "--untracked-files=all"])
+        // No index refresh on disk: callers include rehearsals.
+        .args([
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+        ])
         .output()
         .map_err(|e| format!("无法运行 git：{e}"))?;
     if !out.status.success() {

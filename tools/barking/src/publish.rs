@@ -85,7 +85,7 @@ pub fn run_check(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    check(&issue)
+    check(&issue, true)
 }
 
 type StepFn = fn(&Issue) -> Step;
@@ -106,7 +106,9 @@ fn step(id: PublishStep) -> (&'static str, StepFn) {
 /// The steps of `[publish] steps` run in order and stop at the first failure:
 /// later steps (the manifest, the size and identity scans) are only meaningful
 /// on files that earlier steps have already settled.
-pub(crate) fn check(issue: &Issue) -> ExitCode {
+/// With `write` false (the `ship` rehearsal) the two steps that change files
+/// only report what they would do.
+pub(crate) fn check(issue: &Issue, write: bool) -> ExitCode {
     let config = match config::for_dir(&issue.root) {
         Ok(c) => c,
         Err(e) => {
@@ -122,7 +124,11 @@ pub(crate) fn check(issue: &Issue) -> ExitCode {
     let total = steps.len();
     for (i, &id) in steps.iter().enumerate() {
         let (name, run) = step(id);
-        let step = run(issue);
+        let step = match id {
+            PublishStep::Oxipng if !write => oxipng_step(issue, false),
+            PublishStep::Offsite if !write => offsite_step(issue, false),
+            _ => run(issue),
+        };
         println!(
             "[{}/{total}] {name} … {}",
             i + 1,
@@ -442,13 +448,17 @@ fn top_level_pngs(images: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn step_oxipng(issue: &Issue) -> Step {
-    match compress_pngs(issue) {
+    oxipng_step(issue, true)
+}
+
+fn oxipng_step(issue: &Issue, write: bool) -> Step {
+    match compress_pngs(issue, write) {
         Ok(step) => step,
         Err(e) => Step::fail(vec![e]),
     }
 }
 
-fn compress_pngs(issue: &Issue) -> Result<Step, String> {
+fn compress_pngs(issue: &Issue, write: bool) -> Result<Step, String> {
     // `images/` and, from 1029, the upload set `images/publish/`.
     let mut pngs = top_level_pngs(&issue.images())?;
     pngs.extend(top_level_pngs(&issue.images().join(card::PUBLISH_DIR))?);
@@ -459,15 +469,9 @@ fn compress_pngs(issue: &Issue) -> Result<Step, String> {
     // A missing manifest means nothing is registered yet; any other error
     // must not be mistaken for that, or registered (maybe uploaded) files
     // would be recompressed and the committed hashes stop matching OpenList.
-    let manifest = match fs::read_to_string(&manifest_path) {
-        Ok(t) => offsite::parse_manifest(&t),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => {
-            return Ok(Step::fail(vec![format!(
-                "{}: {e}",
-                manifest_path.display()
-            )]));
-        }
+    let manifest = match offsite::read_manifest(&manifest_path) {
+        Ok(rows) => rows,
+        Err(e) => return Ok(Step::fail(vec![e])),
     };
 
     let (mut todo, mut skipped, mut before) = (Vec::new(), 0usize, 0u64);
@@ -497,6 +501,19 @@ fn compress_pngs(issue: &Issue) -> Result<Step, String> {
     }
     if todo.is_empty() {
         notes.push("没有需要压缩的 PNG".to_string());
+        return Ok(Step::pass(notes));
+    }
+
+    if !write {
+        if Command::new("oxipng").arg("--version").output().is_err() {
+            notes.push("找不到 oxipng".to_string());
+            return Ok(Step::fail(notes));
+        }
+        notes.push(format!(
+            "预演：{} 个 PNG（{}）将压缩（未改动）",
+            todo.len(),
+            human_size(before)
+        ));
         return Ok(Step::pass(notes));
     }
 
@@ -548,31 +565,25 @@ fn compress_pngs(issue: &Issue) -> Result<Step, String> {
 }
 
 fn step_offsite(issue: &Issue) -> Step {
+    offsite_step(issue, true)
+}
+
+fn offsite_step(issue: &Issue, write: bool) -> Step {
     // Checked before the manifest is written: a cookies.json under sources/
     // would otherwise get its size and hash committed before step 7 objects.
     let entries = match offsite::ignored_files(&issue.root, &issue.yymm, &issue.mmdd) {
         Ok(entries) => entries,
         Err(e) => return Step::fail(vec![e]),
     };
-    let secrets: Vec<&str> = entries
-        .iter()
-        .map(|e| e.rel.as_str())
-        .filter(|p| is_secret_name(p))
-        .collect();
-    if !secrets.is_empty() {
-        return Step::fail(vec![format!(
-            "不入库原件里有凭据或会话状态类文件，不登记、不上传：{}",
-            secrets.join("、")
-        )]);
+    if let Err(e) = offsite::check_names(&entries) {
+        return Step::fail(vec![e]);
     }
     // `offsite::process` rewrites the manifest from the files present here.
     // In a clone without images, or with some originals not yet fetched back,
     // that would silently drop their size and hash: the archive's only proof.
-    let path = issue.sources().join(offsite::MANIFEST);
-    let old = match fs::read_to_string(&path) {
-        Ok(t) => offsite::parse_manifest(&t),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Step::fail(vec![format!("{}: {e}", path.display())]),
+    let old = match offsite::read_manifest(&issue.sources().join(offsite::MANIFEST)) {
+        Ok(rows) => rows,
+        Err(e) => return Step::fail(vec![e]),
     };
     let present: BTreeSet<&str> = entries.iter().map(|e| e.rel.as_str()).collect();
     let missing = missing_offsite(&old, &present);
@@ -599,6 +610,14 @@ fn step_offsite(issue: &Issue) -> Step {
                 .to_string(),
         );
         return Step::fail(notes);
+    }
+    if !write {
+        return Step::pass(vec![format!(
+            "预演：{}/sources/{} 将登记 {} 个文件（未写入）",
+            issue.rel(),
+            offsite::MANIFEST,
+            entries.len()
+        )]);
     }
     // Written from the very entries just checked: a second scan could see a
     // file moved away in between and shrink the manifest after all.
@@ -849,15 +868,15 @@ fn step_secrets(issue: &Issue) -> Step {
     // ignored file of the issue (and `--upload` ships it to OpenList), so a
     // stray cookies.json in sources/ would leak through the manifest.
     let manifest = issue.sources().join(offsite::MANIFEST);
-    if let Ok(text) = fs::read_to_string(&manifest) {
-        for (p, _, _) in offsite::parse_manifest(&text) {
-            if is_secret_name(&p) {
-                problems.push(format!(
-                    "{} 登记了凭据或会话状态类文件，--upload 会把它传上网盘：{p}",
-                    offsite::MANIFEST
-                ));
-            }
-        }
+    match offsite::read_manifest(&manifest) {
+        Err(e) => problems.push(e),
+        Ok(rows) => problems.extend(rows.iter().filter(|r| is_secret_name(&r.0)).map(|r| {
+            format!(
+                "{} 登记了凭据或会话状态类文件，--upload 会把它传上网盘：{}",
+                offsite::MANIFEST,
+                r.0
+            )
+        })),
     }
     if problems.is_empty() {
         return Step::pass(vec![format!(
@@ -1782,12 +1801,15 @@ mod tests {
 
     #[test]
     fn manifest_rows_missing_locally_are_reported() {
-        let manifest = "# header\n\
-images/00-cover.png\t10\taa\n\
-sources/a-page.html\t20\tbb\n\
-images/01-shot.png\t30\tcc\n\
-images/00-cover.png\t10\taa\n";
-        let old = offsite::parse_manifest(manifest);
+        let [a, b, c] = ["a", "b", "c"].map(|x| x.repeat(64));
+        let manifest = format!(
+            "# header\n\
+images/00-cover.png\t10\t{a}\n\
+sources/a-page.html\t20\t{b}\n\
+images/01-shot.png\t30\t{c}\n\
+images/00-cover.png\t10\t{a}\n"
+        );
+        let old = offsite::parse_manifest(&manifest).unwrap();
         // Partly fetched back: only the HTML original is here.
         let present = BTreeSet::from(["sources/a-page.html", "images/02-new.png"]);
         assert_eq!(
