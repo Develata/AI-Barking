@@ -251,6 +251,9 @@ pub(crate) fn prepare(root: &Path, dir: &Path, upload: bool) -> Result<Target, S
     let issue = root.join("docs").join(&yymm).join(&mmdd);
     if upload {
         check_upload_set(&issue, &entries)?;
+        if config.offsite().verified_manifest && !entries.is_empty() {
+            manifest_target(&issue, MANIFEST)?;
+        }
     } else if !entries.is_empty() {
         check_writable(&entries)?;
         if !config.offsite().verified_manifest {
@@ -801,13 +804,21 @@ fn refuse_links(root: &Path, path: &str) -> Result<(), String> {
 /// `sources/<name>` of the issue, refused unless `sources` is a plain
 /// directory (created if absent) and the file, if present, a plain file.
 fn checked_manifest_path(issue: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = manifest_target(issue, name)?;
+    let sources = issue.join("sources");
+    if !sources.exists() {
+        fs::create_dir(&sources).map_err(|e| format!("{}: {e}", sources.display()))?;
+    }
+    Ok(path)
+}
+
+/// [`checked_manifest_path`] without creating anything.
+fn manifest_target(issue: &Path, name: &str) -> Result<PathBuf, String> {
     let sources = issue.join("sources");
     match fs::symlink_metadata(&sources) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return Err("sources 必须是普通目录".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(&sources).map_err(|e| format!("{}: {e}", sources.display()))?;
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("{}: {e}", sources.display())),
     }
     let path = sources.join(name);
