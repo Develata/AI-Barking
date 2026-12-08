@@ -61,12 +61,12 @@ codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="medium"' -s danger-full-ac
 
 1. 逐字核对画面里的每个字与数字：必须与提示词引号内文字、正文一致；多字、漏字、错字、乱码、logo、真人脸即淘汰。小字裁出放大约 4 倍再看。
 2. 看板娘（出镜时）：数手、耳朵、尾巴；看她是不是保持二次元可爱风（2026-10-27 起 Develata 决定，不再随场景画风重画），且姿势、动作按本期抽签重新画，不是参考图原样贴进来；估一下她占画面多大，超过一成就淘汰（1117 期起）。抽到角标的，看留出的那个角是否空着。
-3. 与前几期比：用看图/读文件工具打开前 3 期的封面（`images/00-cover.png`，1029 期起 `images/publish/00-cover.png`），和候选一起看。缩略图一眼像同一系列（同样的底色、同样的标题字和位置、同样的看板娘姿势）就淘汰。
+3. 与前几期比：`barking cover-compare docs/<YYMM>/<MMDD> <候选A.png> <候选B.png>` 把前 3 期封面与候选拼成一张带编号的联系表，读这一张图比较。缩略图一眼像同一系列（同样的底色、同样的标题字和位置、同样的看板娘姿势）就淘汰。
 4. 手机缩略图下主标题可读，主体不拥挤。
 5. 抽到角标的，在复制前叠加角标：把 `common_images/profile_picture.png` 裁成圆形，直径为画面短边的六分之一，放进留出的那个角（`{输出}` 用新文件名，不覆盖候选；scale2ref 里 `iw`、`ih` 指画面，`mdar` 指头像；下面的命令放右下角；左下把 `overlay=` 的 x 改成 `min(W\,H)/30`，上方把 y 改成 `min(W\,H)/30`）。叠好后再看一遍角标没压住标题和主体。
 
    ```bash
-   ffmpeg -y -i "{候选}" -i common_images/profile_picture.png -filter_complex "[1][0]scale2ref=w='min(iw,ih)/6':h='ow/mdar'[av][bg];[av]format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(hypot(X-W/2,Y-H/2),W/2),255,0)'[avc];[bg][avc]overlay=W-w-min(W\,H)/30:H-h-min(W\,H)/30:format=rgb" "{输出}"
+   barking cover-badge "{候选}" "{输出}" --corner br   # 角：br 右下、bl 左下、tr 右上、tl 左上
    ```
 
 6. 选中的图复制为本期 `images/publish/00-cover.png`（1029 期起；`images/publish/` 不存在就先建；1028 及更早期次是 `images/00-cover.png`）。`{OUT}` 草稿目录里的候选与落选图不放进 `publish/`。在 `images/README.md` 封面节记录：`封面抽签：…` 一行（选中组，整行照抄）、抽签种子、生成方式、候选数、选中哪组及理由、落选原因、逐字核对结果。

@@ -1,7 +1,9 @@
 mod archive;
 mod card;
+mod dedup;
 mod doctor;
 mod cover;
+mod coverkit;
 mod fetch;
 mod handoff;
 mod identity;
@@ -11,6 +13,7 @@ mod publish;
 mod repo;
 mod review;
 mod scan;
+mod sheet;
 mod ship;
 mod shot;
 
@@ -27,6 +30,10 @@ const USAGE: &str = "\
   barking offsite <期次目录>... [--upload [--jobs N]]  把不入库的原件（含 images/publish/ 下的上传图）记入 sources/offsite.tsv；--upload 同时上传 OpenList（默认 4 路并发，--jobs 1 串行）
   barking card <期次目录> [文件名...|--all|--check] 按 images/cards.toml 渲染省流卡、速览聚合图、事件卡、吠点卡与批注截图（见 templates/cards/）；输入未变的跳过，--all 全部重渲，--check 只检查并列出输出清单（不渲染、不改文件）。1029 期起输出在 images/publish/，按上传顺序编号，序号变了会删旧编号的残留
   barking cover-draw <期次目录> [--redraw|--seed N]  按 templates/cover-styles.toml 抽两组封面画风轴（A、B），排除前几期用过的取值；种子由期号定，重跑结果不变，--redraw 为允许的那一次重抽
+  barking cover-badge <候选.png> <输出.png> [--corner br|bl|tr|tl]  给抽到角标的封面叠圆形头像（短边 1/6，边距 1/30）
+  barking cover-compare <期次目录> <候选.png>... [--out 文件]  前 3 期封面与候选拼成一张联系表，一次看完是否撞系列
+  barking dedup [候选...]                   打印新期号与目录；每个候选一组 ; 分隔的关键词，查已发过、近 3 天速览已收与各期标题（不必通读 daily-scan.md）
+  barking sheet <输出.png> <图片.png>... [--cols N] [--width W]  多张 PNG 拼成带编号的联系表，一次读图看完一批裁图或卡片
   barking publish-check <期次目录>          发布后检查七步：lint、标记行、oxipng、offsite 清单、大文件、身份、凭据（docs/workflow/publish.md）
   barking stage <期次目录> [--batch 1|2|3] [--add]  按提交约定分三批列出待提交文件与建议提交信息；--add 暂存该批（不 commit）
   barking ship <期次目录> [--go] [--msgN 提交信息]  一键收尾：fetch → 当期外提交门禁 → publish-check → 三批提交 → 上传 OpenList → 推送并核对；不加 --go 只预演
@@ -47,6 +54,10 @@ fn main() -> ExitCode {
         Some((cmd, rest)) if cmd == "offsite" => offsite::run(rest),
         Some((cmd, rest)) if cmd == "card" => card::run(rest),
         Some((cmd, rest)) if cmd == "cover-draw" => cover::run(rest),
+        Some((cmd, rest)) if cmd == "cover-badge" => coverkit::run_badge(rest),
+        Some((cmd, rest)) if cmd == "cover-compare" => coverkit::run_compare(rest),
+        Some((cmd, rest)) if cmd == "dedup" => dedup::run(rest),
+        Some((cmd, rest)) if cmd == "sheet" => sheet::run(rest),
         Some((cmd, rest)) if cmd == "publish-check" => publish::run_check(rest),
         Some((cmd, rest)) if cmd == "stage" => publish::run_stage(rest),
         Some((cmd, rest)) if cmd == "ship" => ship::run(rest),

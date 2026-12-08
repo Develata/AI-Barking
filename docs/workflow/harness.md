@@ -90,7 +90,7 @@
 
 默认读完 `AGENTS.md` 后，制作并交付一期 AI 资讯的标准命令流：
 
-1. **定新期号与选题**：查 `docs/` 下最新一期目录 `+1` 定本期 `<YYMM>/<MMDD>`（不问 Develata、不按系统时钟推算）；对照 `daily-scan.md`“已发过”与“近 3 天速览已收”去重后列候选及吠点，由 Develata 拍板。
+1. **定新期号与选题**：查 `docs/` 下最新一期目录 `+1` 定本期 `<YYMM>/<MMDD>`（不问 Develata、不按系统时钟推算）；对照 `daily-scan.md`“已发过”与“近 3 天速览已收”去重后列候选及吠点，由 Develata 拍板。 期号与去重用 `barking dedup "候选1关键词;别名" "候选2关键词" …`：先打印新期号与目录，再按候选列出已发过、近 3 天速览已收与各期标题里的命中行；只读命中行，不通读 `daily-scan.md`。
 2. **取证派工**：`opencli doctor` → `barking handoff docs/<YYMM>/<MMDD> --groups "..."` → 填好各组“已知情况”后 `barking handoff docs/<YYMM>/<MMDD> --slices`（按组切出精简派工单，附事实分级、取证要求等规范摘录）→ 每个子代理只给本组切片路径，并行/串行取证（内部使用 `barking fetch`、`barking shot`、`barking html2txt`、`barking heat` 与 `opencli`）。
 3. **抽查与起草**：先到先审先写，产出 `sources/titles.md`、`doc_<MMDD>_publish.txt`、`sources/fact-check.md`、`sources/README.md`、`images/README.md`。
 4. **并行初审**：
