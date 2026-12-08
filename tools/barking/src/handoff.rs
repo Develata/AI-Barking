@@ -98,6 +98,8 @@ struct Ctx {
     /// Uncommitted paths the executor must leave alone, already phrased.
     foreign: Vec<String>,
     dirs_note: String,
+    /// The host's UTC offset in minutes (`date +%z`), `None` when unknown.
+    local_offset_min: Option<i32>,
     prev_issues: String,
     unpublished: String,
     notes: Vec<String>,
@@ -344,6 +346,7 @@ fn context(o: &Opts, issue: &Issue, file_name: &str, missing: &[&str]) -> Result
         prev_issues: prev_phrase(&with_logs),
         unpublished,
         notes: o.notes.clone(),
+        local_offset_min: local_offset_min(),
     })
 }
 
@@ -499,7 +502,7 @@ fn body_vars(c: &Ctx, sections: &str) -> Result<Vec<(&'static str, String)>, Str
         .map(|g| format!("`{}-`", g.letter.to_ascii_lowercase()))
         .collect::<Vec<_>>()
         .join("、");
-    let (tz, shift) = us_eastern(c.date);
+    let tz_note = tz_note(c.local_offset_min);
     let notes = if c.notes.is_empty() {
         "- 本期无额外隐私/风控要点。".to_string()
     } else {
@@ -543,8 +546,7 @@ fn body_vars(c: &Ctx, sections: &str) -> Result<Vec<(&'static str, String)>, Str
         ("PREV_ISSUES", c.prev_issues.clone()),
         ("PREFIXES", prefixes),
         ("UNPUBLISHED", c.unpublished.clone()),
-        ("LOCAL_TZ", tz.to_string()),
-        ("BJ_SHIFT", shift.to_string()),
+        ("LOCAL_TZ_NOTE", tz_note),
         ("SHOT_GROUPS", shot.join("/")),
         ("IMAGE_RANGES", ranges),
         ("ROUNDUP_SHOT_NOTE", roundup_shot),
@@ -602,33 +604,51 @@ fn fill(tpl: &str, vars: &[(&str, &str)]) -> Result<String, String> {
 
 // --- time zone ---------------------------------------------------------------
 
-/// Day of week, 0 = Sunday (1970-01-01 was a Thursday).
-fn weekday(d: Date) -> i64 {
-    (d.days() + 4).rem_euclid(7)
+/// The host's UTC offset in minutes, from `date +%z` (`+0800` → 480). The
+/// brief used to assume US Eastern; hosts move, so it asks the clock.
+fn local_offset_min() -> Option<i32> {
+    let out = std::process::Command::new("date").arg("+%z").output().ok()?;
+    parse_offset(String::from_utf8_lossy(&out.stdout).trim())
 }
 
-fn nth_sunday(y: i32, m: u32, n: u32) -> Date {
-    let first = Date { y, m, d: 1 };
-    let offset = (7 - weekday(first)).rem_euclid(7) as u32;
-    Date {
-        y,
-        m,
-        d: 1 + offset + 7 * (n - 1),
+/// `+0800` / `-0430` → minutes east of UTC.
+fn parse_offset(s: &str) -> Option<i32> {
+    let (sign, digits) = match s.as_bytes().first()? {
+        b'+' => (1, &s[1..]),
+        b'-' => (-1, &s[1..]),
+        _ => return None,
+    };
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
+    let h: i32 = digits[..2].parse().ok()?;
+    let m: i32 = digits[2..].parse().ok()?;
+    Some(sign * (h * 60 + m))
 }
 
-/// US Eastern time on `date`, which the briefs state as "本机时区": the label
-/// and the hours to add to get Beijing time. DST runs from the second Sunday
-/// of March to the first Sunday of November, so a hard-coded EDT would be
-/// wrong from 2026-11-01. Whole days only; the 2 a.m. switch is ignored.
-fn us_eastern(date: Date) -> (&'static str, i64) {
-    let start = nth_sunday(date.y, 3, 2);
-    let end = nth_sunday(date.y, 11, 1);
-    if date >= start && date < end {
-        ("EDT，UTC-4", 12)
+/// The sentence telling the executor how local time maps to Beijing time.
+fn tz_note(offset: Option<i32>) -> String {
+    let Some(off) = offset else {
+        return "本机时区未能自动识别：换算前先运行 `date +%z` 确认。".into();
+    };
+    let a = off.abs();
+    let sign = if off < 0 { '-' } else { '+' };
+    let zone = if a % 60 == 0 {
+        format!("UTC{sign}{}", a / 60)
     } else {
-        ("EST，UTC-5", 13)
+        format!("UTC{sign}{}:{:02}", a / 60, a % 60)
+    };
+    let shift = 480 - off;
+    if shift == 0 {
+        return format!("本机时区就是 {zone}，北京时间 = 本机时间，不需要换算。");
     }
+    let amount = if shift % 60 == 0 {
+        format!("{} 小时", shift.abs() / 60)
+    } else {
+        format!("{} 分钟", shift.abs())
+    };
+    let op = if shift > 0 { '+' } else { '-' };
+    format!("本机时区为 {zone}，北京时间 = 本机时间 {op} {amount}。")
 }
 
 // --- uncommitted changes -----------------------------------------------------
@@ -997,6 +1017,7 @@ mod tests {
             yymm: "2610".into(),
             mmdd: "1009".into(),
             date: Date::new(2026, 10, 9).unwrap(),
+            local_offset_min: Some(-240),
             groups,
             repo: r"E:\gitclone\AI-Barking".into(),
             branch: "main".into(),
@@ -1251,22 +1272,24 @@ mod tests {
     }
 
     #[test]
-    fn eastern_time_follows_daylight_saving() {
-        let d = |m, day| Date::new(2026, m, day).unwrap();
-        assert_eq!(us_eastern(d(10, 9)), ("EDT，UTC-4", 12));
-        assert_eq!(us_eastern(d(3, 7)).1, 13);
-        assert_eq!(us_eastern(d(3, 8)).1, 12);
-        assert_eq!(us_eastern(d(10, 31)).1, 12);
-        assert_eq!(us_eastern(d(11, 1)), ("EST，UTC-5", 13));
-        assert_eq!(us_eastern(d(1, 15)).1, 13);
-        assert_eq!(weekday(d(10, 8)), 4);
-        let mut c = ctx(four_groups());
-        c.date = d(11, 20);
-        assert!(
-            render(&c)
-                .unwrap()
-                .contains("美东（EST，UTC-5），北京时间 = 本机时间 + 13 小时")
+    fn tz_note_follows_host_offset() {
+        assert_eq!(parse_offset("+0800"), Some(480));
+        assert_eq!(parse_offset("-0430"), Some(-270));
+        assert_eq!(parse_offset("0800"), None);
+        assert_eq!(parse_offset(""), None);
+        assert_eq!(
+            tz_note(Some(480)),
+            "本机时区就是 UTC+8，北京时间 = 本机时间，不需要换算。"
         );
+        assert_eq!(tz_note(Some(-300)), "本机时区为 UTC-5，北京时间 = 本机时间 + 13 小时。");
+        assert_eq!(tz_note(Some(60)), "本机时区为 UTC+1，北京时间 = 本机时间 + 7 小时。");
+        assert_eq!(tz_note(Some(570)), "本机时区为 UTC+9:30，北京时间 = 本机时间 - 90 分钟。");
+        assert!(tz_note(None).contains("date +%z"));
+        let mut c = ctx(four_groups());
+        c.local_offset_min = Some(480);
+        let text = render(&c).unwrap();
+        assert!(text.contains("本机时区就是 UTC+8"));
+        assert!(!text.contains("美东（"));
     }
 
     const SCAN: &str = "\
