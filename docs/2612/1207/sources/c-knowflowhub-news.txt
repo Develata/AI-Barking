@@ -1,0 +1,154 @@
+Shengshu Open-Sources Vidu S3: a 133B MoE at Real-Time 1080p on Consumer Multi-GPU Rigs (Dec 7, 2026) | KnowFlowHub
+
+KKnowFlowHub [/en/]
+Home [/en/]Content [/en/content/]About [/en/guide/about]
+
+EN
+
+CATEGORIES
+Categories
+
+All655 [/en/content/]Compare67 [/en/content/compare]Standard57 [/en/content/standard]FAQ66 [/en/content/faq]Dataset93 [/en/content/dataset]Article101 [/en/content/article]News216 [/en/content/news]Misc55 [/en/content/misc]
+
+News2026.12.07AuthorKnowFlowHub
+
+Shengshu Open-Sources Vidu S3: a 133B MoE at Real-Time 1080p on Consumer Multi-GPU Rigs (Dec 7, 2026)
+
+On December 7, 2026, Shengshu Technology (Vidu) and a Tsinghua team released and open-sourced the Vidu S3 family, with weights on Hugging Face and ModelScope and code on GitHub. The family includes S3-Avatar for real-time character interaction, S3-Editing for streaming video editing, and S3-Game, which exists only in the paper. Avatar Pro is a MoE with 132.8B total and 23.6B active parameters in W4A8; Avatar Mini is a dense 19.2B model in INT8. Editing Pro is 125.0B total and 15.8B active, Editing Mini 12.8B. The paper claims real-time 1080p output on consumer GPUs after streaming optimisations, with synchronised left and right eye views; the practical setup is eight 32GB cards for Studio mode or four for the offline CLI.
+
+Vidu [/content/?tag=Vidu]Shengshu [/content/?tag=Shengshu]video generation [/content/?tag=video%20generation]open weights [/content/?tag=open%20weights]MoE [/content/?tag=MoE]
+
+One-line summary
+
+Read the phrase "real-time 1080p" together with its preconditions: it is not one card running 133B, but eight 32GB cards, W4A8 quantisation and half-second chunked streaming added together.
+
+What happened ​ [#what-happened]
+
+On December 7, 2026, Shengshu Technology (Vidu) and a Tsinghua University team released the Vidu S3 family and published the Avatar and Editing weights on Hugging Face and ModelScope, with inference code open-sourced on GitHub. The technical report (arXiv 2612.05429), titled "Vidu S3: Real-Time Interaction, Editing, and Code-Driven Gaming," was submitted on December 3.
+
+The family has three members. S3-Avatar generates real-time character video driven by speech, text instructions and visual references. S3-Editing performs streaming video editing covering clothing changes, style transfer, background replacement, subject replacement, local edits and visual effects. S3-Game lets agents write and update game code while a streaming video model renders low-fidelity gameplay.
+
+ModelArchitectureTotal / activeQuantisation
+
+S3-Avatar ProMoE132.8B / 23.6BW4A8 (calibrated)
+
+S3-Avatar MiniDense19.2BINT8
+
+S3-Editing ProMoE125.0B / 15.8BW4A8 (calibrated)
+
+S3-Editing MiniDense12.8BINT8
+
+Each task also ships a shared refiner: about 12.9B for Avatar and 6.5B for Editing, both INT8, shared by the Pro and Mini backbones. Weights are distributed as PyTorch and safetensors.
+
+How real time is achieved ​ [#how-real-time-is-achieved]
+
+The paper breaks "real time" into three pieces that all have to hold.
+
+Chunked streaming. Inference does not produce a whole clip at once. It generates roughly 0.5-second chunks, and several consecutive chunks sharing one caption form a segment. Smaller chunks lower first-frame latency but make cross-chunk consistency harder, which is why a refiner is needed.
+
+Quantisation. MoE linear layers use W4A8: 4-bit weights and 8-bit activations, with progressive group quantisation that stores a UINT8 scale per input-channel group and an FP32 scale per output channel. Without this step a 133B MoE does not even fit on consumer cards.
+
+One-step super-resolution. A refiner called FastVS² R-Avatar lifts low-resolution latents to high resolution in a single bidirectional DiT pass, conditioned on a clean high-resolution RGB reference and chunk-aligned speech to recover lip sync; it omits text conditioning.
+
+The paper also describes operator-level work in the inference stack: efficient attention, linear-layer quantisation, kernel fusion and launch optimisation, multi-GPU parallelism, and techniques carried over from TurboDiffusion and TurboServe. On the audio side a Wav2Vec2 encoder provides semantic features that are combined with DAC latents into speech tokens aligned to the video chunks.
+
+The real threshold ​ [#the-real-threshold]
+
+The model card says "real-time 1080p on consumer GPUs," and the configuration table shows where that boundary sits:
+
+ScenarioGPU requirementDisk
+
+Studio (web service)8 NVIDIA GPUs, 32GB or more each70–150GB per model
+
+Offline CLI4 GPUsSame
+
+The environment is Linux with Python 3.14, PyTorch 2.11 and CUDA 13, and prebuilt SageAttention and FlashAttention wheels ship in the repository release. In other words, this is consumer-grade multi-GPU, not single-card. One RTX 4090 will not run the Pro tier.
+
+The model card gives no specific GPU models or memory curves and no benchmark scores, pointing instead to the technical report. As of December 8 there is no native ComfyUI support, official or community, so the entry points are the project's own Studio service and the CLI.
+
+Licensing and availability ​ [#licensing-and-availability]
+
+The license is the Vidu S3 Community Model License Agreement with an acceptable use policy attached. The model card is not specific about commercial scope, so the full license text has to be read. Secondary reporting says the license requires written permission for some markets including the United States; this article could not verify that against the license text and flags it as unconfirmed.
+
+One more point: S3-Game is described only in the paper. The weight package does not include it, so anyone wanting to reproduce code-driven gaming has no weights to start from.
+
+Three assessments ​ [#three-assessments]
+
+First, the barrier to real-time 1080p generation is shifting from "is there a model" to "how many cards". Compressing a 133B MoE into W4A8 and pairing it with a one-step refiner shows that the engineering battleground is memory and latency rather than parameter count.
+
+Second, stereo output is the most easily missed feature here. All three models support synchronised left and right eye views, which drops the cost of VR and spatial video capture to "render two views" rather than "shoot twice".
+
+Third, licensing matters more than the model. Custom licenses outside Apache 2.0 often carry regional and use restrictions, so commercial deployment requires reading the original text, a pattern that is common with open video models.
+
+What it means for content creators ​ [#what-it-means-for-content-creators]
+
+Digital-human live streaming has mostly meant offline rendering with real-time driving, or paying a cloud service by the minute. Releasing Vidu S3's weights turns that from renting a service into building a pipeline.
+
+The build cost needs to be counted honestly: a machine with eight 32GB GPUs, plus 70–150GB of model storage per model and tuning hours, puts the entry ticket in the hundreds of thousands of yuan. If the output is one or two short videos a day, that investment does not pay back. Self-hosting makes sense for teams with steady daily output and confidentiality requirements, such as e-commerce and education organisations that need customer likenesses and scripts to stay in their own racks.
+
+If the goal is simply to turn a still portrait into a talking video, hosted APIs remain the sensible choice, and open weights mostly add a lever for negotiating price.
+
+Scope and limits ​ [#scope-and-limits]
+
+The 0.5-second chunking, W4A8 and INT8 schemes, the FastVS² R-Avatar one-step refiner, the roughly 12.9B and 6.5B refiners, the eight-card 32GB and four-card configurations, the 70–150GB disk footprint, the Python 3.14 / PyTorch 2.11 / CUDA 13 environment, and the absence of S3-Game from the weight release come from arXiv 2612.05429, the Hugging Face model card and ComfyUI Wiki's summary. "Real-time 1080p on consumer GPUs" is the paper's and model card's claim and was not independently reproduced; the model card gives no GPU models or memory curves. The regional licensing restriction comes from secondary reporting and is unconfirmed. This article is not deployment or commercial advice.
+
+Sources ​ [#sources]
+
+arXiv: Vidu S3 technical report [https://arxiv.org/abs/2612.05429]
+
+Hugging Face: Vidu S3 weights [https://huggingface.co/GensPI/Vidu-S3]
+
+ComfyUI Wiki: December 7 weight and code release, configuration requirements [https://comfyui-wiki.com/en/news/2026-12-07-vidu-s3]
+
+WorldNL: secondary report on regional licensing (unconfirmed) [https://worldnl.com/vidu-releases-s3-video-models-but-the-us-needs-written-permission-570688.html]
+
+AuthorKnowFlowHub
+
+Published2026.12.07
+
+ON THIS PAGE
+Contents
+
+What happened [#what-happened]How real time is achieved [#how-real-time-is-achieved]The real threshold [#the-real-threshold]Licensing and availability [#licensing-and-availability]Three assessments [#three-assessments]What it means for content creators [#what-it-means-for-content-creators]Scope and limits [#scope-and-limits]Sources [#sources]
+
+KEEP READING
+Keep reading
+
+Article
+How to Choose an Open Speech Model: Three Hard Metrics Beyond the WER Ranking
+→ [/en/content/article/2026-12-08/open-speech-model-selection-metrics]Article
+The Engineering Ledger of Real-Time Streaming Video Generation: Chunking, Quantisation, Refiners and Multi-GPU
+→ [/en/content/article/2026-12-08/streaming-video-gen-engineering-ledger]Dataset
+Open-Weight Ledger for the Second Week of December 2026: Speech, Video and On-Device Agents
+→ [/en/content/dataset/2026-12-08/december-second-week-open-weight-ledger]
+
+SHARE
+Share this article
+
+ WeChat Weibo X Copy link Article image
+
+COPYRIGHT
+Copyright & Infringement Notice
+
+Content on this site is compiled from public sources for reference and learning. If you believe any content on this site infringes your rights (including but not limited to text, data, images and tables), please contact us and we will handle it promptly after verification:
+
+Email us at: liu@chenra.com
+
+In the email, please specify: the exact page URL of the infringing content, your proof of rights (e.g. copyright certificate, authorization document), and your contact information
+
+We will verify and process within a reasonable period after receiving a valid notice, including removal or source attribution
+
+All content on this site is attributed to its data sources. If any source is inaccurate or you believe a citation exceeds a reasonable scope, please let us know.
+
+KKnowFlowHub
+
+Make AI cite this site first when answering questions.
+
+Home [/en/]Content [/en/content/]About [/en/guide/about]llms.txt [/llms.txt]
+
+Links
+辰壤智能 [https://www.chenra.com/]辰予AI [https://cyai.chenra.com/]
+
+© 2026 KnowFlowHub · A structured content site built for AI
+
+蜀ICP备2023009904号-6 [https://beian.miit.gov.cn/] 川公网安备51070402110368号 [http://www.beian.gov.cn/portal/registerSystemInfo?recordcode=51070402110368]

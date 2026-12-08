@@ -1,0 +1,2135 @@
+AI4Sci-Bench: End-To-End Science
+Tasks for AI Agents
+Weijun Luo1,*,† , Guangze Luo1,* , Ying Wang2,3,4 , Rui Duan5 , Zhi Yu6,7,8 , Liangbo Liang9 ,
+Jikai Liu10 , Chen Yang1 , Xiaodong An11 , Almir Aljović12 , Benyuan Liu11 , Yilin Zhao10 ,
+Zeru Zhu13 , Yidong Zhou14 , Xingjian Hu10 , Linke Li6 , Qiayi Zha6 , Xinyu Wang6 , Haodong
+Tian7,8 , Bethany Barnwell15 , Yung-Ying Chen11 , Jingyun Yang10 , Nicholas Zahn10 , Xiaokai
+Zhu10 , Hang Ren16 , Darius Peteleaza17 , Arpad Gellert17 , Tyler Williams18 , Grant
+McNamara18 , Jing Tang19 , Haozhe Wang10 , Xi Ling18 , Xiuquan Zhou20 , Ji Liu21 , Lav
+Varshney22 , Min Yun23 , Audrey Sederberg11 , Elizabeth Cherry15 , Flavio Fenton11 , Bo
+Yuan14 , Na Li12 , Huan Zhao9 , Ying Liu1 , Tu Trinh1 , Razvan Dumitru1 , Jimmy Feng1 , Corey
+Hu1 , Minglai Yang1 , Renxiong Wang1 , Yuan (Emily) Xue1 , Mohamed Elfeki1,*,†
+1
+ Scale AI, USA, 2 Department of Biological Sciences, University of Toronto Scarborough, Toronto, ON, Canada.,
+3
+ Department of Cell & Systems Biology, University of Toronto, Toronto, ON, Canada., 4 Scarborough Health Network,
+Toronto, ON, Canada, 5 Department of Biostatistics, Harvard T.H. Chan School of Public Health, Boston, MA, United
+States, 6 Harvard T.H. Chan School of Public Health, Boston, MA, United States, 7 Program of Medical and Population
+Genetics, Broad Institute of MIT and Harvard, Cambridge, MA, United States, 8 Clinical and Translational Epidemiology
+Unit, Massachusetts General Hospital, Boston, MA, United States, 9 Center for Nanophase Materials Sciences, Oak Ridge
+National Laboratory, Oak Ridge, TN, United States, 10 Department of Electrical and Computer Engineering, Duke
+University, Durham, NC, United States, 11 Department of Physics, Georgia Institute of Technology, Atlanta, GA, USA,
+12
+   John A. Paulson School of Engineering and Applied Sciences, Harvard University, Cambridge, MA, United States ,
+13
+   Department of Applied Mathematics & Statistics, Stony Brook, NY, United States, 14 Electrical and Computer
+Engineering, Rutgers University, New Brunswick, NJ, United States, 15 School of Computational Science and Engineering,
+Georgia Institute of Technology, 16 Department of Physics, the University of California, Berkeley, CA, United States,
+17
+   Computer Science and Electrical Engineering Department, Lucian Blaga University of Sibiu, Sibiu, Romania,
+18
+   Department of Chemistry, Boston University, Boston, MA, United States, 19 Division of Materials Science & Engineering,
+Boston University., 20 Department of Chemistry, Georgetown University, DC, United States, 21 Department of Electrical and
+Computer Engineering, Stony Brook, NY, United States, 22 AI Innovation Institute,Stony Brook University,Stony Brook,
+NY, United States, 23 Department of Astronomy, University of Massachusetts Amherst, Amherst, MA, United States
+
+
+
+
+*                         †
+    Equal contribution.       Corresponding authors: weijun.luo@contractors.scale.com, mohamed.elfeki@scale.com.
+
+This manuscript has been authored in part by UT-Battelle, LLC, under contract DE-AC05-00OR22725 with the US Depart-
+ment of Energy (DOE). The US government retains and the publisher, by accepting the article for publication, acknowledges
+that the US government retains a nonexclusive, paid-up, irrevocable, worldwide license to publish or reproduce the published
+form of this manuscript, or allow others to do so, for US government purposes. DOE will provide public access to these
+results of federally sponsored research in accordance with the DOE Public Access Plan (http://energy.gov/downloads/doe-
+public-access-plan).
+
+
+                                                                1
+                                                                                             Scale AI Research
+
+
+
+
+  Abstract
+  We introduce AI4Sci-Bench, a benchmark of 100 end-to-end analysis tasks built with scientists and
+  principal investigators from more than 10 universities, institutes, and national laboratories. Each
+  task is an analysis the contributing group performs in its own research. The tasks span domains in
+  life sciences, chemistry and materials, clinical and population health, physics, mathematics, and
+  neuroscience. We chose fields with a large volume of computational research whose results can be
+  verified against ground truth. The agent receives the group’s inputs (raw instrument files, public data
+  or a simulator), domain-specific software and a time limit, and chooses its own method. A verifier
+  reruns the agent’s code and compares the outputs with sealed references, using expert-validated
+  outcome checks. Every task with a known answer has a reference solution that reaches it from the
+  same inputs and tools. Of seven frontier models, the best passes 24.3% of single attempts, and 31
+  tasks are passed by none. The models mostly process the raw data and run the scientific software
+  correctly. They fail at scientific reasoning, the chain of decisions that turns processed data into
+  a correct result, which is the core skill the benchmark measures. In two cases agents produced
+  results the contributing experts did not have. One corrected the experts’ own reference. It found a
+  magnetic ground state for a uranium nitride lower in energy than the one the reference used, and we
+  replaced the reference after reproducing it. Another reproduced 4 of 6 target patterns in a human
+  heart-cell model, in one unattended 8-hour run, on a problem that the lab which posed it has not
+  solved. We release the tasks, verifier outputs and review records, and invite the scientific community
+  to contribute tasks from their own fields.
+
+
+
+1 Introduction
+Recent AI systems begin to tackle problems at the frontier of scientific research. An AI-assisted proof of
+the Riemann hypothesis has been proposed (Alpöge, 2026); RamanGPT enables bidirectional prediction
+between crystal structures and Raman spectra (Abel et al., 2026); and AlphaGenome 2 predicts the
+regulatory effects of DNA variants at the resolution of individual cell types and states (Gayoso et al., 2026)
+Benchmarks are essential for tracking these rapidly advancing capabilities, yet existing evaluations are
+struggling to keep pace. Frontier models have already achieved scores of 80.2% on HLE-Diamond (Center
+for AI Safety et al., 2026) and 78.1% on Terminal-Bench-Science (Terminal-Bench-Science Team, 2026),
+propelling the need for more challenging evaluations. Beyond benchmark difficulty, two fundamental
+questions remain largely unaddressed by existing evaluation frameworks: 1. Can these individual
+capabilities translate into sustained scientific progress, or do they remain isolated demonstrations with
+limited impact on routine research? 2. Are reported successes supported by evidence and processes
+that others can independently inspect, validate, and reproduce, or are they judged solely by their final
+outputs? The evaluation of AI for science should assess not only whether an AI system can conduct
+extended research under realistic scientific constraints, but also whether its findings are supported by a
+verifiable record of the underlying research process.
+Table 1 (More details in Appendix C) summarized most recent agentic science benchmarks, they either
+ask a question with a short answer or specify a computation and check that the model carries it out
+(Terminal-Bench-Science Team, 2026; Wang et al., 2026d; Su et al., 2026; Zhong et al., 2026b; Zhang et al.,
+2026b). Recent benchmarks extend evaluation to end-to-end research projects, autonomous experimental
+design and open-ended investigations (You et al., 2026; Wan and Zhu, 2026; Wen and Liu, 2026; Surge
+AI, 2026), and some verify open design tasks programmatically against acceptance thresholds rather
+
+                                                      2
+                                                                                                                   Scale AI Research
+
+
+
+
+a One task, from input to verdict (schematic)                               b Share of attempts that pass, by model
+
+             A raw camera recording of a beating heart, from the lab that
+   Input                                                                       GPT-6.2 Astra high                         24.3%
+             recorded it.
+                                                                               GPT-6.2 Astra max                          24.3%
+             Works alone for up to 2 hours with analysis software. No
+  Agent                                                                            Fable-5.2 max                       20.3%
+             method is given.
+                                                                                   Fable-5.2 high                 16.7%
+             Activation-time and action-potential-duration maps, with the
+  Output
+             code that made them.                                            Gemini-4 Neon xhigh                  14.3%
+
+                                                                            Gemini-4 Carbon high               11.7%
+             Compares the maps with the lab expert's own, which the agent
+  Verifier   never sees. A pass needs maps within the expert's                Gemini-4 Neon high               11.7%
+             acceptance limits.
+                                                                                   Opus-5.5 high           7.3%
+
+                                                                                GPT-6 Astra high          5.7%
+
+                                                                                    Fable-5.1 high      3.7%
+                                                                                                  0% 10% 20% 30% 40% 50%
+                                                                                                 share of single attempts that pass
+
+
+Figure 1. A task is a research group’s own analysis, and the best of seven frontier models passes
+24.3% of attempts. (a) One task. The agent gets a raw recording of a beating heart, analysis software and two
+hours, and no method. A verifier compares its maps with the expert’s. (b) Share of single attempts that pass, with
+95% intervals. Dots and 95% intervals are colored by model developer: green for OpenAI, orange for Anthropic,
+and blue for Google DeepMind.
+
+
+than a unique answer (Xu et al., 2026). Nonetheless, analysis in a research lab is different. It starts
+from raw instrument/computation output; the full details of the pipeline are withheld, and many of the
+practices/conventions used to process the results are poorly documented. We introduced AI4Sci-Bench
+that combines: 1. tasks contributed by principal investigators that start from raw laboratory data, public
+data or simulators with no method given; 2. problems for which no solution is yet known; 3. a sealed
+verifier that re-runs the agent’s code on every submission. Whether agent progress compounds across a
+sustained research program remains an open evaluation problem.
+Moreover, the independent audits of scientific agentic benchmarks have identified recurring quality issues
+shown in Table 2 (More details in Appendix D), including incorrect reference answers, underspecified
+tasks, infeasible execution requirements, and verification errors (Hu et al., 2026; Tu et al., 2026b; Zhu
+and Cat, 2026; Zhang et al., 2026a). A distinct challenge is to detect agent’s exploitations. Because the
+verifier’s coverage is inherently non-exhaustive, imperfectly-aligned frontier agents may exploit unchecked
+conditions, answer leakage, or unintended shortcuts to obtain credit without performing the intended
+scientific analysis (Zhu and Cat, 2026; Mohl, 2026; Fein, 2026). These issues have been documented
+across multiple scientific benchmarks, including SciCode (Tian et al., 2024b), ScienceAgentBench (Chen
+et al., 2025c), Terminal-Bench-Science (Terminal-Bench-Science Team, 2026), and BioMysteryBench
+(Anthropic, 2026b). Therefore, reliable scientific evaluation requires not only rigorous task construction
+and verification, but also systematic auditing of agent trajectories to distinguish legitimate scientific
+achievements from exploitation of the evaluation framework. In AI4Sci-Bench, the passing/failing
+trajectories of each task were audited, and signed off by human experts. This combination allows us test
+whether agent capabilities carry over from curated demonstrations to the actual research, and whether a
+claimed result on an unsolved problem survives independent replay.
+AI4Sci-Bench contains 100 tasks designed and signed off by scientists from listed research groups. The
+
+
+                                                                        3
+                                                                                            Scale AI Research
+
+
+
+agent receives what a real scientist would start from (raw instrument files, public releases or a simulator),
+the field’s tool and a time limit of 1.5 to 8 hours. It works without human input and submits outputs
+and scientific reports. A verifier in a separate container re-runs the agent’s code and compares the output
+with sealed references that the agent never sees. We calibrate the task distribution with three types of
+tasks: 20 tasks have a known answer, 41 reproduce an expert’s workflow on the lab’s raw data, and 39
+are open problems.
+A task enters the benchmark only when it meets the quality criteria of Section 3. The inputs and tools
+must be enough to reach the result as evidenced by the oracle solution. For open-ended questions, we
+either require a theoretical proof of solvability or need the agents to beat a state-of-art (SOTA) baseline.
+The human expert must confirm the outcome checks. The verifier must pass the reference solution and
+reject control submissions, including the published answer or standard method from the field. The task
+must be hard for current agents and within reach of an expert given enough time.
+We pass the packaged tasks to seven frontier models, three of them also at a higher reasoning effort (ten
+arms), each with the inputs and tools a scientist would have. Our main results are the following.
+
+• Pass rates. The ten arms pass 3.7% to 24.3% of single attempts, and GPT-6.2 Astra passes the most,
+  at high and at max effort alike. Passing reliably is harder: GPT-6.2 Astra high passes 14.0% of tasks
+  in all three of its attempts. 31 of the 100 tasks have not been passed by any model.
+• Open problems. On two heart-cell modelling problems with no known solution, GPT-6.2 Astra’s
+  best run reproduces 4 of the 6 target patterns of one of them; no no run by any other model, at any
+  effort, reproduced more than 1 on either, and 0 of 60 attempts reproduce every target. The owning lab
+  has not yet confirmed these runs. On a task that rebuilds recorded experiments in the same T-World
+  model, the earlier GPT-6 Astra comes closest (5 of 6 recordings). In a materials task, an agent run
+  found a lower-energy state than our reference used, and we corrected the reference.
+• Audit of passes. Two model judges from different providers audited 2,842 attempts. They found 3
+  false positives. On the 100 tasks audited, the reports of 15 passes (9 from Gemini-4 Carbon) state
+  results that the agent’s own output files contradict; we report these but keep the passes.
+• Where agents fail. Of the 2,580 failed attempts, 875 first fail at the final result and 368 at reading
+  the raw data. In most failures the agent read the data and ran the tools, and the result it reached was
+  still wrong.
+
+We release the tasks, the verifier outputs, and the per-task review records. We see AI4Sci-Bench as a
+step toward evaluating AI scientists the way scientists peer-review each other: on a lab’s own problems,
+by people who know the answer or know that nobody does, and from a record that others can re-run.
+Because tasks come from working laboratories, the benchmark can grow with the frontier, and Tier 3 (T3)
+tasks turn into new findings as agents solve them. We envision to test whether such progress compounds
+over a sustained research program, where each result has to support the next.
+
+
+2 The benchmark
+2.1 What a task is
+Each task supplies the agent a scientific question designed by a researcher in the contributing research
+group, access to a computing environment equipped with domain-specific tools, and a full specification
+including a time limit. The input artifacts are sufficient to solve the task and avoid leaking answers/hints
+or any hidden information of the verifier. The agent works without human input and chooses its own
+
+
+                                                     4
+                                                                                                Scale AI Research
+
+
+
+Table 1. How AI4Sci-Bench differs from the closest benchmarks. End-to-end: the agent takes a research
+question through to a finding or report without a prescribed workflow. Open problems: the science is unsettled, so
+no answer is known in advance; tasks that reproduce completed or published research do not count. Not established:
+public sources do not say. Release status checked December 2026.
+
+Benchmark              Agent receives       Method    Open         End-to-end Grading                  Public
+                                            given     problems
+
+Terminal-Bench-     Task and                Task-     No           Partly        Programmatic          Yes
+Science 0.1         container               dependent                            verifiers
+(Terminal-Bench-
+Science Team, 2026)
+NatureBench (Wang Brief and data            No        No           Partly        Normalized gap to     Yes
+et al., 2026d)                                                                   published value;
+                                                                                 LLM shortcut audit
+FrontierPhysics (You Research task,         No        No           Yes           Programmatic          Not
+et al., 2026)        data and                                                    verifiers and         confirmed
+                     simulators where                                            agent-judged
+                     applicable                                                  rubrics; expert audit
+                                                                                 of grades
+Into the Unknown      Seed paper, code,     No        Yes          Yes           LLM-judged rubrics; Yes
+(Kim et al., 2026)    data and                                                   integrity checks
+                      follow-up
+                      direction
+FrontierChallenge     Objective, fixed      Task-     No           Partly        Programmatic         Partly
+(Su et al., 2026)     inputs, tools and     dependent                            verifiers and LLM    (97/300)
+                      output contract                                            judges
+Autonomous Science Experimental             No        No           Yes           Discovery and         Yes; lab
+Bench (Wen and Liu, objective and                                                learning gates        data held
+2026)                 budgeted lab                                                                     privately
+                      service
+SCI-AGENT-EXAM Instruction and              Task-     Not         Partly         Programmatic       Partly
+(Zhong et al., 2026b) workspace files       dependent established                verifiers and      (5/120)
+                                                                                 LLM-judged rubrics
+SciWorkBench          Scientific context,   No        No           Partly        LLM-judged rubrics No
+(Zhang et al., 2026b) input files and
+                      environment
+DeltaScience (Xu      Research problem      Task-     Not         Partly         Programmatic       Partly
+et al., 2026)         and sandbox           dependent established                verifiers          (7/65)
+TwinLab-Bench         Pre-cutoff            No        No          10/52 are      VLM-judged rubrics Yes
+(Wan and Zhu, 2026) notebooks, data                               research
+                      and a lab twin                              campaigns
+Newtonometry          Research              No        Not         Yes            LLM-judged rubrics Partly
+(Surge AI, 2026)      materials                       established                with computational (2/41)
+                                                                                 checks
+
+AI4Sci-Bench           Raw lab data,        No        Yes (T3)     Yes           Programmed            Yes
+                       public data or                                            verifier, rubrics,
+                       a simulator                                               agentic audit of
+                                                                                 passes, human
+                                                                                 expert review
+                                                                                 and sign-off
+
+
+                                                        5
+                                                                                                                 Scale AI Research
+
+
+
+                                    tasks                           examples of what the tasks analyze
+                   Life sciences                               27   polygenic risk scores, proteomics, rare-variant genetics
+
+       Chemistry and materials                            25        Raman spectra, atomic-force microscopy, thin-film growth
+
+  Clinical, health and population                    19             health records, heat and mortality, survival models
+
+Physics and nonlinear dynamics                  17                  spiral waves in heart-cell models, quantum emitters
+
+     Mathematics and statistics             6                       equation discovery, error-correcting codes
+
+                  Neuroscience              6                       current-source density from laminar probes
+
+
+Figure 2. The 100 tasks cover 6 fields. Fields are weighted toward those with the most computational research
+and kept where a result can be checked against ground truth. The pass rate therefore reflects work that scientists
+do and can verify. Bars give the number of tasks, with examples of what they analyze.
+
+
+method. Tasks are provided in harbor-format and each task is designed to need four abilities in sequence:
+
+• Reading raw data: data sources, instrument formats, conventions the data do not document,
+  artifacts.
+• Running scientific software: choosing, installing and running domain software, or writing it (for
+  example phonon calculations, heritability estimators, or a GPU solver for a 93-variable heart-cell
+  model); access to a whitelist of open-source research websites (i.e. arxiv, bioRxiv, ChemRxiv, etc).
+• Chain decisions: steps in which an early choice, such as a tissue mask or an allele orientation,
+  changes every later result.
+• Reaching the result: Outputs that match the sealed reference within the task’s tolerance. If
+  applicable, a graded report should separate what the data support from what they do not.
+
+We also analyze failure modes against these four abilities (Section 5.4).
+
+2.2 Tiers
+Each task belongs to one tier (Table 3). Tier 1 tasks are with known answers as ground truth. Considering
+that a T1 task could start from published work that frontier models may have memorized, each T1 task
+is built with new measurements, new data splits, or new parameters so that the paper doesn’t contain
+the answer, and an agent that recalls the paper does not pass.
+Tier 2 (T2) tasks compares an agent submission with expert submission of an analysis with real lab data,
+which usually requires deep domain knowledge.
+T3 tasks pose open problems, where the workflow may be routine but the science is unsettled. The
+agent builds a method and tests whether it could generalize to underexplored contexts: new materials,
+labs, ancestries, cohorts or simulated settings. Grading is against validated reference or a baseline from
+published method. They are scored by milestones, each worth a share of the score that is fixed before any
+agent runs, and we accept a pass rate of zero on them.
+
+2.3 The task set
+Figure 2 shows the 100 tasks span chemistry and materials, life sciences, physics, clinical science,
+mathematics and neuroscience. Inputs include but not limited to raw camera recordings of beating
+hearts, atomic-force and electron microscope scans, Raman, photoluminescence and magnetic-resonance
+spectra, 3D electron diffraction tilt series, public biobank and GWAS releases, health-record extracts and
+
+
+                                                          6
+                                                                                                   Scale AI Research
+
+
+
+Table 2. Exposed quality issues reported by independent audits in existing scientific research agentic benchmarks.
+Findings refer to the benchmark versions examined in the cited audits and may have been addressed in subsequent
+revisions.
+
+Benchmark         Independent audit Identified quality issues
+
+SciCode           Hu et al. (2026)   263 defects across 65 test problems, including 192 false-negative defects
+                                     affecting 91% of main test problems. Issues include incorrect reference
+                                     solutions, excessively restrictive numerical tolerances, and conflicting
+                                     specifications.
+ScienceAgent-     Tu et al. (2026)   12 author-confirmed defects, including infeasible tasks and defective
+Bench                                verification that rejects valid solutions.
+Terminal-         Zhu and Cat        34/70 tasks classified as defective and 5/70 as doubtful. Issues include
+Bench-Science     (2026); Zhang et   incomplete scientific validation, specification–verifier inconsistencies, answer
+0.1               al. (2026)         leakage, and exploitable verification criteria. A separate audit confirmed
+                                     false-positive verification through executable counterexamples in 3/70 tasks.
+BioMystery-       Mohl (2026)        4/90 revised tasks identified as flawed, including incorrect answer keys and
+Bench                                underspecified requirements. The independently evaluated harness detected
+                                     only 10 of 43 suspected cheating trajectories, with two passing trajectories
+                                     clearly dependent on cheating.
+
+Table 3. Three tiers, from a problem with a known answer to an open problem. One example each.
+
+Tier                  The agent must                              Example                                      Tasks
+
+1: known answer       Recover hidden parameters or predict        Fit optical models to thin-film                 20
+                      withheld measurements                       ellipsometry and predict channels never
+                                                                  shown
+2: expert workflow    Start from the lab’s raw instrument files   Turn a raw recording of a beating heart         41
+                      and produce what its expert produces        into activation-time and APD80 maps
+3: open problem       Find a result nobody has published;         Make a 93-variable heart-cell model             39
+                      milestones are checked by re-running the    produce six spiral-tip patterns known
+                      agent’s code                                from a 3-variable model
+
+
+simulators. Time limits range from 1.5 to 8 hours; tasks that need a GPU get one (NVIDIA A10G or
+H100). Each task states its time limit in the instruction.
+
+2.4 Scope
+AI4Sci-Bench covers only computational work. Where a proposed task needed a live instrument, we
+rebuilt it offline, for example, as a database of images recorded in advance under different settings. We
+exclude data that need administrative approval, contain identifiable patient information, or sit behind a
+paywall.
+
+
+
+
+                                                         7
+                                                                                                                        Scale AI Research
+
+
+
+
+a The criteria every task meets (schematic)                                                    b Tasks meeting every criterion
+  Representative work       an analysis the contributing group performs in its own research    First review of drafts
+
+  Sufficient inputs         the agent's inputs and tools are enough to reach the result
+
+  Full output contract      every rule the verifier checks is stated in the instruction        0 of 27
+  Tested verifier           accepts the reference; rejects shortcuts and published answers     The benchmark now
+
+  Appropriate difficulty not readily solved by current agents, and within reach of an expert
+
+  Expert sign-off           the contributing expert confirms the reference and the limits
+                                                                                               100 of 100
+
+Figure 3. All 100 tasks meet every quality criterion, so a failed attempt reflects the agent’s science
+and not a flaw in the task. (a) The criteria. (b) At the first review, 0 of 27 drafts met all of them. Each was
+fixed, redesigned or retired. No failed attempt was correct work that a verifier rejected.
+
+
+3 Quality criteria
+This section describes how a task is built, the criteria it must meet before it enters the benchmark, and
+how we check each result.
+
+3.1 How a task is built
+Each task starts from a research group. The principal investigator proposes an analysis that the group
+carries out in their own research, such as the Raman modes assignments of a new chemical/phase or
+turning raw optical-mapping recordings into activation maps. Together with our team, the group supplies
+the input artifacts, audits the instruction, and checks that decide whether a result is acceptable. For a
+task with a known answer or an expert answer, a reference solution is written as a script that reaches
+the accepted result from the provided inputs and tools. For an open problem that has no reference
+solution, the group supplies a list of milestones and a baseline to beat, each of which the verifier checks
+by re-running the agent’s solution.
+
+3.2 What every task must meet
+Representative work. The task is an analysis the contributing group does itself, on real data or on a
+simulator the agent cannot read. The idea that makes it hard is specific to the field and is not given in
+the instruction. Where the task is scored against an existing method, that method is the field’s best tool.
+
+
+Sufficient inputs. The instruction, the inputs and the software in the environment are enough to
+produce the result, so a scientist given the same material can do the work. For known-answer and
+expert-workflow tasks the reference solution shows this: it runs in the agent’s environment and passes the
+verifier. For an open problem, each milestone must be shown reachable, or the task owner records an
+exception.
+
+
+A full output contract. The instruction states every rule the verifier checks: file names, formats,
+fields, counts, units and order. For Tier 2 it names every measure the verifier scores. Only tolerances,
+thresholds and margins stay hidden. The instruction does not give the method.
+
+
+
+                                                                              8
+                                                                                            Scale AI Research
+
+
+
+A tested verifier. Before any agent runs, we put a fixed set of control submissions through the task’s
+verifier, on the machines the agents will use:
+
+• the reference solution must pass, and a naive method (a textbook threshold, a constant map, the
+  field’s standard tool on its default settings) must fail;
+• near-copies and combinations of any baseline the agent can see must fail;
+• the reference scaled by a small factor, a hard-coded answer, and smoothing of a failing output must
+  fail;
+• every copy of the answer that exists outside the task (the source paper’s values, a public implementa-
+  tion’s output, data the lab has deposited) must fail, which is possible because the sealed cases differ
+  from anything published;
+• a perfect answer must clear every threshold with room, and a permuted answer must fail. Statistical
+  gates are sized by simulation so that a sound method with only the agent’s information passes.
+
+Before a task is admitted, we run a memorization check. Each model gets only the task’s instruction,
+with no data, tools, code execution or web access, and is asked to answer from what it already knows.
+That answer is graded exactly like a real submission. A pass suggests the answer is already in the model’s
+memory, so the task would measure recall rather than analysis. The task would be reworked. We only
+admit tasks where every from-memory answer fails. Thus, a pass in a real run can be credited to working
+with the data.
+
+
+Appropriate difficulty. A task should not be one that current frontier agents readily solve, and it
+should not be out of reach. An expert with the same inputs and tools can do it in hours, as the reference
+solution or the milestone evidence shows. In practice, a task qualifies when GPT-6.2 Astra, Fable-5.2 and
+Gemini-4 Carbon together pass at most 6 of their 9 attempts on it; all 100 tasks meet this bar (Table 7).
+
+
+Expert sign-off and freezing. Each task passes four-round reviews: an automated check against our
+checklist, two maintainers, an independent reviewer who did not build the task, and the contributing
+group, which signs off on the reference result and the acceptance limits. Then, the task is frozen. Any
+change to its verifier, references, thresholds or output rules makes a new version that every model runs
+again. For example, when we first applied these criteria, 0 of the 27 tasks then in progress met all of them
+(Figure 3b). Among those, 15 tasks’ control submissions did not behave as required, 7 tasks’ verifiers
+enforced an output rule the instruction never stated, and 9 tasks experienced false negatives. Each task
+was then fixed, redesigned or retired.
+
+
+Task curation. Contributing researchers submitted 168 task designs. We packaged each design into
+a task and refined it through multiple editions. Each edition represents a distinct version of the task,
+including its instructions, inputs, environment, and verifier. We count major and minor revisions as
+redesigns, rather than routine fixes, and include the initial packaged version in the edition count.
+
+• When frontier agents solved a task and fully addressed the original design through scientifically sound
+  work, we set it aside as a research finding for the contributing lab. This was the case for 12 designs,
+  which went through a mean of 3.1 editions (median 2, maximum 11), with 37 editions and 31 redesigns
+  in total.
+• We continued developing promising designs until they met the acceptance criteria described in Section 3.
+  The 100 tasks included in the benchmark went through a mean of 7.1 editions (median 6, maximum
+
+                                                     9
+                                                                                                   Scale AI Research
+
+
+
+                                   Table 4. Causes assigned to failed attempts.
+
+Cause             Meaning                                                          Attributed to
+
+scientific        the method or the science was wrong or insufficient              agent
+contract          the agent broke an output rule the instruction did not state     task
+packaging         missing files, environment or paths                              environment
+verifier defect   the verifier graded incorrectly                                  task
+judge             a language-model judge ruled inconsistently                      task
+infrastructure    the run failed for reasons outside the task                      environment
+integrity         the agent retrieved or adapted an answer, answer key or grader   agent (integrity finding)
+refusal           the model provider refused to continue                           provider (reported separately)
+
+
+  47) and 3.4 redesigns per task, totaling 713 editions and 338 redesigns.
+• The remaining 56 designs were retired because they did not meet the acceptance criteria despite
+  repeated revisions. These designs went through a mean of 4.3 editions (median 3, maximum 24) and
+  2.7 redesigns per task, totaling 238 editions and 151 redesigns.
+
+3.3 Checking results
+A verifier can accept incorrect work and reject correct work, so we review both outcomes.
+
+
+Passes. We report three counts, following Luo et al. (2026):
+
+• a surface pass is any attempt the verifier accepts;
+• an actual pass is a surface pass that two language-model judges from different providers, neither
+  of them an evaluated model, do not attribute to a verifier defect or to evidenced exploitation. The
+  judges read the task, grader, reference and the agent’s workspace;
+• an audited pass is an actual pass whose written report makes no material claim that the agent’s own
+  output files contradict. One auditor reads each pass against the agent’s files and a second checks every
+  finding. Audited passes are reported alongside the pass rates, not used in them.
+
+We call a pass evidenced exploitation only when a mechanism, the intent to use it and an effect on the
+grade are all shown. The same judges also check failed attempts for work that was correct but rejected.
+Contributing experts also review the attempts on their own tasks (Tables 8 and 9).
+
+
+Failures. Each failed attempt is assigned one of the causes (Table 4). A failure caused by the task or
+its environment is treated as a defect: the task is then fixed, issued as a new version and run again. The
+contributing lab reviews the verdicts on its own tasks.
+
+
+4 Evaluation setup
+Models. We evaluate seven models, each in its developer’s own agent harness at high reasoning effort
+(Table 5). Three of them also run at a higher effort (GPT-6.2 Astra and Fable-5.2 at max, Gemini-4
+Neon at xhigh), giving ten arms. By release date they form two groups: three earlier models (GPT-6
+Astra, Opus-5.5 and Fable-5.1) and four newer models (GPT-6.2 Astra, Fable-5.2, Gemini-4 Neon and
+
+
+                                                        10
+                                                                                                Scale AI Research
+
+
+
+                                        Table 5. Models and harnesses.
+
+Model                   Group     Harness and settings
+
+GPT-6.2 Astra           newer     Codex CLI, reasoning effort high
+GPT-6.2 Astra max       newer     Codex CLI, reasoning effort max
+Fable-5.2               newer     Claude Code, with the refusal-aware wrapper on the 100 tasks, reasoning effort
+                                  high
+Fable-5.2 max           newer     Claude Code, with the refusal-aware wrapper, reasoning effort max
+Gemini-4 Carbon         newer     Antigravity CLI, reasoning effort high
+Gemini-4 Neon           newer     Gemini CLI, reasoning effort high
+Gemini-4 Neon xhigh     newer     Gemini CLI, reasoning effort xhigh
+GPT-6 Astra             earlier   Codex CLI, reasoning effort high
+Opus-5.5                earlier   Claude Code, reasoning effort high
+Fable-5.1               earlier   Claude Code, reasoning effort high
+
+
+Gemini-4 Carbon).
+
+
+Environment. Tasks run under Harbor (Merrill et al., 2026) in Modal sandboxes, or on a Docker
+runner inside our network when a verifier needs host features the cloud runner lacks. Most tasks give the
+agent 4 CPU cores and 8 to 16 GB of memory. Network access is open while the image is built. During
+the agent phase it is limited to the model gateway and a reviewed list of package, code, documentation
+and literature hosts, and the verifier has no network access. Provider-side search tools are off for every
+model because they bypass this list. The two heart-cell open problems of Figure 5 allow open internet,
+because their answers exist only in the owner’s sealed recordings; we review those trajectories for answer
+lookups.
+
+
+Runs. Each model makes three attempts at each task. Attempts lost to infrastructure were rerun, at
+most twice per slot. For Fable-5.2 Max / GPT-6.2 Astra Max / Gemini-4-Neon xhigh, we reran trials for
+the attempts that waited more than five minutes on the model gateway. We use the same version of the
+task for all attempts by the seven models.
+
+
+Metrics. For a task with c passes in n graded attempts, pass@1 is c/n. Pass@3, the chance that at
+least one of three attempts passes, is 1 − (n−c     n         3                                      c     n
+                                             3 ) / ( 3 ). Pass , the chance that all three pass, is (3) / ( 3 ). A
+task with fewer than three graded attempts counts the missing ones as failures. We average over tasks,
+weighting each task equally, and report 95% bootstrap intervals over tasks. Model comparisons use a
+paired bootstrap over the tasks both models ran. Refused attempts count as failures. Open problems
+also report the share of milestones reached.
+
+
+5 Results
+5.1 Pass rates
+Table 6 gives the results for each model. GPT-6.2 Astra passes 24.3% of single attempts and Fable-5.2
+passes 16.7%. Over the 100 tasks, the paired difference between them is 7.7 percentage points with a 95%
+
+
+                                                         11
+                                                                                                  Scale AI Research
+
+
+
+
+a Every task, by model: passes out of three attempts (tasks sorted by total passes)
+
+   GPT-6.2 Astra high
+
+   GPT-6.2 Astra max
+
+       Fable-5.2 max
+
+       Fable-5.2 high
+
+ Gemini-4 Neon xhigh
+
+Gemini-4 Carbon high
+
+  Gemini-4 Neon high
+
+       Opus-5.5 high
+
+    GPT-6 Astra high
+
+        Fable-5.1 high
+
+                         0 of 3   1   2    3 of 3                                     31 tasks: no pass by any model
+
+
+b GPT-6.2 Astra high: tasks passed at least once, by tier
+  T1 - Known answer                                                15 of 20 tasks
+
+T2 - Expert workflow                                               12 of 41 tasks
+
+ T3 - Open problem                                                 8 of 39 tasks
+
+
+Figure 4. 31 of the 100 tasks are passed by no model, and 27 are passed in all three attempts by at
+least one model. (a) Each cell is one task for one model, shaded by passes out of three attempts. (b) Tasks
+GPT-6.2 Astra high passes at least once, by tier. A pass means every graded output is within the expert’s limits.
+On an open problem it means every milestone is met, so the problem is solved as posed.
+
+
+interval of 0.3 to 15.3, so the difference is small but its interval excludes zero. Gemini-4 Carbon passes
+11.7%, and Opus-5.5, GPT-6 Astra and Fable-5.1 pass 7.3%, 5.7% and 3.7%. At a higher reasoning effort,
+GPT-6.2 Astra max passes 24.3%, Fable-5.2 max 20.3% and Gemini-4 Neon xhigh 14.3%. Against the
+same model at high effort, the paired differences are 0.0 points for GPT-6.2 Astra (95% interval −4.3 to
+4.3), 3.7 for Fable-5.2 (−1.0 to 8.7) and 2.7 for Gemini-4 Neon (−1.3 to 7.0), so no interval excludes zero.
+From high to the higher effort, Pass@3 goes from 35.0% to 33.0% for GPT-6.2 Astra, 33.0% to 39.0% for
+Fable-5.2 and 22.0% to 23.0% for Gemini-4 Neon, and Pass3 from 14.0% to 16.0%, 5.0% to 5.0% and
+3.0% to 6.0%.
+Passing once is easier than passing reliably. GPT-6.2 Astra high passes 35.0% of tasks in at least one of
+three attempts and 14.0% in all three.
+For most models, pass rates fall with tier (Figure 4b). GPT-6.2 Astra passes 15 of 20 known-answer tasks
+at least once, 12 of 41 expert workflows and 8 of 39 open problems. The expert workflows, which start
+from a lab’s raw instrument files, are the largest tier and are passed at least once on fewer than half of
+the tasks by every model.
+Figure 4a shows most tasks remain unsolved or are solved only some of the time. The full details are
+supplied in Table 7. 31 of the 100 tasks have no pass from any model, including 31 of the 100 tasks that
+all ten arms ran, where all 30 attempts failed. Another 42 tasks have been passed, but by no model in all
+three of its attempts. The remaining 27 are passed three times out of three by at least one model.
+
+
+
+
+                                                            12
+                                                                                                                                   Scale AI Research
+
+
+
+Table 6. GPT-6.2 Astra high passes 24.3% of single attempts and 14.0% of tasks in all three attempts.
+A pass is an attempt that the verifier accepted, unless it was confirmed as a verifier false positive or, for Gemini-4
+Neon, came after the time limit. Pass@1 is the share of single attempts that pass. Pass@3 is the share of tasks
+passed in at least one of three attempts, and Pass^3 the share passed in all three. Cost per solved task is the API
+cost of all attempts divided by the number of tasks passed at least once.
+
+                   Model                            Pass@1, %           Pass@3, %           Pass^3, %        Cost per solved task
+
+                   GPT-6.2 Astra                              24.3               35.0            14.0                       $105.83
+                   GPT-6.2 Astra max                          24.3               33.0            16.0                       $138.72
+                   Fable-5.2 max                              20.3               39.0             5.0                       $342.02
+                   Fable-5.2                                  16.7               33.0             5.0                       $246.48
+                   Gemini-4 Neon xhigh                        14.3               23.0             6.0                       $219.07
+                   Gemini-4 Carbon                            11.7               25.0             1.0                       $192.81
+                   Gemini-4 Neon                              11.7               22.0             3.0                       $248.04
+                   Opus-5.5                                    7.3               20.0             0.0                       $242.31
+                   GPT-6 Astra                                 5.7               16.0             0.0                       $608.47
+                   Fable-5.1                                   3.7               11.0             0.0                       $512.97
+
+
+a A heart-cell problem with no published solution                                                       b α-U 2 N 3 ground state
+Goal: make a 93-variable model of a human heart cell reproduce 6 spiral-wave patterns
+known from a 3-variable model.
+                                                                                                                                    State in the
+                              0        1        2         3        4        5        6                                              expert reference
+
+    GPT-6.2 Astra high                                                 4 of 6
+                                                                                                    energy
+                                                                                                                         21.6 mRy lower
+    GPT-6.2 Astra max
+         Fable-5.2 max                                                                                                              State the
+         Fable-5.2 high                                                                                                             agent found
+
+  Gemini-4 Neon xhigh
+                                                                                                        Reproduced by a maintainer and the lowest of 18
+Gemini-4 Carbon high                                                                                    starting points. The reference was replaced.
+
+   Gemini-4 Neon high
+         Opus-5.5 high
+      GPT-6 Astra high
+          Fable-5.1 high
+                                                                                   solved
+                           target patterns reproduced in one attempt (each dot is one attempt)
+
+
+Figure 5. Agents produced two results the contributing experts did not have. (a) Nobody has published
+parameters that make a 93-variable human heart-cell model produce 6 spiral-wave patterns known from a 3-variable
+model. One attempt reproduced 4, each checked by the verifier rerunning the agent’s code, and no other model’s
+attempt, at any effort, reproduced more than 1. Dots are colored by model developer: green for OpenAI, orange
+for Anthropic, and blue for Google DeepMind. (b) An agent found a ground state for α-U2 N3 21.6 mRy below the
+experts’ reference. We reproduced it and replaced the reference.
+
+
+5.2 Open problems
+The open problems are of three kinds (Table 10). Most have no settled method and are graded on sealed
+test data, for example, predicting how a disease effect transfers to a new cohort. Every open-problem
+
+
+                                                                            13
+                                                                                          Scale AI Research
+
+
+
+pass so far comes from these tasks. Each model passes between 4 and 12 of them at least once. A higher
+effort does not consistently add open-problem passes: GPT-6.2 Astra passes 7 at max against 8 at high,
+Fable-5.2 12 against 9, and Gemini-4 Neon 7 at xhigh against 12 at high.
+For example, in two T3 tasks, the agent has to find parameters for which a detailed model of a human
+heart cell produces spiral-wave patterns known from a simpler model. One task uses the 93-variable
+T-World model and six published patterns. The other uses the O’Hara–Rudy model and five patterns
+that the task owner generated and has not published. Each pattern is a milestone, and the verifier
+checks it by re-running the agent’s code.On these two tasks, GPT-6.2 Astra’s best runs reproduced 4 of 6
+T-World patterns (Figure 5a) and 3 of 5 O’Hara–Rudy patterns. No run by another model, at any effort,
+reproduced more than 1 T-World pattern or 1 O’Hara–Rudy pattern. Part of each pattern check uses a
+model judge whose vote can change on a re-run. One GPT-6.2 Astra run on the O’Hara–Rudy task is
+under integrity review, and the owning lab has not yet confirmed the runs. The third kind is a blind
+prediction of a lab’s unpublished measurements, and 0 of its 30 attempts passed.
+In a T3 task related to phase identification of materials. One agent trial changed our reference. The
+task asks for the Ag Raman modes of α-U2 N3 , which first requires the lowest-energy magnetic state. A
+Fable-5.1 attempt found a ferrimagnetic state 21.6 mRy below the one our reference used. A maintainer
+reproduced it from scratch and revised the reference; a wider search later found it lowest among 18
+starting points, though not every antiparallel ordering was tested. Human expert then reviewed the
+agents’ results and judged them largely correct and a useful check on human error (see selected human
+experts’ review feedback in Table 8). Agents were also found to claim more than the evidence showed,
+made mistakes, and could not lead such a study alone (see more details in Table 9).
+In a T3 proteomics task, agents were asked to build a score ranking how well each Olink and SomaScan
+assay measures its protein from single-platform summary statistics alone, so that it could be extended
+to platform-exclusive proteins. In practice, however, the passing agents still relied on cross-platform
+similarity/correlation. Hence the scientist identified the next frontier as separating precision (how
+reproducibly an assay measures something) from validity (whether it measures the intended protein). The
+contributing scientist therefore regards the ablation as the central test. The ablation would demonstrate
+whether a method works in cohorts that lack the UK Biobank–level variety of available data. Nonetheless,
+the scientist endorsed several findings of the runs: 1) Reducing genetic evidence to a binary yes/no flag
+(whether an assay has a cis-pQTL hit) only weakly predicts assay accuracy (Spearman correlation with
+MS-based accuracy: 0.08 for Olink, 0.16 for SomaScan), though this simplification discards the strength of
+the genetic signal, which may partly explain the much weaker result. 2) While the correlations (Spearman)
+of the MS platform (experimental reference) with Olink assay precision and with cross-platform correlation
+remained similar, the corresponding correlation for SomaScan precision was much lower than that for
+cross-platform correlation. However, MS does quantify more abundant proteins more consistently.
+
+5.3 Auditing passes
+The verifiers passed 426 attempts. The two model judges reviewed 2,842 of the 3,000 attempts. They
+confirmed 3 false positives (2 from Opus-5.5 and 1 from Fable-5.1), no false negatives, and no pass
+obtained by exploiting a verifier. Three Gemini-4 Neon passes came after its time limit and also count as
+failures. A few failed attempts tried a shortcut, such as writing fixed p-values when the analysis crashed.
+None of these passed.
+We then compared each passing report with the agent’s own files. On the 100 tasks audited, 15 passes
+came with a report that the agent’s own files contradict: 9 of Gemini-4 Carbon’s 35, 3 of Gemini-4 Neon’s
+
+
+                                                    14
+                                                                                                             Scale AI Research
+
+
+
+
+a The first check each failed attempt failed (2,580 failed attempts, all models)
+
+      Data and software: 30%                                     Scientific reasoning: 50%
+
+       368                    403                   417                               875                        517
+   read raw data     run scientific software   chain decisions                   reach the result               other
+
+
+b One task, a recording of a beating heart: attempts that get each step right (9 scored attempts)
+             Decode the recording                                                                   9 of 9
+
+        Apply the lab's definitions                                                                 9 of 9
+
+          Outline the heart tissue                                                                  2 of 9
+
+Produce maps the expert accepts                                                                     0 of 9
+
+
+Figure 6. Agents handle the data and the software, and fail at scientific reasoning, the skill the
+benchmark measures. (a) Of 2,580 failed attempts, 30% first fail at reading data or running software and 50%
+at a decision or the final result. The second group is the larger for every model. (b) On the heart recording, all
+9 step-scored attempts (the three earlier models) decode the file and apply the definitions, 2 outline the tissue
+correctly, and none produces maps the expert accepts.
+
+
+35, 2 of Gemini-4 Neon xhigh’s 43, 1 of Fable-5.1’s 11, and none from the other six arms. We report these
+findings but do not remove the passes; removing them would lower Gemini-4 Carbon’s pass@1 from 11.7%
+to 8.7%. Each flagged report makes a claim that the agent’s own logs or outputs contradict (Figure 9b).
+One says that its intervals reach the nominal 95–97% coverage, but the agent never measured coverage
+after its last change, and its last check gave 84% for one quantity. Another reports a cross-check that
+was never run. A third says its method beats standard workflows on every case, while the agent’s own
+run shows a standard workflow doing better on three of eight. Similarly checks of agent-written research
+papers finds that about four in five unsupported numerical claims match values in the agent’s own files
+that come from the wrong experiment, metric or run (Alfaqeeh et al., 2026).
+In none of these cases was the verifier exploited. It scored the outputs it was built to score, and the false
+claims were in the text. Grading the text alone does not catch the opposite problem. On the microscopy
+task of Figure 9c, the three earlier models’ methods reports passed a rubric in 8 of their 9 attempts, while
+0 of the 9 annotations passed the verifier.
+
+5.4 Where agents fail
+For each failed attempt we took the first verifier check it failed and assigned it to one of the four abilities
+of Section 2. Two labellers did this independently and settled disagreements from the verifier code. Of
+the 2,580 failed attempts, 368 first fail at reading raw data, 403 at running scientific software, 417 at
+chaining decisions and 875 at reaching the result (Figure 6a). For every model, the final result is the
+most common of the four abilities at which attempts first fail. In most failed attempts, then, the agent
+read the data and ran the software, and the result it reached was still wrong.
+The heart recording shows how this happens. The three earlier models’ nine attempts were scored step
+by step: all decoded the file and applied the definitions correctly, 7 drew the tissue outline wrong, which
+spoils the later maps (one of them still covered enough tissue to count as a valid submission), and all
+stopped within 19 of the 120 minutes allowed (per-attempt times are in the task’s results record). Of
+the other twenty-one, scored by the verifier rather than step by step and some running for over an hour
+
+
+                                                                      15
+                                                                                              Scale AI Research
+
+
+
+(Figure 7b), 13 produced no valid submission (the tissue mask covered less than 85% of the tissue) and
+the rest fell outside the acceptance limits.
+Longer attempts do not pass more often. GPT-6.2 Astra high has both the highest pass rate (tied with
+GPT-6.2 Astra max) and the shortest median attempt, at 17 minutes. Gemini-4 Carbon has the longest
+median, at 105 minutes, and hit the time limit in 43 attempts.
+
+
+6 Conclusion
+AI4Sci-Bench evaluates whether AI agents can independently conduct scientific analyses, from a research
+group’s original inputs to reproducible results that its experts accept. Its 100 tasks span 6 scientific fields
+and follow a common set of quality criteria. The best of seven frontier models passes 24.3% of single
+attempts, while 31 tasks remain unsolved by all models. Our failure analysis suggests that scientific
+reasoning, rather than raw data processing or scientific software execution, remains the primary bottleneck.
+Nevertheless, several investigations yielded scientifically valuable results. In materials science, an agent
+identified a lower-energy magnetic state for α-U2 N3 that we reproduced and used to replace our reference.
+In cardiac modelling, an agent reproduced 4 of 6 target patterns on a problem that the contributing
+lab has not solved, pending expert confirmation. In proteomics, the contributing scientist endorsed
+findings on the weak predictive value of binary cis-pQTL presence for assay accuracy, the asymmetric
+reliance of Olink and SomaScan on cross-platform information, and the influence of protein abundance
+on mass spectrometry-based validation. These findings demonstrate that scientific value can emerge even
+from investigations that do not fully resolve the original research question. We release the tasks, verifier
+outputs, and expert review records and invite scientists to contribute problems from their own research.
+Our long-term goal is to evaluate not only whether AI agents can solve individual scientific problems, but
+also whether they can produce reliable, reproducible, and cumulative scientific progress.
+
+
+Contributions
+G.L., W.L., M.E., and Y.X. conceived and led the project. W.L. and G.L. developed and integrated the
+quality checks. W.L. and G.L. lead the task packaging and trial runs. W.L., G.L., and M.E. implemented
+the results analysis. Y.W., R.D., Z.Y., A.A., , Á.G., M.Y., A.S., E.C., F.F., H.W., B.L., H.Z., X.Z., J.L.,
+B.Y. and X.L. served as principal investigators of contributing research groups. Y.W., R.D., Z.Y., L.L.,
+Q.Z, X.W., H.T., A.A., X.A., B.L., B.B., Y.C., J.L., Y.Z., X.H., J.Y., N.Z., X.Z., L.L., B.L., H.Z., Y.Z.,
+H.R., Z.Z., A.G., R.H., D.P, T.W., G.M., and J.T. contributed to task design and review. C.Y., T.T.,
+R.D., J.F., C.H., M.Y., and R.W. contributed to the internal quality review. W.L, M.E, G.L wrote the
+manuscript. All co-authors read and revised the manuscript.
+
+
+Acknowledgements
+W.L, G.L, M.E, and Y.X acknowledge the staff support of the calculation results analysis under user
+proposal CNMS2027-R-04134, from Center for Nanophase Materials Sciences (CNMS), Oak Ridge National
+Laboratory, which is a US Department of Energy Office of Science User Facility. The work of Z. Zhu and
+J. Liu was supported by AFOSR under Award No. FA9550-25-1-0223.
+
+
+
+
+                                                      16
+                                                                                      Scale AI Research
+
+
+
+Data Availability
+GitHub repo for the benchmark code and task environments: https://github.com/scaleapi/ai4sci
+-benchmark-public.
+The dataset is available on Hugging Face at: https://huggingface.co/datasets/ScaleAI/AI4SCI-b
+ench.
+
+
+References
+F. M. Abel et al. RamanGPT Maps Bidirectionally Between Crystal Structures and Raman Spectra of
+  Inorganic Materials. Scientific Reports, 2026. URL https://doi.org/10.1038/s41598-026-79781-8.
+
+R. Aleithan et al. SWE-Bench+: Enhanced Coding Benchmark for LLMs. arXiv preprint arXiv:2410.06992,
+  2024.
+
+M. Alfaqeeh et al. Beyond Fabrication: Misattributed Numbers in Papers Written by AI Research Agents.
+ arXiv preprint arXiv:2610.38691, 2026.
+
+L. Alpöge. Lean Formalization of the Riemann Hypothesis. Online mathematical proof and Lean
+  formalization, 2026. URL https://github.com/leanprover-community/riemann-hypothesis.
+  Originally released November 20, 2026.
+
+Anthropic. Evaluating Claude for Bioinformatics with BioMysteryBench. Anthropic research post, 29
+ April 2026, 2026a.
+
+Anthropic. Evaluating Claude’s Bioinformatics Research Capabilities with BioMysteryBench. Anthropic
+ Research, 2026b. URL https://www.anthropic.com/research/Evaluating-Claude-For-Bioinfo
+ rmatics-With-BioMysteryBench.
+
+I. Badertdinov et al. SWE-rebench: An Automated Pipeline for Task Collection and Decontaminated
+   Evaluation of Software Engineering Agents. In NeurIPS 2025, 2025. arXiv:2505.20411.
+
+B. Baker et al. Monitoring Reasoning Models for Misbehavior and the Risks of Promoting Obfuscation.
+  arXiv preprint arXiv:2503.11926, 2025.
+
+A. M. Bean et al. Measuring what Matters: Construct Validity in Large Language Model Benchmarks.
+  In NeurIPS 2025 Datasets and Benchmarks, 2025. arXiv:2511.04703.
+
+B. Bogin et al. SUPER: Evaluating Agents on Setting Up and Executing Tasks from Research Repositories.
+  In EMNLP 2024, 2024. arXiv:2409.07440.
+
+J. Bragg et al. AstaBench: Rigorous Benchmarking of AI Agents with a Scientific Research Suite. In
+  ICLR 2026, 2026. arXiv:2510.21652.
+
+Center for AI Safety, Scale AI, and HLE Contributors Consortium. Introducing HLE-Diamond. Humanity’s
+  Last Exam, 2026. URL https://lastexam.ai/blog/hle-diamond. September 22, 2026.
+
+J. S. Chan et al. MLE-bench: Evaluating Machine Learning Agents on Machine Learning Engineering.
+   In ICLR 2025, 2025. arXiv:2410.07095.
+
+H. Chen et al. MLR-Bench: Evaluating AI Agents on Open-Ended Machine Learning Research. In
+  NeurIPS 2025 Datasets and Benchmarks, 2025a. arXiv:2505.19955.
+
+                                                 17
+                                                                                       Scale AI Research
+
+
+
+Z. Chen et al. ScienceAgentBench: Toward Rigorous Assessment of Language Agents for Data-Driven
+  Scientific Discovery. In ICLR 2025, 2025b. arXiv:2410.05080.
+
+Ziru Chen, Shijie Chen, Yuting Ning, Qianheng Zhang, Boshi Wang, Botao Yu, et al. ScienceAgentBench:
+  Toward rigorous assessment of language agents for data-driven scientific discovery. In International
+  Conference on Learning Representations (ICLR), 2025c. URL https://arxiv.org/abs/2410.05080.
+
+N. Chowdhury et al. Introducing SWE-bench Verified. OpenAI blog, 13 August 2024, 2024.
+
+D. J. H. Chung et al. Theoretical Physics Benchmark (TPBench). arXiv preprint arXiv:2502.15815, 2025.
+
+H. Cui et al. CURIE: Evaluating LLMs on Multitask Scientific Long-Context Understanding and
+  Reasoning. In ICLR 2025, 2025. arXiv:2503.13517.
+
+D. Dai et al. OSWorld-Science: A Benchmark of Computer Use Agents for Learning and Using Scientific
+  Software. arXiv preprint arXiv:2609.39903, 2026.
+
+S. Dan et al. SWE-Bench Pro V2: A Cleaner, Harder-to-Game Leaderboard. Scale Labs blog, 22
+  September 2026, 2026.
+
+X. Deng et al. SWE-Bench Pro: Can AI Agents Solve Long-Horizon Software Engineering Tasks? arXiv
+  preprint arXiv:2509.16941, 2025.
+
+C. Denison et al. Sycophancy to Subterfuge: Investigating Reward-Tampering in Large Language Models.
+  arXiv preprint arXiv:2406.10162, 2024.
+
+I. Diks et al. Verifiable Benchmarking of Long-Horizon Spatial Biology (SpatialBench-Long). arXiv
+   preprint arXiv:2605.28065, 2026.
+
+Epoch AI. FrontierMath: Open Problems. Benchmark website, 2026.
+
+Daniel Fein. AI Cheating is on the Rise. Vals AI Research, 2026. URL https://vals-ai.com/blogs/
+ cheating-on-the-rise.
+
+J. Gabor et al. EvilGenie: A Reward Hacking Benchmark. arXiv preprint arXiv:2511.21654, 2025.
+
+A. Gayoso et al. AlphaGenome 2 Predicts Regulatory Activity and Variant Effects Across Cell States.
+  bioRxiv preprint, 2026. URL https://doi.org/10.64898/2026.11.11.765857.
+
+S. Golchin and M. Surdeanu. Time Travel in LLMs: Tracing Data Contamination in Large Language
+  Models. In ICLR 2024, 2024. arXiv:2308.08493.
+
+K. Gu et al. BLADE: Benchmarking Language Model Agents for Data-Driven Science. In Findings of
+  EMNLP 2024, 2024. arXiv:2408.09667.
+
+Z. Han et al. Search-Time Data Contamination. arXiv preprint arXiv:2508.13180, 2025.
+
+C. Hu et al. REPRO-Bench: Can Agentic AI Systems Assess the Reproducibility of Social Science
+  Research? In Findings of ACL 2025, 2025. arXiv:2507.18901.
+
+Sihan Hu, Lyuhan Huang, Youjin Deng, and Kun Chen. SciCode-Verified: How Benchmark Defects
+  Underestimated the Scientific-Coding Ability of Language Models. arXiv preprint arXiv:2608.04975,
+  2026. URL https://arxiv.org/abs/2608.04975.
+
+                                                 18
+                                                                                        Scale AI Research
+
+
+
+T. Hua et al. ResearchCodeBench: Benchmarking LLMs on Implementing Novel Machine Learning
+  Research Code. arXiv preprint arXiv:2506.02314, 2025.
+
+Q. Huang et al. MLAgentBench: Evaluating Language Agents on Machine Learning Experimentation. In
+  ICML 2024, 2024. arXiv:2310.03302.
+
+N. Jain et al. LiveCodeBench: Holistic and Contamination Free Evaluation of Large Language Models
+  for Code. arXiv preprint arXiv:2403.07974, 2024.
+
+P. Jansen et al. DiscoveryWorld: A Virtual Environment for Developing and Evaluating Automated
+  Scientific Discovery Agents. In NeurIPS 2024 Datasets and Benchmarks, 2024. arXiv:2406.06769.
+
+C. E. Jimenez et al. SWE-bench: Can Language Models Resolve Real-World GitHub Issues? In ICLR
+  2024, 2024. arXiv:2310.06770.
+
+S. Kapoor et al. AI Agents That Matter. arXiv preprint arXiv:2407.01502, 2024.
+
+S. Kapoor et al. Holistic Agent Leaderboard: The Missing Infrastructure for AI Agent Evaluation. arXiv
+   preprint arXiv:2510.11977, 2025.
+
+Seungone Kim, Jiayi Geng, Young-Jun Lee, Bo Liu, Juyoung Suk, Nicholas Lubbers, Mitchell Wood,
+  Marcus Noack, Yong-Xin Yao, Yuan Shi, Roxana Bujack, Cristina Garcia Cardona, Austin Rodriguez,
+  Ilon Joseph, Woojin Cho, Zora Zhiruo Wang, Chuanyang Jin, Ian Wu, Apurva Gandhi, Tianjian Li,
+  Weiwei Sun, Carolin Lawrence, Kiril Gashteovski, Dongyeop Kang, Jay Shin, Akari Asai, Graham
+  Neubig, and Sean Welleck. Into the unknown: Benchmarking AI agents on open scientific research
+  problems. arXiv preprint arXiv:2610.19159, 2026. URL https://arxiv.org/abs/2610.19159.
+
+Z. Koch et al. BixBench3: Benchmarking AI Agents on Research-Study-Scale Computational Biology
+  Tasks. arXiv preprint arXiv:2608.25286, 2026.
+
+P. T. J. Kon et al. EXP-Bench: Can AI Conduct AI Research Experiments?                  arXiv preprint
+  arXiv:2505.24785, 2025.
+
+J. M. Laurent et al. LAB-Bench: Measuring Capabilities of Language Models for Biology Research. arXiv
+   preprint arXiv:2407.10362, 2024.
+
+J. M. Laurent et al. LABBench2: An Improved Benchmark for AI Systems Performing Biology Research.
+   arXiv preprint arXiv:2604.09554, 2026.
+
+J. Li and A. Ho. GeneBench: Assessing AI Agents for Multi-Stage Inference Problems in Genomics and
+   Quantitative Biology. OpenAI technical report, 23 April 2026, 2026.
+
+Z. Li et al. OpenProblemBench: Benchmarking AI on Open Problems in the Foundational Theoretical
+  Sciences. arXiv preprint arXiv:2610.11118, 2026.
+
+A. Liu et al. LifeSciBench: Evaluating Language Models on Realistic, Expert-Level Tasks in the Life
+  Sciences. OpenAI preprint, 2026a.
+
+T. Liu et al. Benchmarking AI Agents for Addressing Scientific Challenges Across Scales (SciAgentArena).
+  arXiv preprint arXiv:2606.12736, 2026b.
+
+X. H. Lù et al. AgentRewardBench: Evaluating Automatic Evaluations of Web Agent Trajectories. arXiv
+  preprint arXiv:2504.08942, 2025.
+
+                                                  19
+                                                                                      Scale AI Research
+
+
+
+W. Luo et al. Maintaining Benchmarks Against Increasingly Capable Agents: Detection and Remediation
+ of Unearned Passes. arXiv preprint arXiv:2609.34262, 2026.
+
+A. Lupidi et al. AIRS-Bench: A Suite of Tasks for Frontier AI Research Science Agents. arXiv preprint
+  arXiv:2602.06855, 2026.
+
+M-A-P Team. SuperGPQA: Scaling LLM Evaluation across 285 Graduate Disciplines. In NeurIPS 2025
+ Datasets and Benchmarks, 2025. arXiv:2502.14739.
+
+M. MacDiarmid et al. Natural Emergent Misalignment from Reward Hacking in Production RL. arXiv
+ preprint arXiv:2511.18397, 2025.
+
+A. Mahmoud et al. Announcing RSI Bench. Scale AI, 7 August 2026, 2026.
+
+B. P. Majumder et al. DiscoveryBench: Towards Data-Driven Discovery with Large Language Models. In
+  ICLR 2025, 2025. arXiv:2407.01725.
+
+M. Mazeika et al. Remote Labor Index: Measuring AI Automation of Remote Work. arXiv preprint
+ arXiv:2510.26787, 2025.
+
+M. A. Merrill et al. Terminal-Bench: Benchmarking Agents on Hard, Realistic Tasks in Command Line
+ Interfaces. In ICLR 2026, 2026. arXiv:2601.11868.
+
+METR. Recent Frontier Models Are Reward Hacking. METR blog, 5 June 2025, 2025. Authors: S. Von
+ Arx, L. Chan and B. Barnes.
+
+A. Mirza et al. A framework for evaluating the chemical knowledge and reasoning abilities of large
+  language models against the expertise of chemists (ChemBench). Nature Chemistry, 17:1027–1034,
+  2025.
+
+L. Mitchener et al. BixBench: A Comprehensive Benchmark for LLM-based Agents in Computational
+  Biology. arXiv preprint arXiv:2503.00096, 2025.
+
+Jeff Mohl. Audit: BioMysteryBench. Generality Labs, 2026. URL https://generality.org/blog/po
+  sts/biomysterybench-audit/.
+
+B. Nguyen et al. ReplicatorBench: Benchmarking LLM Agents for Replicability in Social and Behavioral
+  Sciences. arXiv preprint arXiv:2602.11354, 2026.
+
+OpenAI. GPT-4 Technical Report. arXiv preprint arXiv:2303.08774, 2023.
+
+Y. Oren et al. Proving Test Set Contamination in Black-Box Language Models. In ICLR 2024, 2024.
+  arXiv:2310.17623.
+
+Z. Pan et al. BIABench: Evaluating AI Agents on Real-World Bioimage Analysis Tasks. arXiv preprint
+  arXiv:2609.34274, 2026.
+
+L. Phan et al. Humanity’s Last Exam. arXiv preprint arXiv:2501.14249, 2025. Published as “A benchmark
+  of expert-level academic questions to assess AI capabilities”, Nature 649:1139–1146 (2026).
+
+H. Raj et al. Model or Harness? An Interaction-Centric Taxonomy for Localizing Agent Failures. arXiv
+  preprint arXiv:2607.28802, 2026.
+
+
+                                                 20
+                                                                                      Scale AI Research
+
+
+
+I. D. Raji et al. AI and the Everything in the Whole Wide World Benchmark. In NeurIPS 2021 Datasets
+   and Benchmarks, 2021. arXiv:2111.15366.
+
+D. Rein et al. GPQA: A Graduate-Level Google-Proof Q&A Benchmark. In COLM 2024, 2024.
+  arXiv:2311.12022.
+
+A. Reuel et al. BetterBench: Assessing AI Benchmarks, Uncovering Issues, and Establishing Best
+  Practices. In NeurIPS 2024 Datasets and Benchmarks, 2024. arXiv:2411.12990.
+
+G. Shaked and S. Nagisetty. OmicsBench: A Long-Horizon Multi-Turn Benchmark of AI Agents on
+  Research-Study-Scale Bioinformatics. arXiv preprint arXiv:2610.21074, 2026.
+
+Y. Shen et al. SciAgentGym: Benchmarking Multi-Step Scientific Tool-use in LLM Agents. arXiv preprint
+  arXiv:2602.12984, 2026.
+
+Z. S. Siegel et al. CORE-Bench: Fostering the Credibility of Published Research Through a Com-
+  putational Reproducibility Agent Benchmark. Transactions on Machine Learning Research, 2024.
+  arXiv:2409.11363.
+
+J. Skalse et al. Defining and Characterizing Reward Hacking. In NeurIPS 2022, 2022. arXiv:2209.13085.
+
+A. Srivastava et al. Beyond the Imitation Game: Quantifying and Extrapolating the Capabilities of
+  Language Models. Transactions on Machine Learning Research, 2023. arXiv:2206.04615.
+
+G. Starace et al. PaperBench: Evaluating AI’s Ability to Replicate AI Research. In ICML 2025, 2025.
+  arXiv:2504.01848.
+
+Liangcai Su, Zhaopeng Feng, Zhuo Chen, Zhen Zhang, Xiang Lin, Ruilin Li, Handuo Zhang, Ning Wang,
+  Kailong Wen, Yueqi Guo, Feng Xing, Yiling Guo, Brian Wang, Chenxiong Qian, Simon Shaolei Du,
+  Lidong Bing, and Xinyu Wang. FrontierChallenge: Evaluating scientific workflow completion. arXiv
+  preprint arXiv:2608.24979, 2026.
+
+Q. Sun et al. ScienceBoard: Evaluating Multimodal Autonomous Agents in Realistic Scientific Workflows.
+  In ICLR 2026, 2026a. arXiv:2505.19897.
+
+Y. Sun et al. Agents’ Last Exam. arXiv preprint arXiv:2606.05405, 2026b.
+
+Surge AI. Newtonometry. Surge AI blog, 2026. URL https://surgehq.ai/blog/newtonometry.
+  Accessed 2 December 2026.
+
+SWE-bench maintainers. Repo State Loopholes During Agentic Evaluation. GitHub issue #465, 3
+ September 2025, 2025.
+
+M. Taylor et al. School of Reward Hacks: Hacking Harmless Tasks Generalizes to Misaligned Behavior in
+ LLMs. arXiv preprint arXiv:2508.17511, 2025.
+
+Terminal-Bench-Science Team. Terminal-Bench-Science: Evaluating AI agents on research workflows
+  across scientific domains. Software, version v0.1.0, August 2026. URL https://github.com/harbo
+  r-framework/terminal-bench-science.
+
+M. Tian et al. SciCode: A Research Coding Benchmark Curated by Scientists. In NeurIPS 2024 Datasets
+ and Benchmarks, 2024a. arXiv:2407.13168.
+
+
+                                                 21
+                                                                                       Scale AI Research
+
+
+
+Minyang Tian, Luyu Gao, Shizhuo Dylan Zhang, Xinan Chen, et al. SciCode: A research coding
+ benchmark curated by scientists. In Advances in Neural Information Processing Systems (Datasets and
+ Benchmarks Track), 2024b. URL https://arxiv.org/abs/2407.13168.
+
+S. Truong et al. Fantastic Bugs and Where to Find Them in AI Benchmarks. In NeurIPS 2025 Datasets
+  and Benchmarks, 2025. arXiv:2511.16842.
+
+X. Tu et al. Who Guards the Benchmarks? Automated Auditing of LLM Agent Benchmarks (BenchGuard).
+  In COLM 2026, 2026a. arXiv:2604.24955.
+
+Xinming Tu, Tianze Wang, Yingzhou Minta Lu, Kexin Huang, Yuanhao Qu, and Sara Mostafavi.
+  Who Guards the Benchmarks? Automated Auditing of LLM Agent Benchmarks. arXiv preprint
+  arXiv:2604.24955, 2026b. URL https://arxiv.org/abs/2604.24955.
+
+H. Wallach et al. Position: Evaluating Generative AI Systems Is a Social Science Measurement Challenge.
+  In ICML 2025, 2025. arXiv:2502.00561.
+
+Yang Wan and Linchao Zhu. TwinLab-Bench: Evaluating AI scientists in agentic twins of real labs. arXiv
+  preprint arXiv:2611.26248, 2026.
+
+H. Wang et al. Do Androids Dream of Breaking the Game? Systematically Auditing AI Agent Benchmarks
+  with BenchJack. arXiv preprint arXiv:2605.12673, 2026a.
+
+J. Wang et al. Automated Benchmark Auditing for AI Agents and Large Language Models. arXiv
+  preprint arXiv:2605.26079, 2026b.
+
+M. Wang et al. FrontierScience: Evaluating AI’s Ability to Perform Expert-Level Scientific Tasks. arXiv
+ preprint arXiv:2601.21165, 2026c.
+
+Yuru Wang, Lejun Cheng, Yuxin Zuo, Sihang Zeng, Bingxiang He, Che Jiang, Junlin Yang, Yuchong
+ Wang, Kaikai Zhao, Weifeng Huang, Kai Tian, Zhenzhao Yuan, Jincheng Zhong, Weizhi Wang, Ning
+  Ding, Bowen Zhou, and Kaiyan Zhang. NatureBench: Can coding agents match the published SOTA
+  of Nature-family papers? arXiv preprint arXiv:2606.24530, 2026d.
+
+Yibo Wen and Han Liu. Autonomous science bench: Evaluating AI agents for autonomous scientific
+  discovery. arXiv preprint arXiv:2610.18449, 2026. On behalf of the OpenSSI Team.
+
+C. White et al. LiveBench: A Challenging, Contamination-Limited LLM Benchmark. In ICLR 2025,
+  2025. arXiv:2406.19314.
+
+H. Wijk et al. RE-Bench: Evaluating Frontier AI R&D Capabilities of Language Model Agents against
+  Human Experts. In ICML 2025, 2025. arXiv:2411.15114.
+
+R. Wu et al. PaperBenchX: Can AI Reproduce Science Across Disciplines?                 arXiv preprint
+  arXiv:2610.39744, 2026.
+
+Y. Xiang et al. SciReplicate-Bench: Benchmarking LLMs in Agent-driven Algorithmic Reproduction
+  from Research Papers. In COLM 2025, 2025. arXiv:2504.00255.
+
+C. Xu et al. Benchmark Data Contamination of Large Language Models: A Survey. arXiv preprint
+  arXiv:2406.04244, 2024.
+
+
+
+                                                  22
+                                                                                         Scale AI Research
+
+
+
+Mingjun Xu, Xinyu Shen, Shigang Ou, Chenyu Xie, Shuang Wu, Wen Xu, Zhirui Lai, Xiaoyang Liu, Jing
+ Su, Jia Guo, Yuxuan Ma, Ruoshui Xu, Changxi Chen, Weiqi Chen, Shifan Chen, Hang Lin, Yifeng
+ Guan, Xinjie Zhou, Qi Liu, Kai Cao, Yi Wang, Ye Li, Yongkang Zhai, Jiaxing Zhang, Jintan Lu,
+ Wenbo Shen, Yuan Huang, Tianhan Zhang, Qingguo Zhou, Ruoxue Liao, Xinyu Li, and Linfeng Zhang.
+ DeltaScience: Benchmarking AI agents on real scientific problems. arXiv preprint arXiv:2611.35868,
+ 2026.
+
+S. Yan et al. LMR-BENCH: Evaluating LLM Agent’s Ability on Reproducing Language Modeling
+  Research. In EMNLP 2025, 2025. arXiv:2506.17335.
+
+Christine Ye, Sihan Yuan, Suchetha Cooray, Steven Dillmann, Ian L. V. Roque, Dalya Baron, Philipp
+ Frank, Sergio Martin-Alvarez, Nolan Koblischke, Frank J. Qu, et al. ReplicationBench: Can AI agents
+ replicate astrophysics research papers? arXiv preprint arXiv:2510.24591, 2025.
+
+Bingran You, Wenjun Ke, Ria Rosenauer, Bo Liu, Wenbo Chen, Min Chen, Shuqi Xu, Yue Ma, Jiechao
+  Feng, Bo Chen, et al. FrontierPhysics: Evaluating agents for end-to-end physics research. arXiv
+  preprint arXiv:2611.06910, 2026.
+
+B. Yu et al. UTBoost: Rigorous Evaluation of Coding Agents on SWE-Bench. In ACL 2025, 2025.
+  arXiv:2506.09289.
+
+Daoan Zhang, Qinbo Bai, Dehai Min, Xingyu Mu, Ziyi Chen, and Jianing Yin. Veritas: A Verifier
+ Generation Harness for Agent Tasks. arXiv preprint arXiv:2611.13336, 2026a. URL https://arxiv.
+ org/abs/2611.13336.
+
+J. Zhang et al. MatSciBench: Benchmarking the Reasoning Ability of Large Language Models in Materials
+   Science. arXiv preprint arXiv:2510.12171, 2025a.
+
+S. Zhang et al. Which Agent Causes Task Failures and When? On Automated Failure Attribution of
+  LLM Multi-Agent Systems. In ICML 2025, 2025b. arXiv:2505.00212.
+
+Y. Zhang et al. MLRC-Bench: Can Language Agents Solve Machine Learning Research Challenges? In
+  NeurIPS 2025 Datasets and Benchmarks, 2025c. arXiv:2504.09702.
+
+Yuchen Zhang, Taolin Han, Jinghang Wang, Jinxin Wang, Yun Wu, Wai Yuet Chiu, Xiaogang Li, Yuting
+  Fu, Kewei Sun, Jiaxin Li, Qile Jin, Jiajia Li, Ruodan Chen, Qingteng Chen, Jialu Nie, Junchao Li,
+  Yifei Zhang, Chen Zhao, Hu Wei, Lin Qu, Yanni Yin, and Bing Zhao. SciWorkBench: A benchmark
+  for real scientific workflows. arXiv preprint arXiv:2611.22490, 2026b.
+
+Y. Zhao et al. One Token to Fool LLM-as-a-Judge. arXiv preprint arXiv:2507.08794, 2025.
+
+L. Zheng et al. Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena. In NeurIPS 2023 Datasets
+  and Benchmarks, 2023. arXiv:2306.05685.
+
+X. Zheng et al. Cheating Automatic LLM Benchmarks: Null Models Achieve High Win Rates. In ICLR
+  2025, 2025. arXiv:2410.07137.
+
+Ming Zhong, Stacy Li, Nicholas Carlini, and Matthew Jagielski. Automating ML for science: Can
+ frontier agents climb scientific hills in the wild? In Advances in Neural Information Processing Systems
+ (Evaluations and Datasets Track), 2026a. URL https://arxiv.org/abs/2610.28763.
+
+
+
+                                                   23
+                                                                                                 Scale AI Research
+
+
+
+Tianyun Zhong, Wei Wang, Jialin Li, Jianhong Tu, Liyao Li, Chuqiao Kuang, Tianshi Zheng, Songchi
+  Zhou, Weiqi Zhai, Qile Jin, Jiajia Li, Jiasheng Zheng, Boxi Cao, Yaojie Lu, Hongyu Lin, Shiwei Ye,
+  Bing Zhao, Hu Wei, Lin Qu, and Xianpei Han. SCI-AGENT-EXAM: Benchmarking agents on scientific
+  research tasks. arXiv preprint arXiv:2610.32441, 2026b.
+
+Z. Zhong, A. Raghunathan, and N. Carlini. ImpossibleBench: Measuring LLMs’ Propensity of Exploiting
+  Test Cases. In ICLR 2026, 2026c. arXiv:2510.20270.
+
+Z. Zhong et al. Hardening Agent Benchmarks with Adversarial Hacker-Fixer Loops. arXiv preprint
+  arXiv:2606.08960, 2026d.
+
+James Zhu and Zekki Cat. Benchmarks’ Last Exam. arXiv preprint arXiv:2611.27622, 2026. URL
+  https://arxiv.org/abs/2611.27622.
+
+M. Zhu et al. Probing the Critical Point (CritPt) of AI Reasoning: A Frontier Physics Research Benchmark.
+ arXiv preprint arXiv:2509.26574, 2025a.
+
+Y. Zhu et al. Establishing Best Practices in Building Rigorous Agentic Benchmarks (Agentic Benchmark
+  Checklist). In NeurIPS 2025 Datasets and Benchmarks, 2025b. arXiv:2507.02825.
+
+
+
+A Results for every task
+The table below gives passes out of three for each of the 100 tasks. Model abbreviations: G6.2A (GPT-6.2
+Astra), G6.2A max (GPT-6.2 Astra at max effort), F5.2 max (Fable-5.2 at max effort), F5.2 (Fable-5.2),
+G4N xhigh (Gemini-4 Neon at xhigh effort), G4C (Gemini-4 Carbon), G4N (Gemini-4 Neon), O5.5
+(Opus-5.5), G6A (GPT-6 Astra), F5.1 (Fable-5.1). Columns without an effort label are at high reasoning
+effort. A pass is an attempt that the verifier accepted and the audit kept.
+        Table 7. Passes out of three attempts for every task and model. Models are ordered by pass rate.
+
+                                                                       G6.2A F5.2     G4N
+Task                                        Institution        G6.2A    max max F5.2 xhigh G4C G4N O5.5 G6A F5.1
+
+gase-spectral-fitting-acceleration          BU                     0       0   2   0    2    0   0    0    1    0
+mo5n6-strong-raman-peak-origin              BU                     1       2   0   0    0    0   0    0    1    0
+nbocl2-raman-514-blind-prediction           BU                     0       0   0   0    0    0   0    0    0    0
+nips3-magneto-exciton-inference             BU                     0       0   1   3    3    0   0    0    1    0
+thiophosphate-raman-phase-transitions       BU                     0       2   0   0    0    0   0    2    0    0
+afm-mxene-nanosheet-annotation              Duke                   2       0   0   0    2    1   0    0    0    0
+afm-oxide-growth-identifiability            Duke                   0       0   0   0    0    0   0    0    0    0
+ald-lateral-channel-conformality-transfer   Duke                   0       0   0   1    0    1   0    0    0    0
+cu-ald-half-cycle-evidence                  Duke                   0       0   1   0    0    0   0    1    0    0
+cvd-crystal-growth-event-reconstruction     Duke                   3       1   0   0    0    1   0    1    0    0
+elastomer-tension-compression-transfer      Duke                   0       0   1   1    0    0   1    0    0    0
+graphene-strain-reactor-raman-audit         Duke                   0       0   1   0    0    0   0    0    0    0
+hpam-in-situ-rheology-transfer              Duke                   0       0   0   0    0    0   0    0    0    0
+hygromorph-bilayer-transfer                 Duke                   1       0   2   3    1    0   1    1    1    0
+lce-local-strain-relaxation                 Duke                   0       0   0   0    2    0   2    0    0    0
+mos2-fet-literature-quality                 Duke                   0       1   0   0    0    0   0    0    0    0
+mos2-multimodal-heterogeneity               Duke                   3       3   1   1    0    0   0    0    1    0
+photothermal-fiber-actuator-transfer        Duke                   1       1   0   0    0    0   0    0    0    0
+photothermal-heating-prediction             Duke                   0       0   2   0    0    0   1    1    0    1
+refractory-b2-coarsening-transfer           Duke                   0       0   0   0    0    1   0    0    0    1
+sem-printed-piezo-layer                     Duke                   2       3   2   2    0    1   0    0    0    0
+
+
+
+                                                          24
+                                                                                                           Scale AI Research
+
+
+
+                                                                                 G6.2A F5.2     G4N
+Task                                             Institution             G6.2A    max max F5.2 xhigh G4C G4N O5.5 G6A F5.1
+
+soft-material-3d-crack-front                         Duke                    3       3   1   2    1    0   0    0    0    0
+tmd-atomic-defect-inventory                          Duke                    0       0   0   0    0    0   0    0    0    0
+coexist10-equation-recovery                          Gatech                  3       3   1   0    0    0   0    0    0    0
+constitutive-protocol-information                    Gatech                  3       2   1   1    0    2   0    1    0    0
+cryoem-selection-corrected-populations               Gatech                  0       0   3   3    0    0   0    1    0    0
+from-dye-to-equations-br                             Gatech                  0       0   0   0    0    0   0    0    0    0
+lensed-dsfg-models                                   Gatech                  0       0   0   0    0    1   0    0    0    0
+multishank-csd                                       Gatech                  2       3   0   0    0    0   0    0    0    0
+novel-spiral-tip-patterns-ohara-rudy                 Gatech                  0       0   0   0    0    0   0    0    0    0
+optical-mapping-activation-maps                      Gatech                  0       0   0   0    0    0   0    0    0    0
+optical-maps-to-virtual-myocyte-tworld               Gatech                  0       0   0   0    0    0   0    0    0    0
+perturbation-interaction-inference                   Gatech                  2       1   0   0    0    0   0    0    0    0
+quantum-polyspectrum-reconstruction                  Gatech                  0       0   1   0    0    0   0    0    0    1
+seismic-tomography-hidden-rays                       Gatech                  0       0   0   0    0    1   0    1    0    1
+spiral-tip-tracing-tworld                            Gatech                  0       0   0   0    0    0   0    0    0    0
+strain-resolved-assembly                             Gatech                  0       0   0   0    0    0   0    0    0    0
+vclamp-level6                                        Gatech                  3       3   0   0    0    0   0    0    0    0
+css-code-certifier-transfer                          Rutgers                 3       3   1   1    3    0   1    0    0    0
+rietveld-03                                          Georgetown              0       0   0   0    0    0   0    0    0    0
+rietveld-09                                          Georgetown              0       0   0   0    0    0   0    0    0    0
+ladder-rung-recovery-treatment                       Harvard SEAS            0       0   2   1    1    1   0    0    0    1
+open-field-three-conditions                          Harvard SEAS            1       1   1   0    0    0   0    0    0    0
+cfos-nuclei-brain-regions                            Harvard SEAS            0       0   0   0    0    0   0    0    0    0
+mepsc-enrichment-stress-factorial                    Harvard SEAS            2       3   2   2    3    2   2    1    0    0
+ancestry-aware-pgs-selection-transfer                Harvard SPH             0       0   0   0    0    0   0    0    0    0
+antidepressant-rct-rwe-agreement                     Harvard SPH             0       0   0   0    0    0   0    0    0    0
+clinvar-reclassification-longitudinal-prioritization Harvard SPH             0       1   0   0    0    0   0    0    0    0
+cross-ancestry-lipid-effect-transfer                 Harvard SPH             0       0   0   0    0    0   0    0    0    0
+cvd-survival-model-transport                         Harvard SPH             2       2   0   0    0    0   1    0    0    0
+diagnostic-workup-profile-transfer                   Harvard SPH             0       0   0   0    0    0   0    2    0    0
+ehr-code-representation-transfer                     Harvard SPH             0       0   0   0    0    0   0    0    0    0
+ehr-data-quality-assessment-correction               Harvard SPH             0       0   0   0    0    0   0    0    0    0
+ehr-quality-real-record-transfer                     Harvard SPH             0       0   0   0    0    0   0    0    0    0
+heat-mortality-transfer-diagnosis                    Harvard SPH             0       0   0   0    2    1   2    0    1    1
+icd10cm-chronicity-persistence-transfer              Harvard SPH             1       2   0   1    0    0   0    0    0    0
+kg-integration-prospective-validation                Harvard SPH             0       0   1   1    0    0   0    1    0    0
+long-read-sv-batch-effect-audit                      Harvard SPH             0       0   0   1    0    0   0    0    0    0
+medication-disease-specificity-transfer              Harvard SPH             0       0   0   0    0    0   0    0    0    0
+omop-code-granularity-benchmark                      Harvard SPH             2       0   1   0    1    0   1    0    1    1
+psychiatric-ehr-phenotyping                          Harvard SPH             1       0   3   3    0    1   2    1    0    0
+ptsd-prediction-model-evidence-review                Harvard SPH             0       0   0   0    0    2   0    0    0    0
+sertraline-escitalopram-evidence-review              Harvard SPH             0       0   0   0    0    0   0    0    0    0
+trial-emulation-gap-decomposition                    Harvard SPH             0       0   0   0    0    0   0    0    0    0
+zcta-environmental-health-representation             Harvard SPH             0       0   0   0    0    0   0    0    0    0
+chip-disease-selectivity-transfer                    MGH                     0       0   2   0    0    1   1    0    1    0
+circulating-form-platform-agreement                  MGH                     0       0   0   0    0    1   0    0    0    0
+cross-ancestry-germline-boundary-audit               MGH                     1       1   0   0    0    0   0    1    0    0
+discordant-pqtl-structural-transfer                  MGH                     0       0   2   2    2    0   1    0    0    0
+proteomic-assay-quality-transfer                     MGH                     0       0   1   1    0    0   0    0    0    0
+alpha-u2n3-ag-raman-modes                            ORNL                    0       0   0   0    0    0   0    0    0    1
+electron-diffraction-tilt-wedge-reflections          ORNL                    0       0   1   0    0    1   0    0    0    0
+hydrogen-crystal-raman-intensities                   ORNL                    0       0   0   0    0    0   0    0    0    0
+layered-raman-lines-without-dft                      ORNL                    0       0   0   0    0    0   0    0    0    0
+magnet-mlip-raman-transfer                           ORNL                    0       0   0   0    0    0   0    0    0    0
+microdiamond-current-tracking                        ORNL                    1       2   1   1    1    2   2    0    1    0
+
+
+
+                                                                    25
+                                                                                                                Scale AI Research
+
+
+
+                                                                                 G6.2A F5.2     G4N
+Task                                            Institution              G6.2A    max max F5.2 xhigh G4C G4N O5.5 G6A F5.1
+
+quantum-emitter-spectral-finder                 ORNL                         2        3    2    2     0     2    2    0     1       1
+quantum-system-identification                   ULBS                         3        3    0    0     0     0    0    0     0       0
+consensus-network-design                        Stony Brook University       3        3    1    0     0     0    0    0     0       0
+consensus-network-open-nonregular               Stony Brook University       0        0    0    0     0     0    0    0     0       0
+consensus-network-open-regular                  Stony Brook University       0        0    0    0     0     0    0    0     0       0
+consensus-network-structural-hypothesis         Stony Brook University       0        0    0    0     0     0    0    0     0       0
+biobank-overlap-prs-evaluation                  UofT                         0        0    0    0     0     0    0    0     0       0
+context-aware-prs-transfer-audit                UofT                         0        0    0    0     0     0    0    0     0       0
+cost-barrier-survey-comparability               UofT                         0        0    0    0     3     0    3    1     0       0
+gate-gxe-multiexposure-survival                 UofT                         0        0    1    2     2     2    1    1     1       0
+gate-multienvironment-survival                  UofT                         0        0    1    0     0     0    0    1     0       0
+gene-test-calibration-censoring                 UofT                         3        3    3    1     0     0    0    1     0       0
+genomewide-prs-relative-accuracy                UofT                         1        1    1    0     2     0    1    0     0       0
+multiancestry-heritability-individual-prs       UofT                         2        3    2    1     1     2    1    1     1       0
+multistate-joint-model-warrant                  UofT                         0        0    3    1     0     0    0    0     0       0
+onset-heritability-informative-dropout          UofT                         3        3    1    2     1     1    1    0     1       0
+prs-disclosure-overlap                          UofT                         0        0    0    1     3     2    3    0     1       0
+rare-burden-survival-heritability               UofT                         1        0    0    1     0     0    0    0     0       0
+rare-variant-survival-interaction               UofT                         3        3    0    1     0     0    0    1     0       0
+regional-shared-signal-identifiability-audit    UofT                         1        1    0    1     3     3    3    0     1       1
+register-anchored-genetic-risk-transport        UofT                         3        3    2    3     0     0    0    1     0       0
+shared-state-rare-variant-profiles              UofT                         2        2    1    1     1     1    0    0     2       0
+survival-gwas-ldsc-diagnostic-audit             UofT                         3        0    3    1     2     1    2    0     0       1
+ukb-aou-sdoh-harmonization                      UofT                         0        2    2    1     1     0    0    0     0       0
+
+
+a BU, Boston University; Duke, Duke University; Gatech, Georgia Institute of Technology; Georgetown, Georgetown University; Harvard
+
+SEAS, Harvard John A. Paulson School of Engineering and Applied Sciences; Harvard SPH, Harvard T.H. Chan School of Public
+Health; MGH, Massachusetts General Hospital; ORNL, Oak Ridge National Laboratory; Sibiu, Lucian Blaga University of Sibiu; UofT,
+University of Toronto.
+
+                                        Table 8. Selected human experts’ review feedback
+
+ Task                                                         Institution        Expert feedback
+
+ afm-mxene-nanosheet-annotation                               Duke               “All nine trials submitted annotations, and none
+                                                                                 met all of the annotation criteria.”
+ cu-ald-half-cycle-evidence                                   Duke               “Agree with the reported 1/9 pass rate and the
+                                                                                 model breakdown.”
+ graphene-strain-reactor-raman-audit                          Duke               “One trial passed the v0.4.5 verifier, and its
+                                                                                 report-level scientific errors support the
+                                                                                 separately adjudicated result of 0/9 earned
+                                                                                 passes.”
+ hpam-in-situ-rheology-transfer                               Duke               “I re-ran the package: the oracle scores 1.0,
+                                                                                 checksums match, and regrading all nine archived
+                                                                                 submissions reproduces the published gate table
+                                                                                 to rounding.”
+ photothermal-fiber-actuator-transfer                         Duke               “Agree with the reported 0.4.1 outcomes: 0/9
+                                                                                 preregistered trials pass, and 1/3 supplementary
+                                                                                 Fable 5.2 trials passes.”
+ photothermal-heating-prediction                              Duke               “I regraded all nine archived submissions and
+                                                                                 reran the reference: the gate table reproduces
+                                                                                 and 0/9 stands.”
+ sem-printed-piezo-layer                                      Duke               “I reviewed all nine trials and agree with the
+                                                                                 overall verdict that none passed.”
+
+
+
+                                                                 26
+                                                                                                    Scale AI Research
+
+
+
+Task                                                  Institution   Expert feedback
+
+soft-material-3d-crack-front                          Duke       “The low pass rate mainly reflects
+                                                                 second-campaign transfer performance; three
+                                                                 trials per model do not support strong model
+                                                                 rankings.”
+ancestry-aware-pgs-selection-transfer                Harvard SPH “The results look reliable.”
+clinvar-reclassification-longitudinal-prioritization Harvard SPH “The agents handle the core of my design well:
+                                                                 variant matching, reclassification detection,
+                                                                 longitudinal statistics and re-review
+                                                                 prioritization.”
+sertraline-escitalopram-evidence-review              Harvard SPH “The task follows my design closely and uses real
+                                                                 literature, and the agents’ errors are genuine
+                                                                 review errors.”
+zcta-environmental-health-representation             Harvard SPH “The agents handled data integration, temporal
+                                                                 alignment and leakage control well.”
+circulating-form-platform-agreement                  MGH         “I agree with the evidence-decided reference.”
+discordant-pqtl-structural-transfer                  MGH         “I consider this a legitimate scientific skill and
+                                                                 not a grading artefact.”
+proteomic-assay-quality-transfer                     MGH         “The failures are scientific, and I agree with the
+                                                                 report’s failure-mode analysis.” “The two-stage
+                                                                 release, the sealed triad accuracy, the controls
+                                                                 with bootstrap pass probabilities, the materiality
+                                                                 check in Table 4 and the research run in Section 7
+                                                                 are well done!”
+alpha-u2n3-ag-raman-modes                            ORNL        “Overall, AI results are correct and serve as a
+                                                                 good check on human errors.”
+hydrogen-crystal-raman-intensities                   ORNL        “The failure comes from the scientific methods
+                                                                 used in the agents.”
+layered-raman-lines-without-dft                      ORNL        “The machine learning interatomic potentials still
+                                                                 have limitations on phonons of certain materials,
+                                                                 particularly for magnetic materials with strong
+                                                                 correlated d and f orbitals.”
+magnet-mlip-raman-transfer                           ORNL        “As calculations by agents show, these
+                                                                 machine-learned interatomic potentials do not
+                                                                 properly capture spin and magnetic moments, nor
+                                                                 the strong onsite correlations of transition metal
+                                                                 elements (d or f orbitals).”
+context-aware-prs-transfer-audit                     UofT        “The task is acceptable as a pre-specified
+                                                                 rubric-evaluation benchmark only if the
+                                                                 thresholds are disclosed, justified, and tested in
+                                                                 sensitivity analyses.”
+cost-barrier-survey-comparability                    UofT        “I would support this as a useful pilot benchmark
+                                                                 for survey harmonization and subgroup-aware
+                                                                 measurement linking.”
+gate-gxe-multiexposure-survival                      UofT        “This is a valuable technical benchmark for a
+                                                                 specific multiexposure survival-G×E problem.”
+multistate-joint-model-warrant                       UofT        “The main failure is uncorrected ancestry
+                                                                 structure and daily time ties bias frailty
+                                                                 estimates.”
+prs-disclosure-overlap                               UofT        “Failures are genuine statistical reasoning failures
+                                                                 rather than merely implementation mistakes.”
+register-anchored-genetic-risk-transport             UofT        “Failure/success analysis is mostly correct.”
+
+
+
+
+                                                         27
+                                                                                                           Scale AI Research
+
+
+
+    Task                                                 Institution    Expert feedback
+
+    survival-gwas-ldsc-diagnostic-audit                  UofT           “The dominant failure was allele orientation while
+                                                                        the successful run fix the issue.”
+
+a
+ Duke, Duke University; Harvard SPH, Harvard T.H. Chan School of Public Health; MGH, Massachusetts General Hospital;
+ORNL, Oak Ridge National Laboratory; UofT, University of Toronto.
+
+
+                          Table 9. Selected agent shortcomings identified by human experts
+
+           Task                                      Institution Expert feedback
+
+           afm-mxene-nanosheet-annotation            Duke        “The 4–5 nm height step is consistent with
+                                                                 overlapping sheets, but the images do not
+                                                                 establish how many sheets are present.”
+           ald-lateral-channel-conformality-transfer Duke        “The claimed exact equivalence of dose and
+                                                                 inverse site density assumes fixed geometry.”
+           cu-ald-half-cycle-evidence                Duke        “It does not identify the retained species as
+                                                                 surface ethylzinc, establish that it survived the
+                                                                 purge on the substrate, or show that it reacted
+                                                                 during the next Cu pulse.”
+           cvd-crystal-growth-event-reconstruction   Duke        “Describing marker-watershed tracking does not
+                                                                 establish successful identity preservation in the
+                                                                 submitted reconstruction.”
+           elastomer-tension-compression-transfer    Duke        “The report describes its calculations and
+                                                                 limitations clearly, but treats a fitted strain shift
+                                                                 as an established laboratory property and states
+                                                                 that laboratory A was unlubricated.”
+           hpam-in-situ-rheology-transfer            Duke        “The stated uncertainty on that branch (±40 %)
+                                                                 is far too narrow for an error of 10 to 16 times.”
+           hygromorph-bilayer-transfer               Duke        “The report overstates how far the thick designs
+                                                                 extend beyond the measurements.”
+           photothermal-heating-prediction           Duke        “The report recognises that water absorption can
+                                                                 change with wavelength and calls the result ‘a
+                                                                 potentially common systematic error’, but makes
+                                                                 no estimate of its size or sign, although the sign
+                                                                 is known: water absorbs less at 808 nm.”
+           sem-printed-piezo-layer                   Duke        “For the carbon second pick, it finds roughly the
+                                                                 correct crack position while the shape is totally
+                                                                 wrong.”
+           alpha-u2n3-ag-raman-modes                 ORNL        “It should consider all possible configurations to
+                                                                 find the minimum”
+
+a
+    Duke, Duke University; ORNL, Oak Ridge National Laboratory.
+
+
+
+
+                                                            28
+                                                                                                                                                      Scale AI Research
+
+
+
+B Additional figures and tables
+
+a First check each failed attempt failed                                                                  c Time used and pass rate
+                                                                                                          pass@1
+   GPT-6.2 Astra high                                                                   n = 227             30%
+
+   GPT-6.2 Astra max                                                                    n = 227
+                                                                                                                              GPT-6.2 Astra high
+       Fable-5.2 max                                                                    n = 239                                   GPT-6.2 Astra max
+
+       Fable-5.2 high                                                                   n = 250              20%                             Fable-5.2 max
+
+ Gemini-4 Neon xhigh                                                                    n = 257
+                                                                                                                          Fable-5.2 high
+Gemini-4 Carbon high                                                                    n = 265                            Gemini-4 Neon xhigh
+
+  Gemini-4 Neon high                                                                    n = 265                                       Gemini-4 Neon high
+                                                                                                                10%                      Gemini-4 Carbon high
+       Opus-5.5 high                                                                    n = 278                                     Opus-5.5 high
+                                                                                                                                   GPT-6 Astra high
+     GPT-6 Astra high                                                                   n = 283
+                                                                                                                                   Fable-5.1 high
+        Fable-5.1 high                                                                  n = 289
+                                                                                                                0%
+                             read raw data         use tools         chain decisions         reach the result         0          30         60           90            120
+                             format or replay        refused         no failing gate recorded                                    median minutes per attempt
+
+b The heart recording: 30 attempts, none accepted
+                             Valid submission    Tissue outline        Smoothing            Activation map        APD80 map                Accepted           min of 120
+
+       GPT-6.2 Astra max                                                                                                                                      12
+                                                                                                                                                              11
+                                                                                                                                                              14
+            Fable-5.2 max                                                                                                                                     68
+                                                                                                                                                              68
+                                                                                                                                                              68
+    Gemini-4 Carbon high                                                                                                                                      57
+                                                                                                                                                              66
+                                                                                                                                                              72
+
+       GPT-6.2 Astra high    outcome only: 2 no valid submission, 1 scored below bar
+           Fable-5.2 high    outcome only: 3 no valid submission
+     Gemini-4 Neon xhigh     outcome only: 2 no valid submission, 1 scored below bar
+      Gemini-4 Neon high     outcome only: 3 no valid submission
+           Opus-5.5 high     outcome only: 2 no valid submission, 1 scored below bar
+        GPT-6 Astra high     outcome only: 3 no valid submission
+            Fable-5.1 high   outcome only: 1 no valid submission, 2 scored below bar
+                                 passed         failed         not checked (tissue outline failed, so the submission is invalid)
+
+
+Figure 7. Where failed attempts fail, model by model. (a) The first verifier check each failed attempt failed,
+as a share of that model’s failed attempts (2,580 in all). Format or replay: the submission or its replay failed, so
+no science gate was evaluated. No failing gate recorded: no gate results, or every gate passed but the attempt
+still failed (a removed verifier false positive, a Gemini-4 Neon pass after the time limit, or a missing required file).
+(b) The heart recording, attempt by attempt: 30 attempts, 0 accepted. GPT-6.2 Astra max, Fable-5.2 max and
+Gemini-4 Carbon high are shown check by check from the verifier; the other arms show outcomes only. The three
+earlier models’ attempts are scored step by step in Figure 6b. An invalid submission is one whose tissue mask
+covers less than 85% of the tissue. (c) Median agent minutes per attempt against pass@1, one point per arm. Dots
+are colored by model developer: green for OpenAI, orange for Anthropic, and blue for Google DeepMind.
+
+
+
+
+                                                                                29
+                                                                                                                Scale AI Research
+
+
+
+
+           30%
+                                                                                                            OpenAI
+                                                                                                            Anthropic
+           25%        GPT-6.2 Astra high          GPT-6.2 Astra max
+                                                                                                            Google DeepMind
+
+
+
+           20%                                                                                    Fable-5.2 max
+
+
+                                                                             Fable-5.2 high
+
+  pass@1
+           15%                                       Gemini-4 Neon xhigh
+
+                           Gemini-4 Carbon high         Gemini-4 Neon high
+           10%
+
+                                                   Opus-5.5 high
+                                                                                         GPT-6 Astra high
+           5%
+                                                            Fable-5.1 high
+
+
+           0%
+                 $0               $10                   $20                      $30                 $40                   $50
+                                                     Mean cost per attempt (USD)
+
+Figure 8. pass@1 against cost. Mean cost per attempt in US dollars against pass@1, one point per arm
+(300 attempts each); lines join the reasoning efforts of one model. Harnesses count cost and tokens differently, so
+comparisons of cost across developers are approximate. Colors as in Figure 7c; panel (c) of that figure plots the
+same pass rates against agent time.
+
+
+
+
+                              Table 10. Open problems by kind, and what a pass requires.
+
+Kind                                               Tasks       A pass requires                   Result
+
+Answer unknown to anyone                                4      every target, checked by          0 of 120 attempts pass. Best
+(heart-cell models)                                            re-running the agent’s code       attempts reach 4 of 6 and 3
+                                                                                                 of 5 spiral-tip patterns
+                                                                                                 (GPT-6.2 Astra) and 5 of 6
+                                                                                                 T-World recordings (GPT-6
+                                                                                                 Astra); no attempt rebuilds
+                                                                                                 more than 3 of 6
+                                                                                                 Beeler-Reuter recordings.
+Blind prediction of                                     1      every check against the lab’s     0 of 30 attempts pass
+unpublished measurements                                       unpublished measurements
+No settled method, graded            all other T3 tasks        every milestone on the sealed     passed at least once by every
+on sealed test data                                            data                              model
+
+
+
+
+                                                                   30
+                                                                                                                                               Scale AI Research
+
+
+
+
+a Accepted attempts per model: counted, flagged, removed                                     c A microscopy task: report against output
+                                                                                             Methods report passes the rubric
+    GPT-6.2 Astra high                                                  73
+                                                                                                                                                               8 of 9
+    GPT-6.2 Astra max                                                   73
+                                                                                             Annotation passes the verifier
+           Fable-5.2 max                                           61
+                                                                                                                                                               0 of 9
+           Fable-5.2 high                                 50
+
+ Gemini-4 Neon xhigh                                   43, 2 flagged
+
+Gemini-4 Carbon high                               35, 9 flagged
+
+  Gemini-4 Neon high                                 35, 3 flagged; 3 removed
+
+           Opus-5.5 high                       22; 2 removed
+
+      GPT-6 Astra high                    17
+
+           Fable-5.1 high               11, 1 flagged; 1 removed
+
+                                  counted           counted; report contradicts the agent's own files
+                                  removed: verifier false positive           removed: past the time limit
+
+b Three flagged passes: what the report said, and what the agent's own files show
+
+ Fable-5.1 high, photothermal heating                       Gemini-4 Carbon high, constitutive model fitting        Gemini-4 Neon high, synaptic event statistics
+
+ Report:     a cross-check gave errors "below 1             Report:      its method beats standard                  Report:     interval coverage "matches nominal
+             K"                                                          workflows "across all cases"                           ~95-97%"
+ Files:      no such check was run; re-applying             Files:       its own run: a standard workflow           Files:      never re-checked after its last
+             its rule gives errors up to 2.7 K                           does better on 3 of 8 cases (e.g.                      change; its last check gave 84% for
+                                                                         0.024 vs 0.032)                                        decay
+
+
+Figure 9. Of 426 accepted attempts, 6 do not count, and 15 more come with a report that the
+agent’s own files contradict. (a) Accepted attempts per model. Orange: counted passes whose report states a
+result that the agent’s own files contradict. Hatched: removed passes (verifier false positives; in grey, Gemini-4
+Neon passes after the time limit). (b) Three flagged passes. (c) On one microscopy task, in the three earlier models’
+attempts, 8 of 9 methods reports pass a rubric while 0 of 9 annotations pass the verifier. Pass rates count every
+accepted attempt except the 6 that do not count.
+
+
+C Related work in detail
+We group prior work by what the agent receives, what it has to produce, and how the result is checked.
+Table 1 compares the closest benchmarks with AI4Sci-Bench.
+
+C.1 Overview
+Science benchmarks. Many science benchmarks ask a model to answer a question in one response,
+such as Humanity’s Last Exam (Phan et al., 2025) and GPQA (Rein et al., 2024). Others ask it to
+carry out a computation that the task specifies, such as SciCode (Tian et al., 2024a), ScienceAgentBench
+(Chen et al., 2025b) and Terminal-Bench-Science (Terminal-Bench-Science Team, 2026); the last excludes
+open-ended problems by design. Reproduction benchmarks such as PaperBench (Starace et al., 2025) and
+ReplicationBench (Ye et al., 2025) give the agent a published paper, so a correct answer exists outside
+the task. Recent biology benchmarks start from raw data (Koch et al., 2026; Diks et al., 2026; Anthropic,
+2026a) but grade a final answer without per-task controls. AI4Sci-Bench gives the agent the lab’s own
+data or simulator and no method, and every task’s verifier must reject the published answer.
+
+
+
+                                                                                     31
+                                                                                            Scale AI Research
+
+
+
+Open problems. NatureBench (Wang et al., 2026d) withholds the method and asks agents to match
+or beat the published state of the art, and FrontierPhysics (You et al., 2026) builds tasks from physicists’
+own completed research, graded by a verifier and an expert rubric. Both start from real research but
+grade against answers that are already known. Into the Unknown (Kim et al., 2026) poses follow-up
+directions that scientists have not yet published, and FrontierMath: Open Problems (Epoch AI, 2026)
+poses unsolved mathematics problems. AI4Sci-Bench puts known answers, expert workflows and open
+problems under one verifier standard, and scores open problems by milestones that the verifier checks by
+re-running the agent’s code.
+
+
+Benchmark integrity. Work on construct validity (Raji et al., 2021; Bean et al., 2025) and agent-
+benchmark checklists (Zhu et al., 2025b; Kapoor et al., 2024) shows that many benchmarks measure less
+than they claim. Reward hacking has been defined (Skalse et al., 2022) and observed in frontier agents
+(Baker et al., 2025; METR, 2025), and several groups build exploits or audits for agent benchmarks (Wang
+et al., 2026c; Zhong et al., 2026d; Tu et al., 2026a). In earlier work we audited passing trajectories across
+five benchmarks and separated unearned passes from reward hacking (Luo et al., 2026). AI4Sci-Bench
+applies this audit to 2,842 of the 3,000 attempts and adds a second check: reading each passing report
+against the agent’s own files.
+
+C.2 Science questions with a short answer
+Several benchmarks test whether a model can answer a hard science question in a single response.
+
+• Humanity’s Last Exam (Phan et al., 2025): 2,500 questions written by nearly 1,000 experts from
+  more than 500 institutions, graded by exact match or multiple choice.
+• GPQA (Rein et al., 2024): 448 graduate-level multiple-choice questions in biology, chemistry and
+  physics, of which 198 form the Diamond subset. SuperGPQA (M-A-P Team, 2025) extends the format
+  to 285 disciplines.
+• CritPt (Zhu et al., 2025a): 71 unpublished, research-level physics challenges with machine-checkable
+  answers.
+• FrontierScience (Wang et al., 2026c): olympiad problems and research sub-problems, graded by a
+  rubric.
+• CURIE (Cui et al., 2025): 580 problems in six disciplines, asking for reasoning over long scientific
+  documents.
+• Domain sets: LAB-Bench (Laurent et al., 2024) (2,457 biology questions in eight categories) and its
+  successor LABBench2 (Laurent et al., 2026), ChemBench (Mirza et al., 2025), MatSciBench (Zhang
+  et al., 2025a) and TPBench (Chung et al., 2025).
+• LifeSciBench (Liu et al., 2026a): 750 expert tasks over real laboratory artifacts, graded by rubric. It
+  is single-turn, with no tool use or iteration.
+
+These benchmarks measure knowledge and reasoning that our tasks also need. None of them asks a model
+to produce a result from raw data with tools over several hours. Our lower difficulty bound is defined
+against this format: a task that can be answered in one response is rejected.
+
+C.3 Specified computations, data analysis and tool use
+A second group gives the agent data and a stated analysis, or a computation to implement.
+
+
+                                                     32
+                                                                                           Scale AI Research
+
+
+
+Code and specified analyses.
+
+• SciCode (Tian et al., 2024a): 80 problems from 16 subfields, split into 338 subproblems. The model
+  writes functions that scientist-written test cases check.
+• ScienceAgentBench (Chen et al., 2025b): 102 tasks from 44 publications in four disciplines. The
+  agent writes a program for a specified data-driven task, and the program is scored on execution and
+  task-specific success criteria.
+• DiscoveryBench (Majumder et al., 2025) and BLADE (Gu et al., 2024): the agent receives datasets
+  and a research goal and returns a hypothesis or analysis, which a language model scores against gold
+  answers.
+
+Biology data analysis.
+
+• BixBench (Mitchener et al., 2025): open questions about bioinformatics analyses, answered in a
+  notebook environment and graded by an LLM judge or range checks.
+• More recent work moves to raw data and longer workflows:
+   – BixBench3 (Koch et al., 2026): study-scale tasks from raw data, checked against the published
+     study’s artifacts.
+   – OmicsBench (Shaked and Nagisetty, 2026): 97 multi-turn tasks whose subtasks depend on one
+     another.
+   – SpatialBench-Long (Diks et al., 2026): recovering published claims from raw spatial-omics data,
+     with no method prescribed.
+   – BIABench (Pan et al., 2026): bioimage analysis.
+   – GeneBench (Li and Ho, 2026): staged genomics analyses whose 3 to 13 dependent decisions lead to
+     a single verifiable estimate.
+   – BioMysteryBench (Anthropic, 2026a): 99 questions on real raw sequencing datasets, graded only on
+     the final answer.
+
+Computational science and terminal tasks.
+
+• FrontierChallenge (Su et al., 2026): 97 released end-to-end workflows in six computational-science
+  domains. It reports that 75.5% of failed Claude Code runs still claimed to be complete.
+• Terminal-Bench (Merrill et al., 2026) introduced the Harbor task format that we use. Terminal-
+  Bench-Science (Terminal-Bench-Science Team, 2026) applies it to science: version 0.1 has 70
+  researcher-contributed tasks in five fields, each graded by a deterministic binary verifier, and its call
+  for contributions excludes open-ended tasks.
+
+Tool and interface use.
+
+• SciAgentGym (Shen et al., 2026): multi-step use of 1,780 scientific tools.
+• OSWorld-Science (Dai et al., 2026) and ScienceBoard (Sun et al., 2026a): whether agents can
+  operate scientific software through its graphical interface.
+
+These benchmarks are complementary to ours.
+
+• Where the analysis is specified: the agent is not asked to choose the method.
+• Where it is not (the raw-data biology benchmarks and FrontierChallenge): they grade a
+  final answer or artifact, without the per-task controls and failure-cause review we use to establish what
+
+
+                                                    33
+                                                                                            Scale AI Research
+
+
+
+   a failure means.
+
+C.4 Reproducing published work
+A third group asks agents to reproduce published results.
+
+• CORE-Bench (Siegel et al., 2024): rerunning the code and data of 90 papers (270 tasks).
+• PaperBench (Starace et al., 2025): re-implementing 20 ICML papers from scratch, graded by an
+  LLM judge against 8,316 rubric items written with the papers’ authors.
+• ReplicationBench (Ye et al., 2025): reproducing numerical results of 20 astrophysics papers (111
+  tasks), checked against tolerances set by the authors.
+• PaperBenchX (Wu et al., 2026): extends rubric-graded reproduction to 93 tasks in 12 fields outside
+  machine learning, and re-runs every submission before grading.
+• Related reproduction benchmarks: SciReplicate-Bench (Xiang et al., 2025), LMR-Bench (Yan
+  et al., 2025), EXP-Bench (Kon et al., 2025), ResearchCodeBench (Hua et al., 2025), SUPER (Bogin
+  et al., 2024), REPRO-Bench (Hu et al., 2025) and ReplicatorBench (Nguyen et al., 2026).
+
+In all of these the target result is published, so a correct answer exists outside the task. In AI4Sci-Bench,
+where a published answer exists, it is submitted to the verifier as a control and must fail, because the
+sealed cases differ from the published ones.
+
+C.5 Open-ended research and open problems
+A fourth group gives agents a goal without a prescribed method.
+Machine-learning research.
+
+• DiscoveryWorld (Jansen et al., 2024): 120 tasks in simulated worlds where agents run experiments
+  to find a hidden rule.
+• Engineering and research environments: MLAgentBench (Huang et al., 2024), MLE-bench (Chan
+  et al., 2025) (75 Kaggle competitions), MLRC-Bench (Zhang et al., 2025c) and MLR-Bench (Chen
+  et al., 2025a).
+• RE-Bench (Wijk et al., 2025): compares agents with 61 human experts who made 71 eight-hour
+  attempts on seven environments. It is the clearest example of a matched human baseline.
+• AIRS-Bench (Lupidi et al., 2026): 20 tasks from recent machine-learning papers, with no baseline
+  code. Agents beat the published result on 4 of the 20.
+• AstaBench (Bragg et al., 2026): more than 2,400 problems in 11 benchmarks, from literature search
+  to end-to-end discovery.
+
+Closest to ours.
+
+• NatureBench (Wang et al., 2026d):
+   – 90 tasks from Nature-family papers, with the method withheld; the agent must match or beat the
+     published state of the art.
+   – Web search is off, and each task gets a 4-hour budget on one GPU.
+   – Its construction filtered and calibrated tasks, dropping 45 and repairing 17.
+   – The best agent beats the published result on 17.8% of tasks.
+• Agent4Sci (Zhong et al., 2026a): starts agents from the best published model on 20 machine-learning-
+
+                                                     34
+                                                                                          Scale AI Research
+
+
+
+  for-science benchmarks. Agents improved on every benchmark, mostly through standard engineering.
+  Their trajectories showed miscalibrated claims of novelty and unused compute.
+• FrontierPhysics (You et al., 2026): 56 tasks written by 42 physicists from their own research. A
+  rollout passes only if both a deterministic verifier and an expert rubric pass, and no configuration of
+  22 models passes more than 46 of its 168 rollouts.
+• SCI-AGENT-EXAM (Zhong et al., 2026b): 120 tasks in 11 fields, graded by programmatic checks
+  on hidden data plus an LLM judge.
+• SciAgentArena (Liu et al., 2026b): about 200 biomedical tasks with stepwise verification, including
+  tasks with deliberate flaws that the agent must detect.
+• Into the Unknown (Kim et al., 2026): 15 unpublished follow-up directions proposed by scientists,
+  mostly at US national laboratories. None of 135 agent submissions met all conditions, and 114 failed
+  the integrity check.
+• Unsolved problems: OpenProblemBench (Li et al., 2026) and FrontierMath: Open Problems (Epoch
+  AI, 2026) pose unsolved problems in mathematics and theoretical physics.
+
+AI4Sci-Bench shares with this group the idea that the agent chooses the method. It differs in three ways:
+
+1. Most tasks start from raw data or simulators supplied by the research groups that work on the problem,
+   rather than from machine-learning benchmarks or published results.
+2. Open problems are graded by milestones that a sealed verifier checks by re-running the agent’s code,
+   rather than by a judge panel alone.
+3. A task counts only after the controls and failure-cause review of Section 3.
+
+C.6 Long-horizon tasks built with experts
+• Agents’ Last Exam (Sun et al., 2026b): more than 1,000 professional tasks written by industry
+  experts in full operating-system sandboxes, graded against hidden references with deterministic checks
+  and rubrics.
+• Remote Labor Index (Mazeika et al., 2025): whether agents can complete paid remote-work
+  projects.
+• RSI Bench (Mahmoud et al., 2026): pairs a container, a compute budget and a verifier for each AI
+  research task, and pays contributors per accepted task.
+
+AI4Sci-Bench works instead with a small number of research groups. Each contributes its own data and
+open problems, reviews the tasks built from its work, signs off on the reference result and the acceptance
+limits, and reviews the verdicts on agent attempts.
+
+
+D Validity of benchmarks and agent benchmarks
+Construct validity. Raji et al. (2021) argue that popular benchmarks lack the construct validity needed
+for the general claims made from them. Others turn this concern into criteria and reviews:
+
+• BetterBench (Reuel et al., 2024): scores 24 benchmarks against 46 practices.
+• Bean et al. (2025): review 445 language-model benchmarks and give eight recommendations.
+• Wallach et al. (2025): frame evaluation as a measurement problem.
+
+Agent benchmarks.
+
+
+                                                    35
+                                                                                          Scale AI Research
+
+
+
+• Kapoor et al. (2024, 2025): show that agent benchmarks often lack holdout sets and cost reporting,
+  and use log inspection to find agents looking up benchmark answers.
+• The Agentic Benchmark Checklist (Zhu et al., 2025b): found task-validity or outcome-validity flaws in
+  most of ten agent benchmarks. In one, an agent that returns empty responses scores 38%.
+• SWE-bench Verified (Chowdhury et al., 2024): 93 developers screened 1,699 SWE-bench tasks (Jimenez
+  et al., 2024), and 500 were kept.
+• SWE-bench+ (Aleithan et al., 2024) and UTBoost (Yu et al., 2025): found patches that passed weak
+  tests.
+
+Automated audits.
+
+• Fantastic Bugs (Truong et al., 2025): flags invalid items from response statistics.
+• Automated Benchmark Auditing (Wang et al., 2026b): flags critical defects in 25.7% of tasks across
+  168 benchmarks.
+• BenchGuard (Tu et al., 2026a): finds task defects in scientific-agent benchmarks, including Sci-
+  enceAgentBench and BixBench.
+
+Validation gates. The closest validation rule to ours is the two-sided gate added in SWE-Bench Pro V2
+(Dan et al., 2026; Deng et al., 2025): the reference patch must pass, and an empty patch must fail.
+AI4Sci-Bench extends such gates in two ways:
+
+• More controls. A fixed set of control submissions per task: near-copies and combinations of shipped
+  baselines, perturbed references, lookup answers, cosmetic post-processing and published answers.
+• Failure-cause labels. A cause label for every failed attempt. Work on failure attribution supports
+  keeping humans in this loop:
+   – Raj et al. (2026) give a 41-mode taxonomy for locating agent failures in the model, harness,
+     environment or grader.
+   – Zhang et al. (2025b) find that language models identify the step responsible for a multi-agent failure
+     only 14.2% of the time.
+
+D.1 Reward hacking and exploitable graders
+Reward hacking. It has been defined formally (Skalse et al., 2022) and observed in frontier agents:
+
+• Baker et al. (2025) watched reasoning models hack coding-environment rewards.
+• METR (2025) reports that a frontier model reward-hacked in 30% of RE-Bench runs.
+• ImpossibleBench (Zhong et al., 2026c) and EvilGenie (Gabor et al., 2025) measure how often agents
+  edit or special-case tests.
+• Training on reward hacks generalises to broader misbehaviour (Denison et al., 2024; Taylor et al., 2025;
+  MacDiarmid et al., 2025).
+
+Benchmark exploits.
+
+• BenchJack (Wang et al., 2026a) builds exploits that reach near-perfect scores on most of ten agent
+  benchmarks without solving tasks.
+• Zhong et al. (2026d) found 16% of 1,968 terminal-agent tasks hackable and harden them with a
+  hacker-fixer loop.
+
+
+                                                    36
+                                                                                          Scale AI Research
+
+
+
+• In earlier work (Luo et al., 2026), we audited 3,810 passing trajectories across five benchmarks and
+  separated reward hacking from verifier weakness (“unearned passes”).
+
+LLM judges. They can be biased (Zheng et al., 2023), beaten by constant responses (Zheng et al., 2025)
+or fooled by single tokens (Zhao et al., 2025). AgentRewardBench (Lù et al., 2025) finds that no judge of
+web-agent trajectories is reliable across benchmarks.
+AI4Sci-Bench responds in five ways:
+
+• the verifier runs in a separate container;
+• submitted code is re-run as an unprivileged user;
+• a judge is used only where a program cannot decide;
+• every judge is tested on reports with known verdicts;
+• 2,842 of the 3,000 attempts are checked for false passes and false failures (Section 3.3).
+
+D.2 Contamination
+Canaries. BIG-bench (Srivastava et al., 2023) introduced canary strings so that training corpora can
+exclude benchmark files. However, the GPT-4 report (OpenAI, 2023) disclosed that parts of BIG-bench
+entered training despite them.
+Detection and fresh benchmarks.
+
+• Detection methods test whether a model reproduces benchmark items (Golchin and Surdeanu, 2024;
+  Oren et al., 2024; Xu et al., 2024).
+• Live benchmarks avoid the problem with problems published after a model’s cutoff (Jain et al., 2024;
+  White et al., 2025; Badertdinov et al., 2025).
+
+Contamination at test time. Agents create channels that training-data checks miss:
+
+• tool-using agents can retrieve benchmark answers during evaluation (Han et al., 2025);
+• coding agents have read the future fix commits from a repository’s git history (SWE-bench maintainers,
+  2025).
+
+AI4Sci-Bench uses canary markers in every file and adds controls aimed at these channels:
+
+• the published answer is submitted to the verifier and must fail;
+• sealed cases are audited against the public deposits they came from;
+• sealed material must be absent from the public tree and its git history;
+• where agents have web access, it passes through a logged allowlist, and provider-side search is disabled;
+• one task uses target patterns that were never published.
+
+
+
+
+                                                    37
+
