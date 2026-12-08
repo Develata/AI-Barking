@@ -2,6 +2,8 @@
 
 2026-11-01 起（Develata 决定）主力主机是 Debian 13，Windows 与 macOS 检出照旧可用。选题、取证、核验、出图、发布的流程与 `barking` 子命令三端相同，只有下表这些地方不同。模板与派工单里的命令按 bash 写，`<仓库根>`、`<本机绝对路径>` 按本表替换；跨模型复核与多 agent 编排细则见 `docs/workflow/harness.md`。
 
+换机或开工前先跑 `barking doctor`：一次查完下表里的程序（Chrome、poppler、Tesseract、oxipng、opencli、codex、claude、timeout、ffmpeg）与 `.env` 必填键，缺什么按本机给出安装命令；全部 ok 就不必再读下表。
+
 ## 对照表
 
 | 项目 | Windows | Linux（Debian 13） | macOS |

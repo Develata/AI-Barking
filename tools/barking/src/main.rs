@@ -1,5 +1,6 @@
 mod archive;
 mod card;
+mod doctor;
 mod cover;
 mod fetch;
 mod handoff;
@@ -21,6 +22,7 @@ use lint::Level;
 
 const USAGE: &str = "\
 用法：
+  barking doctor                            本机环境自检：Chrome、poppler、Tesseract、oxipng、opencli、codex、claude、timeout、ffmpeg 与 .env 必填键（不显示值）
   barking lint [期次目录...]                定稿前机械检查；不给目录则检查 docs/<YYMM>/<MMDD> 下全部期次（如 docs/2609/0925）
   barking offsite <期次目录>... [--upload [--jobs N]]  把不入库的原件（含 images/publish/ 下的上传图）记入 sources/offsite.tsv；--upload 同时上传 OpenList（默认 4 路并发，--jobs 1 串行）
   barking card <期次目录> [文件名...|--all|--check] 按 images/cards.toml 渲染省流卡、速览聚合图、事件卡、吠点卡与批注截图（见 templates/cards/）；输入未变的跳过，--all 全部重渲，--check 只检查并列出输出清单（不渲染、不改文件）。1029 期起输出在 images/publish/，按上传顺序编号，序号变了会删旧编号的残留
@@ -48,6 +50,7 @@ fn main() -> ExitCode {
         Some((cmd, rest)) if cmd == "publish-check" => publish::run_check(rest),
         Some((cmd, rest)) if cmd == "stage" => publish::run_stage(rest),
         Some((cmd, rest)) if cmd == "ship" => ship::run(rest),
+        Some((cmd, rest)) if cmd == "doctor" => doctor::run(rest),
         Some((cmd, rest)) if cmd == "scan-rows" => scan::run(rest),
         Some((cmd, rest)) if cmd == "handoff" => handoff::run(rest),
         Some((cmd, rest)) if cmd == "shot" => shot::run(rest),
