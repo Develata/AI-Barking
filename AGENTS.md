@@ -6,7 +6,7 @@
 
 1. **先读规范**：`EDITORIAL.md`（必读：定位、正文结构、标题、对比、文风、封面、卡片、速览、事实分级、核验流程）与 `docs/workflow/harness.md`（角色划分、GPT/Claude/Gemini/DeepSeek 跨家族复核表、派工与生图运行时）。
 2. **确认环境**：本仓库机械工具统一通过 `barking` 运行（`cargo run --release --manifest-path tools/barking/Cargo.toml -- <子命令>`）；Windows / Linux / macOS 的依赖与路径差异见 `docs/workflow/hosts.md`。不带参数运行 `barking` 可看全部子命令。
-3. **标准制作闭环**：定新期号（最新期号 `+1`）与选题去重（对照 `daily-scan.md`）→ `opencli doctor` 与 `barking handoff` 分组取证（`fetch`/`shot`/`html2txt`/`heat`/`opencli`）→ 抽查一手来源并起草 `doc_<MMDD>_publish.txt`、`sources/titles.md`、`sources/fact-check.md` → 异家族读者稿检查（`templates/style-review.md`）+ 第一轮反向核验（`barking review --reverse --reviewer <异家族>`）→ 封面抽签生图（`barking cover-draw` + `templates/codex-cover.md`）与卡片渲染（`barking card`）→ 异家族视觉复核（`barking review --visual --reviewer <异家族>`）+ 补审 → `barking lint`（0 错误）→ `barking scan-rows`（补写摘要）→ `barking publish-check` → `barking stage` 分三批提交 → `barking offsite --upload` → `git push`。详细步骤与降级规则见 `docs/workflow/harness.md` 第 6 节与 `docs/workflow/publish.md`。
+3. **标准制作闭环**：定新期号（最新期号 `+1`）与选题去重（对照 `daily-scan.md`）→ `opencli doctor` 与 `barking handoff` 分组取证（`fetch`/`shot`/`html2txt`/`heat`/`opencli`）→ 抽查一手来源并起草 `doc_<MMDD>_publish.txt`、`sources/titles.md`、`sources/fact-check.md` → 异家族读者稿检查（`templates/style-review.md`）+ 第一轮反向核验（`barking review --reverse --reviewer <异家族>`）→ 封面抽签生图（`barking cover-draw` + `templates/codex-cover.md`）与卡片渲染（`barking card`）→ 异家族视觉复核（`barking review --visual --reviewer <异家族>`）+ 补审 → `barking lint`（0 错误）→ `barking scan-rows`（补写摘要）→ `barking ship <期次目录>`（先预演，再加 `--go`：当期外提交门禁、publish-check、三批提交、上传、推送并核对）。详细步骤与降级规则见 `docs/workflow/harness.md` 第 6 节与 `docs/workflow/publish.md`。
 
 ## 交付与归档约定
 

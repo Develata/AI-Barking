@@ -92,7 +92,7 @@ type StepFn = fn(&Issue) -> Step;
 /// The seven steps run in this order and stop at the first failure: later
 /// steps (the manifest, the size and identity scans) are only meaningful on
 /// files that earlier steps have already settled.
-fn check(issue: &Issue) -> ExitCode {
+pub(crate) fn check(issue: &Issue) -> ExitCode {
     let steps: [(&str, StepFn); STEPS] = [
         ("lint", step_lint),
         ("发布后标记", step_markers),
@@ -870,7 +870,7 @@ fn group_of(path: &str) -> Option<char> {
 }
 
 /// `a- 37 个，b- 21 个，其他 3 个`: counts for filling in the ② message.
-fn group_stats(files: &[String]) -> String {
+pub(crate) fn group_stats(files: &[String]) -> String {
     let mut groups: BTreeMap<char, usize> = BTreeMap::new();
     let mut other = 0usize;
     for f in files {
@@ -912,8 +912,11 @@ fn message_repo(files: &[String], mmdd: &str, roundup: bool) -> String {
     format!("{mmdd}：仓库层——{}", parts.join("、"))
 }
 
+/// Left in batch ②'s suggested message for the executor (or `ship`) to fill.
+pub(crate) const ARCHIVE_PLACEHOLDER: &str = "<待填：按组描述存档内容>";
+
 fn message_archive(files: &[String], mmdd: &str) -> String {
-    let mut parts = vec!["<待填：按组描述存档内容>"];
+    let mut parts = vec![ARCHIVE_PLACEHOLDER];
     if files.iter().any(|f| is_script(f)) {
         parts.push("截图脚本");
     }
@@ -1122,6 +1125,54 @@ fn stage(issue: &Issue, opts: &StageOpts) -> Result<(), String> {
     println!("建议提交信息：{}", batch.message);
     println!("提交由 Claude 按实际内容改写后执行；本命令不 commit、不 push。");
     Ok(())
+}
+
+/// The three batches as `(n, repo-relative files, suggested message)`, for
+/// `barking ship`; the same partition and messages `stage` prints.
+pub(crate) fn ship_batches(issue: &Issue) -> Result<Vec<(u8, Vec<String>, String)>, String> {
+    let rows = repo::git_status(&issue.root)?;
+    if let Some((xy, p)) = rows
+        .iter()
+        .find(|(xy, _)| xy.contains('U') || xy == "AA" || xy == "DD")
+    {
+        return Err(format!("{p} 有未解决的合并冲突（{xy}），先处理"));
+    }
+    let staged = git_staged(&issue.root)?;
+    if !staged.is_empty() {
+        return Err(format!(
+            "暂存区不干净，先提交或 git restore --staged：\n  {}",
+            staged.join("\n  ")
+        ));
+    }
+    let plan = partition(issue, &rows);
+    if !plan.others.is_empty() {
+        println!(
+            "warn: 另有 {} 个不属于本期的未提交改动，ship 不碰它们",
+            plan.others.len()
+        );
+    }
+    let roundup = card::load_spec(&issue.images())
+        .ok()
+        .flatten()
+        .is_some_and(|s| s.kind == Kind::Roundup);
+    let mmdd = issue.mmdd.as_str();
+    Ok(vec![
+        (1, plan.repo.clone(), message_repo(&plan.repo, mmdd, roundup)),
+        (2, plan.archive.clone(), message_archive(&plan.archive, mmdd)),
+        (3, plan.product.clone(), message_product(mmdd)),
+    ])
+}
+
+/// Stage batch `n` exactly as `stage --batch n --add` does (same checks).
+pub(crate) fn stage_batch(issue: &Issue, n: u8) -> Result<(), String> {
+    stage(
+        issue,
+        &StageOpts {
+            dir: issue.dir.clone(),
+            batch: Some(n),
+            add: true,
+        },
+    )
 }
 
 fn print_leftovers(plan: &Plan) {
