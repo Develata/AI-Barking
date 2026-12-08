@@ -674,7 +674,7 @@ fn tz_note(offset: Option<i32>) -> String {
 /// The filled brief split into `(common part, [(letter, group section)])`.
 /// Groups start at a top-level `# X 组：` heading; the `---` rules between
 /// them are dropped.
-fn split_brief(text: &str) -> Result<(String, Vec<(char, String)>), String> {
+pub(crate) fn split_brief(text: &str) -> Result<(String, Vec<(char, String)>), String> {
     let mut common = String::new();
     let mut groups: Vec<(char, String)> = Vec::new();
     let mut fenced = false;
@@ -739,7 +739,7 @@ fn slice_text(
 }
 
 /// The latest filled brief of the issue in `.handoff/`.
-fn latest_brief(root: &Path, mmdd: &str) -> Result<PathBuf, String> {
+pub(crate) fn latest_brief(root: &Path, mmdd: &str) -> Result<PathBuf, String> {
     let dir = root.join(".handoff");
     let suffix = format!("-{mmdd}-evidence.md");
     let mut names: Vec<String> = fs::read_dir(&dir)

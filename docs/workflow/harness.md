@@ -92,7 +92,7 @@
 
 1. **定新期号与选题**：查 `docs/` 下最新一期目录 `+1` 定本期 `<YYMM>/<MMDD>`（不问 Develata、不按系统时钟推算）；对照 `daily-scan.md`“已发过”与“近 3 天速览已收”去重后列候选及吠点，由 Develata 拍板。 期号与去重用 `barking dedup "候选1关键词;别名" "候选2关键词" …`：先打印新期号与目录，再按候选列出已发过、近 3 天速览已收与各期标题里的命中行；只读命中行，不通读 `daily-scan.md`。
 2. **取证派工**：`opencli doctor` → `barking handoff docs/<YYMM>/<MMDD> --groups "..."` → 填好各组“已知情况”后 `barking handoff docs/<YYMM>/<MMDD> --slices`（按组切出精简派工单，附事实分级、取证要求等规范摘录）→ 每个子代理只给本组切片路径，并行/串行取证（内部使用 `barking fetch`、`barking shot`、`barking html2txt`、`barking heat` 与 `opencli`）。
-3. **抽查与起草**：先到先审先写，产出 `sources/titles.md`、`doc_<MMDD>_publish.txt`、`sources/fact-check.md`、`sources/README.md`、`images/README.md`。
+3. **抽查与起草**：先到先审先写（核对一批截图时用 `barking sheet <输出.png> <图…>` 拼成带编号的联系表，一次读图），产出 `sources/titles.md`、`doc_<MMDD>_publish.txt`、`sources/fact-check.md`、`sources/README.md`、`images/README.md`。
 4. **并行初审**：
    - 读者稿检查：`barking review docs/<YYMM>/<MMDD> --style --reviewer <异家族> --executor <本家族> --run`（提示词见 `templates/style-review.md`），结果自动存 `sources/style-review.md`，补“采纳”节。
    - 第一轮反向核验：`barking review docs/<YYMM>/<MMDD> --reverse --reviewer <异家族> --executor <本家族> [--run]`。`--run` 必须声明主执行方家族（`--executor` 或环境变量 `BARKING_EXECUTOR`），与复核方同家族时工具拒绝运行。
@@ -102,5 +102,21 @@
 6. **二轮复核**：卡片渲染且一轮 BLOCKER 改完后，跑 `barking review docs/<YYMM>/<MMDD> --visual --reviewer <异家族> --executor <本家族> [--run]`，并视改动情况补一轮 `--reverse` 短审（可与视觉复核同时跑）；结论记入 `sources/fact-check.md`。再往后的轮次按 `EDITORIAL.md` 核验流程第 5 步的“收敛”一条：只为事实性 BLOCKER 开，反向累计最多四轮、视觉最多两轮，到上限的争议写进交付回报，不再循环。
 7. **机械校验**：`barking lint docs/<YYMM>/<MMDD>`，必须 `0 个错误`。
 8. **发布标记与七步检查**：`barking scan-rows docs/<YYMM>/<MMDD>` → 手填 `daily-scan.md`“已发过”摘要替换 `待填` → `barking publish-check docs/<YYMM>/<MMDD>` 全部通过。
-9. **三批提交**：`barking stage docs/<YYMM>/<MMDD>` 查看批次 → 依序 `--batch 1 --add` + `git commit`、`--batch 2 --add` + `git commit`（无新增取证存档可省）、`--batch 3 --add` + `git commit`。
+9. **三批提交**（第 8 步的摘要手写完后，9–10 两步可由 `barking ship docs/<YYMM>/<MMDD>` 一条命令完成：先预演，再加 `--go`，见 `docs/workflow/publish.md`）：`barking stage docs/<YYMM>/<MMDD>` 查看批次 → 依序 `--batch 1 --add` + `git commit`、`--batch 2 --add` + `git commit`（无新增取证存档可省）、`--batch 3 --add` + `git commit`。
 10. **上传与推送**：`barking offsite docs/<YYMM>/<MMDD> --upload` → 检查 `git log --oneline origin/main..HEAD`（有当期以外的提交先问 Develata）→ `git push origin main` → `git fetch` 核对远端一致并向 Develata 回报终审。
+
+### 6.1 按阶段切短会话（2026-12-09 起）
+
+一期的 token 成本约等于“调用次数 × 每次调用携带的上下文”，后者随会话变长而涨。主执行方按下面的边界开新会话，不在一个会话里从选题做到推送：
+
+| 会话 | 覆盖步骤 | 交接物（都在仓库或本机临时目录里） |
+|---|---|---|
+| ① 选题与派工 | 1–2 | `.handoff/<日期>-<MMDD>-evidence.md` 与各组切片 |
+| ② 起草 | 3（各组取证交付后） | 正文、`sources/titles.md`、`sources/fact-check.md`、`sources/README.md`、`images/README.md` |
+| ③ 复核与成图 | 4–7 | `sources/style-review.md`、复核报告、封面、卡片、lint 0 错误 |
+| ④ 收尾 | 8–10 | `barking ship` 的预演与 `--go` |
+
+- 新会话开头先跑 `barking status docs/<YYMM>/<MMDD>`：它按文件、lint 结果与 git 状态列出各步完成情况和下一步命令。之后只读本阶段要用的文件（如起草只读本期 `sources/evidence-*.md` 与 `EDITORIAL.md` 的相关节），不回看上一个会话。
+- 下个阶段要用的判断（选题拍板理由、待核实点、复核意见采纳与否）写进 `sources/README.md` 或 `sources/fact-check.md`，不只留在对话里。
+- `barking status` 只看文件在不在，不判断复核意见是否已采纳；复核报告在本机 `$TMPDIR/barking-review/<MMDD>/`，换机器接手时以 `sources/README.md` 与 `fact-check.md` 的复核记录为准。
+- 取证子代理本来就是独立短会话，照第 2 步用切片派工。

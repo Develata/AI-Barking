@@ -14,6 +14,7 @@ mod repo;
 mod review;
 mod scan;
 mod sheet;
+mod status;
 mod ship;
 mod shot;
 
@@ -38,6 +39,7 @@ const USAGE: &str = "\
   barking stage <期次目录> [--batch 1|2|3] [--add]  按提交约定分三批列出待提交文件与建议提交信息；--add 暂存该批（不 commit）
   barking ship <期次目录> [--go] [--msgN 提交信息]  一键收尾：fetch → 当期外提交门禁 → publish-check → 三批提交 → 上传 OpenList → 推送并核对；不加 --go 只预演
   barking scan-rows <期次目录> [--dry-run]  发布后补 README 期次索引与 daily-scan 的速览已收/已发过行；交付终审时运行，提交后即推送
+  barking status <期次目录>                 按文件、lint 与 git 状态列出本期走到哪一步与下一步命令；新会话接手时先跑它，不必回看历史
   barking handoff <期次目录> --groups \"A=主题,B=速览\" [--note 要点]... [--force] [--out 文件] | --index | --slices  生成取证派工单（.handoff/）并重写其索引；--slices 把填好的派工单按组切成精简切片
   barking shot <期次目录> <组前缀> <动作>   网页或 PDF 渲染截图，按锚点或像素框裁切、拼接（render|pdf|lines|crop|cropbox|stack；不带动作看用法）
   barking fetch <期次目录> <组前缀> <清单|-> [--jobs 6] [--force]  按 name<TAB>url 清单批量存档网页与 PDF（.html/.pdf、.headers、.txt），限时、并发，日志记入 sources/<组前缀>-fetch-log.jsonl
@@ -61,6 +63,7 @@ fn main() -> ExitCode {
         Some((cmd, rest)) if cmd == "publish-check" => publish::run_check(rest),
         Some((cmd, rest)) if cmd == "stage" => publish::run_stage(rest),
         Some((cmd, rest)) if cmd == "ship" => ship::run(rest),
+        Some((cmd, rest)) if cmd == "status" => status::run(rest),
         Some((cmd, rest)) if cmd == "doctor" => doctor::run(rest),
         Some((cmd, rest)) if cmd == "scan-rows" => scan::run(rest),
         Some((cmd, rest)) if cmd == "handoff" => handoff::run(rest),

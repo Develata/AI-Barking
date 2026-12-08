@@ -24,7 +24,7 @@ struct Entry {
 }
 
 /// Table rows of a `## title` section whose first cell is a 4-digit issue.
-fn ledger_rows(scan: &str, title: &str) -> Vec<String> {
+pub(crate) fn ledger_rows(scan: &str, title: &str) -> Vec<String> {
     let mut inside = false;
     let mut out = Vec::new();
     for line in scan.lines() {
