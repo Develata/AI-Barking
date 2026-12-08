@@ -26,7 +26,8 @@
 为账号矩阵准备：同一个引擎服务多个内容仓库，各仓库的差异写成数据，不写成代码分支或命令行开关。
 
 - **两类设置分开**。机器键（程序路径、凭据、执行方家族、OpenList 根目录等）按“命令行参数 > 进程环境变量 > 仓库根 `.env` > `barking.toml` 的 `[machine]` > 内置默认”取值，空值视为未设（命令行的 `--executor=` 等空值也一样）。仓库根是最近的、带 `.git` 且有 `barking.toml` 或 `EDITORIAL.md` 的上级目录，子目录里的 `barking.toml` 不算；整条路径上都没有 `.git` 时（测试、临时副本）取最近的有这两个文件之一的目录。带期次目录的 `review`、`status`、`ship`、`offsite` 用期次所在仓库的配置。编辑规则只写在入库的 `barking.toml`（`[lint]`、`[cards]` 等节随规则从代码里抽出来逐步加入），环境变量与 `.env` 不能覆盖规则：定时任务换一台机器跑，套用的仍是仓库里审过的那套。
-- **没有 `barking.toml` 就是 AI-Barking 自己的默认行为**；文件里有拼错的节名或键名（含 `[machine]` 里的未知键）直接报错，不会悄悄退回默认规则。`.env` 或 `barking.toml` 不存在与读不了分开处理：读不了是错误。仓库外读机器键只看进程环境变量。
+- **没有 `barking.toml` 就是 AI-Barking 自己的默认行为**；文件里有拼错的节名或键名（含 `[machine]` 里的未知键）直接报错，不会悄悄退回默认规则。`.env` 或 `barking.toml` 不存在与读不了分开处理：读不了是错误。仓库外读机器键只看进程环境变量。`.git` 若是文件，须指向有效的工作树；仓库根的 `barking.toml` 是悬空链接时报错，不算仓库外。
+- **已提交的 `barking.toml` 不能悄悄消失**：HEAD 里有它而工作区缺失或改过时，除只读命令（`lint`、`status`、`doctor`、`card --check`、帮助）外一律拒绝，只读命令打印警告。从未提交过它的仓库不受此限：未提交的文件照样生效（`publish-check`、`ship` 除外，见 `[publish]`）。
 - **键名与环境变量同名**（`BARKING_CHROME`、`OPENLIST_ROOT`）。`[app] env_prefix = "RADAR"` 时，`BARKING_X` 在每一层都先找 `RADAR_X`、再找 `BARKING_X`。
 - **模板运行时读取**：`[templates] dir`（默认 `templates/`）下的 `cards/*.html`、`reverse-review.md`、`style-review.md`、`cards/visual-review.md`、`handoff-evidence.md`。缺哪个，用到它的命令就报错并给出路径，不会退回 AI-Barking 的模板。`[app] name` 须是单个路径段；模板目录与模板文件不得越出仓库根（含符号链接）。卡片模板按原始字节使用，提示词与派工模板仍把 CRLF 归一。
 - **`.env` 语法**：`KEY=VALUE`，可带 `export ` 前缀与一对引号，`#` 注释；不展开 `$VAR`，不执行任何内容。值从不打印，`barking doctor` 只报每个必填键来自哪一层。
@@ -106,11 +107,13 @@ roundup_item = "cards/roundup-item.html"
 | `verified_manifest` | false | `sources/offsite.tsv` 只在全部上传并核对后写，首行 `# openlist: size-verified`；只列清单时写 `sources/offsite-local.tsv`（应在 `.gitignore`）；远端大小一致、但本地指纹与上次核对不同的文件重传；上传前文件变了则报错。不能与 `[publish] steps` 的 `offsite` 同用 |
 | `materials_only` | false | 只归档 `images/` 下的图片与 `sources/` 下的图片、文档、网页、音视频；隐藏文件与控制字符文件名跳过，符号链接拒绝 |
 
-  任何仓库的 `offsite --upload`（含 `ship`）在写清单和发请求之前拒绝：凭据或会话状态类文件名、含反斜杠的文件名、旧 `offsite.tsv` 有而本地没有的条目。只列清单（不带 `--upload`）不做这些检查。规则与账号取期次所在仓库的配置，与启动目录无关。远端错误里的服务器、账号、口令、token、归档路径一律显示为 `***`，目录按归档根下的相对路径打印。
+  任何仓库的 `offsite --upload`（含 `ship`）在写清单和发请求之前拒绝：凭据或会话状态类文件名、含反斜杠的文件名、旧 `offsite.tsv` 有而本地没有的条目。一次传多期时，先查完全部期次、列完全部远端目录，任何一处不过就什么都不写、不传。只列清单（不带 `--upload`）只检查旧清单能读、文件名记得下。规则与账号取期次所在仓库的配置，与启动目录无关。
+  清单严格解析：`#` 行与空行之外每行须是“路径、字节数、64 位 SHA-256”三栏，坏行报错，不会在重写时丢掉；含制表符或换行的文件名拒绝；清单先写同目录临时文件再改名替换。不加锁：同一仓库上并发运行 `offsite`、`ship`、`publish-check` 不受支持。
+  远端错误只报归类文字（HTTP 状态、接口 code、超时等），不回显服务器返回的内容与请求库的错误文本；目录按归档根下的相对路径打印。列目录要求 HTTP 成功、条目带名称、类型与大小；只有服务器明确回 `object not found` 才当作新目录，其它失败中止上传。
   固定归档根按账号基本路径换算：基本路径是固定根的前几段时去掉这几段（`/team` + `/team/radar` → `/radar`）；本机用 `OPENLIST_ACCOUNT_BASE_PATH` 指明的其它基本路径视为固定根的上级目录；位于固定根之内的基本路径拒绝。
   `barking offsite --check-remote`（任何仓库可用）：登录并列一次归档目录，不上传、不写文件。
 
-- **`[publish]`**：`steps` 是 `publish-check` 依次执行、遇错即停的步骤，默认 `["lint", "markers", "oxipng", "offsite", "size", "identity", "secrets"]`；另有 `"outputs"`（卡片配置检查、标题不超过 `[lint] title_max`、`sources/fact-check.md` 非空、底图可读、成图 1080×1440、`images/publish/` 没有多余 PNG）。步骤里缺 `lint`、`markers`、`offsite`、`size`、`identity`、`secrets` 任一项时 `ship` 拒绝运行（它靠这些门禁提交、上传与推送）；`verified_manifest` 与 `offsite` 步骤互斥，所以那样的仓库用不了 `ship`。`publish-check` 与 `ship` 要求 `barking.toml`（若有）已提交且无改动。`outputs` 按交付清单逐张完整解码：渲染卡 1080×1440，人工竖版封面 3:4，旧期次的横版封面只解码。身份命中只报模式序号与 handle 序号，文件名里的命中部分显示为 `***`。`scan_rows = "tables"`（默认，写 README 与 daily-scan 的行）或 `"print"`（只打印速览条目作去重索引）。
+- **`[publish]`**：`steps` 是 `publish-check` 依次执行、遇错即停的步骤，默认 `["lint", "markers", "oxipng", "offsite", "size", "identity", "secrets"]`；另有 `"outputs"`（卡片配置检查、标题不超过 `[lint] title_max`、`sources/fact-check.md` 非空、底图可读、成图 1080×1440、`images/publish/` 没有多余 PNG）。步骤里缺 `lint`、`markers`、`offsite`、`size`、`identity`、`secrets` 任一项时 `ship` 拒绝运行（它靠这些门禁提交、上传与推送）；`verified_manifest` 与 `offsite` 步骤互斥，所以那样的仓库用不了 `ship`。`publish-check` 与 `ship` 要求 `barking.toml`（若有）已提交且无改动。`outputs` 按交付清单逐张完整解码：渲染卡 1080×1440，人工竖版封面 3:4，旧期次的横版封面只解码。身份命中只报模式序号与 handle 序号，文件名里的命中部分显示为 `***`（检测与打码用同一套逐字符小写匹配）。`ship` 预演不改仓库里任何文件、不 `git fetch`；身份检查在仓库外的 handle 缓存仍可能刷新。`scan_rows = "tables"`（默认，写 README 与 daily-scan 的行）或 `"print"`（只打印速览条目作去重索引）。
 - **`[review]`**：`visual_sections` 是视觉复核提示词里引用的 EDITORIAL.md 小节，默认 `["省流卡与批注截图", "速览"]`。
 
   AI4Edu Radar 的写法：
@@ -129,6 +132,11 @@ scan_rows = "print"
 [review]
 visual_sections = ["新闻页", "速览"]
 ```
+
+- **已知限制**（2026-12-09 复审后接受）：
+  - 程序路径（Chrome、Poppler 等）与执行方、模型名不算机密，可以打印；`doctor` 仍报每个键来自哪一层。`review` 拒绝某个执行方或模型值时只报键名与来源层。
+  - 跨检出的换行：在 LF 检出上编译的引擎去处理 CRLF 检出的内容仓库，输出可能只差 CR 字节；逐字节一致只在同一检出内保证。`offsite` 的诊断改打相对路径是有意的。
+  - 暂缓：把归档目的地绑定进清单；无参数或帮助时的退出码。
 
 ## 1. `publish-check`（模块 `publish.rs`，与 `stage` 同一文件）
 
@@ -216,6 +224,7 @@ barking shot <期次目录> <组前缀> stack   <out.png> --part <png>:<x0>,<y0>
 ```
 - 中间渲染放 `std::env::temp_dir()/barking-shot/<YYMM><MMDD>-<组>/<name>.png`；`<name>` 只允许 `[a-z0-9-]`。
 - `render` 的 `--chrome-arg --no-sandbox` 只接受 `file://` 本地页面；http(s) 页面一律拒绝（2026-12-09）。`file://` 只接受本机文件（主机名为空或 `localhost`），`--chrome-arg` 首尾与参数名里不许有空白：检查的参数表就是启动用的参数表。报错里的网址与参数一律先脱敏。
+- 已知限制：无沙箱渲染的本地页面仍能加载远程资源。允许它的只有 `file://` 本地页面，Radar 只用于渲染自己的卡片模板。
 - 已知限制：本地页面仍可加载远程内容（`<iframe>`、`<script src>`、重定向），沙箱关闭时这些内容也在沙箱外；不做网络隔离。拦不住经 `BARKING_CHROME` 包装脚本加参数，那一层靠仓库约定。
 - `render`：无头 Chrome（`card::find_chrome` 找可执行文件；**不要复用 `card::chrome_cmd`**，它写死了 scale 1 与 `--allow-file-access-from-files`，自己构造 `Command`），参数：`--headless=new`、临时 `--user-data-dir`、`--disable-gpu`、`--hide-scrollbars`、`--force-device-scale-factor=<scale>`、`--window-size=<width>,<height>`、`--timeout=30000`、`--lang=en-US`、`--screenshot=<绝对路径>`；不用 `--virtual-time-budget`。打印输出路径与像素尺寸（`card::png_size`）。同名重渲会替换中间图（成功后才替换；中间图是草稿不是证据，日志已逐次记录渲染），正式输出 `images/` 仍拒绝覆盖。日志里的 URL 与 `--chrome-arg` 先净化：`file://` 只记仓库内相对路径或文件名，http(s) 去掉 `user:pass@`，键名含 token/key/secret/auth/sig/session/password/cookie/access 的查询参数值记 `[REDACTED]`。
 - `pdf`：用 poppler `pdftoppm -r <dpi> -f p -l p -png <pdf> <base>` 渲到中间目录（找到生成的文件改名为 `<name>.png`），同时用 `pdftotext -enc UTF-8 -bbox-layout -f p -l p <pdf> -` 解析 `<line xMin yMin xMax yMax>…<word>…</line>`，把各行文本与 y 范围（pt × dpi/72 → 像素）写到 sidecar `<name>.lines.tsv`（`y0\ty1\ttext`，HTML 实体解码）。

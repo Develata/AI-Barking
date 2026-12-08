@@ -507,7 +507,7 @@ impl Spec {
     fn annot_errors(&self) -> Vec<String> {
         let mut errs = Vec::new();
         if !self.publish {
-            for a in self.annot.iter().filter(|a| a.out.contains(['/', '\\'])) {
+            for a in self.annot.iter().filter(|a| !is_file_name(&a.out)) {
                 errs.push(format!("{}：out 是 images/ 下的文件名，不含路径", a.out));
             }
             for a in self.annot.iter().filter(|a| a.post.is_some()) {
@@ -841,7 +841,7 @@ impl Spec {
         } else {
             a.out
                 .strip_suffix(".png")
-                .filter(|stem| !stem.contains(['/', '\\']))
+                .filter(|_| is_file_name(&a.out))
                 .map(|stem| format!("{stem}-raw.png"))
         }
     }
@@ -1893,7 +1893,9 @@ fn roundup_html(spec: &Spec) -> Result<String, String> {
             // Values are escaped, braces included, so none can smuggle in a
             // later placeholder.
             let filled = row
-                .trim_end_matches('\n')
+                .strip_suffix("\r\n")
+                .or_else(|| row.strip_suffix('\n'))
+                .unwrap_or(&row)
                 .replace("{{TONE}}", &(i % MAX_NOTES + 1).to_string())
                 .replace("{{NN}}", &format!("{:02}", i + 1))
                 .replace("{{TAG}}", &esc(&r.tag))
@@ -2176,6 +2178,12 @@ fn esc(s: &str) -> String {
     out
 }
 
+/// One ordinary file name: no separator and no `:`, which on Windows would
+/// make `join` start from a drive.
+fn is_file_name(s: &str) -> bool {
+    !matches!(s, "" | "." | "..") && !s.contains(['/', '\\', ':'])
+}
+
 /// Width and height of a PNG that decodes to the end: a truncated file still
 /// carries a correct header, and these sizes are what gates a hand-over.
 pub(crate) fn png_size(path: &Path) -> Result<(u32, u32), String> {
@@ -2191,6 +2199,10 @@ pub(crate) fn png_size(path: &Path) -> Result<(u32, u32), String> {
     let size = reader.info().size();
     while reader.next_row().map_err(broken)?.is_some() {}
     reader.finish().map_err(broken)?;
+    // Only the first frame was decoded and measured.
+    if reader.info().animation_control.is_some() {
+        return Err(format!("{} 是动画 PNG（APNG），要静态图", path.display()));
+    }
     Ok(size)
 }
 
@@ -4381,6 +4393,22 @@ note = []
     }
 
     #[test]
+    fn an_animated_png_is_refused() {
+        let path = std::env::temp_dir().join(format!("barking-apng-{}.png", std::process::id()));
+        let file = fs::File::create(&path).unwrap();
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 2, 2);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_animated(2, 0).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0; 4]).unwrap();
+        writer.write_image_data(&[9; 4]).unwrap();
+        writer.finish().unwrap();
+        let err = png_size(&path).unwrap_err();
+        assert!(err.contains("APNG"), "{err}");
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn out_names_cannot_leave_images_and_follow_the_layout() {
         let all = CardRules::default();
         let none = CardRules {
@@ -4403,6 +4431,34 @@ note = []
         }
         for bad in ["../x", "a/b", "a\\b", "a.b", ""] {
             assert!(!is_short_name(bad), "{bad}");
+        }
+        // The flat layout's `out` is a whole file name.
+        assert!(is_file_name("41-x.png"));
+        for bad in ["", ".", "..", "C:x.png", "d/x.png", "d\\x.png"] {
+            assert!(!is_file_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_row_template_loses_exactly_one_line_ending() {
+        for (n, (template, joined)) in [
+            ("<li>{{TAG}}</li>", "<li>t</li>\n<li>u</li>"),
+            ("<li>{{TAG}}</li>\r\n", "<li>t</li>\n<li>u</li>"),
+            ("<li>{{TAG}}</li>\n\n", "<li>t</li>\n\n<li>u</li>"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (root, images) = radar_repo(
+                &format!("row-ending-{n}"),
+                "date = \"2026-12-06\"\n[[roundup]]\ntag = \"t\"\ntext = \"x\"\n\
+                 [[roundup]]\ntag = \"u\"\ntext = \"y\"\n",
+            );
+            fs::write(root.join("templates/cards/row.html"), template).unwrap();
+            let spec = load_spec(&images).unwrap().unwrap();
+            let html = roundup_html(&spec).unwrap();
+            assert!(html.contains(joined), "{template:?}: {html:?}");
+            let _ = fs::remove_dir_all(&root);
         }
     }
 

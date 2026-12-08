@@ -126,9 +126,8 @@ impl Family {
             "gpt" | "openai" | "codex" => Ok(Family::Gpt),
             "gemini" | "google" | "antigravity" => Ok(Family::Gemini),
             "deepseek" => Ok(Family::DeepSeek),
-            _ => Err(format!(
-                "--executor 须为 claude、gpt、gemini、deepseek，得到「{s}」"
-            )),
+            // The value is not shown: a mistyped setting can hold anything.
+            _ => Err("须为 claude、gpt、gemini、deepseek".into()),
         }
     }
 
@@ -241,12 +240,12 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--executor" => {
                 let v = it.next().ok_or("--executor 缺少取值")?;
                 if let Some(v) = given(v) {
-                    executor = Some(Family::parse(v)?);
+                    executor = Some(Family::parse(v).map_err(|e| format!("--executor {e}"))?);
                 }
             }
             s if s.starts_with("--executor=") => {
                 if let Some(v) = given(&s["--executor=".len()..]) {
-                    executor = Some(Family::parse(v)?);
+                    executor = Some(Family::parse(v).map_err(|e| format!("--executor {e}"))?);
                 }
             }
             "--full" => full = true,
@@ -362,10 +361,10 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     } else {
         let executor = match opts.executor {
             Some(f) => Some(f),
-            None => match config.get("BARKING_EXECUTOR") {
-                Some(v) => Some(
+            None => match config.lookup("BARKING_EXECUTOR") {
+                Some((v, layer)) => Some(
                     Family::parse(&v)
-                        .map_err(|e| format!("BARKING_EXECUTOR（环境变量或 .env）：{e}"))?,
+                        .map_err(|e| format!("BARKING_EXECUTOR（来自{}）{e}", layer.label()))?,
                 ),
                 None => None,
             },
@@ -424,12 +423,7 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     let secs = timeout_secs(&opts.effort);
     let invocation = match opts.reviewer {
         Reviewer::Codex => {
-            let model = config
-                .get("BARKING_CODEX_MODEL")
-                .unwrap_or_else(|| DEFAULT_CODEX_MODEL.into());
-            if !safe_arg(&model) {
-                return Err(format!("BARKING_CODEX_MODEL「{model}」含非法字符"));
-            }
+            let model = model_name(&config, "BARKING_CODEX_MODEL", DEFAULT_CODEX_MODEL)?;
             let (host, binary, timeout_bin) = if cfg!(windows) {
                 let distro = config
                     .get("BARKING_WSL_DISTRO")
@@ -466,12 +460,7 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
             }
         }
         Reviewer::Claude => {
-            let model = config
-                .get("BARKING_CLAUDE_MODEL")
-                .unwrap_or_else(|| DEFAULT_CLAUDE_MODEL.into());
-            if !safe_arg(&model) {
-                return Err(format!("BARKING_CLAUDE_MODEL「{model}」含非法字符"));
-            }
+            let model = model_name(&config, "BARKING_CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)?;
             let binary = config
                 .get("BARKING_CLAUDE")
                 .unwrap_or_else(|| DEFAULT_CLAUDE.into());
@@ -1416,6 +1405,16 @@ fn plain_word(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_./:@%+=,-".contains(&b))
+}
+
+/// A model name from the machine layers. A rejected one is named by key and
+/// layer only.
+fn model_name(config: &Config, key: &str, default: &str) -> Result<String, String> {
+    match config.lookup(key) {
+        None => Ok(default.into()),
+        Some((model, _)) if safe_arg(&model) => Ok(model),
+        Some((_, layer)) => Err(format!("{key}（来自{}）含非法字符", layer.label())),
+    }
 }
 
 /// Argument that may sit unquoted inside the generated script.

@@ -692,28 +692,45 @@ struct Hit {
     pattern: usize,
 }
 
+/// `text` lower-cased one character at a time and, for each byte of the
+/// result, the index of the character of `text` it came from. Detection and
+/// masking both match on this, so what one finds the other hides.
+fn fold(text: &str) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(text.len());
+    let mut from = Vec::with_capacity(text.len());
+    for (i, c) in text.chars().enumerate() {
+        for l in c.to_lowercase() {
+            // The two lower-case sigmas differ only by position in a word.
+            out.push(if l == 'ς' { 'σ' } else { l });
+        }
+        from.resize(out.len(), i);
+    }
+    (out, from)
+}
+
+fn fold_all(phrases: &[String]) -> Vec<String> {
+    phrases.iter().map(|p| fold(p).0).collect()
+}
+
+/// Byte ranges of every occurrence of `phrase` in `text`, overlapping ones
+/// included; none for an empty phrase.
+fn occurrences<'a>(text: &'a str, phrase: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
+    text.char_indices()
+        .filter(move |&(i, _)| !phrase.is_empty() && text[i..].starts_with(phrase))
+        .map(|(i, _)| (i, i + phrase.len()))
+}
+
 /// Byte ranges of every occurrence of every allowed phrase in `text`,
 /// computed on the unmodified text so order and overlap do not matter.
 fn allowed_spans(text: &str, allow: &[String]) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    for a in allow.iter().filter(|a| !a.is_empty()) {
-        spans.extend(
-            text.match_indices(a.as_str())
-                .map(|(i, m)| (i, i + m.len())),
-        );
-    }
-    spans
+    allow.iter().flat_map(|a| occurrences(text, a)).collect()
 }
 
 /// The first pattern with an occurrence in `text` that is not wholly inside
 /// one allowed phrase's occurrence.
 fn first_hit(text: &str, patterns: &[String], spans: &[(usize, usize)]) -> Option<usize> {
     patterns.iter().position(|p| {
-        !p.is_empty()
-            && text.match_indices(p.as_str()).any(|(i, m)| {
-                let end = i + m.len();
-                !spans.iter().any(|&(s, e)| s <= i && end <= e)
-            })
+        occurrences(text, p).any(|(i, end)| !spans.iter().any(|&(s, e)| s <= i && end <= e))
     })
 }
 
@@ -721,17 +738,17 @@ fn identity_hits(rel: &str, content: &str, patterns: &[String], allow: &[String]
     let mut hits = Vec::new();
     // File names are never exempted: an allowed word in a name is rare and
     // a name is not reviewed line by line.
-    let name = rel.to_lowercase();
-    if let Some(pattern) = patterns.iter().position(|p| name.contains(p)) {
+    let (patterns, allow) = (fold_all(patterns), fold_all(allow));
+    if let Some(pattern) = first_hit(&fold(rel).0, &patterns, &[]) {
         hits.push(Hit {
             line: None,
             pattern,
         });
     }
     for (i, line) in content.lines().enumerate() {
-        let lower = line.to_lowercase();
-        let spans = allowed_spans(&lower, allow);
-        if let Some(pattern) = first_hit(&lower, patterns, &spans) {
+        let lower = fold(line).0;
+        let spans = allowed_spans(&lower, &allow);
+        if let Some(pattern) = first_hit(&lower, &patterns, &spans) {
             hits.push(Hit {
                 line: Some(i + 1),
                 pattern,
@@ -741,24 +758,14 @@ fn identity_hits(rel: &str, content: &str, patterns: &[String], allow: &[String]
     hits
 }
 
-/// `text` with every identity pattern (lower-case) in it, in any case, shown
-/// as `***`.
+/// `text` with every identity pattern in it, in any case, shown as `***`.
 fn mask(text: &str, patterns: &[String]) -> String {
+    let (lower, from) = fold(text);
     let chars: Vec<char> = text.chars().collect();
-    let lower: Vec<char> = chars
-        .iter()
-        .map(|c| c.to_lowercase().next().unwrap_or(*c))
-        .collect();
     let mut hidden = vec![false; chars.len()];
-    for p in patterns {
-        let p: Vec<char> = p.chars().collect();
-        if p.is_empty() {
-            continue;
-        }
-        for (i, w) in lower.windows(p.len()).enumerate() {
-            if w == p.as_slice() {
-                hidden[i..i + p.len()].fill(true);
-            }
+    for p in &fold_all(patterns) {
+        for (start, end) in occurrences(&lower, p) {
+            hidden[from[start]..=from[end - 1]].fill(true);
         }
     }
     let mut out = String::with_capacity(text.len());
@@ -1857,6 +1864,20 @@ images/00-cover.png\t10\t{a}\n"
         let p = vec!["alice".to_string(), "吠点".to_string()];
         assert_eq!(mask("a/Alice-吠点.md", &p), "a/***-***.md");
         assert_eq!(mask("a/bob.md", &p), "a/bob.md");
+        // Whatever detection finds, masking hides: a lower-casing that grows
+        // the text, a final sigma, overlaps and a pattern spanning `/`.
+        for (name, pattern) in [
+            ("a/İpek.md", "İpek".to_lowercase()),
+            ("a/ΝΙΚΟΣ.md", "ΝΙΚΟΣ".to_lowercase()),
+            ("a/xaaay.md", "aa".to_string()),
+            ("a/profile_images/123.jpg", "profile_images/123".to_string()),
+        ] {
+            let pats = [pattern];
+            assert_eq!(identity_hits(name, "", &pats, &[]).len(), 1, "{name}");
+            let shown = mask(name, &pats);
+            assert!(shown.contains("***"), "{shown}");
+            assert!(identity_hits(&shown, "", &pats, &[]).is_empty(), "{shown}");
+        }
     }
 
     #[test]
