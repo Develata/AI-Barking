@@ -4,6 +4,10 @@
 //! page archives, screenshots and media under `sources/` (patterns in
 //! `.gitignore`). Files are uploaded individually, several at a time, never
 //! zipped. Workflow: docs/workflow/publish.md.
+//!
+//! `[offsite]` in `barking.toml` can pin the archive directory, make
+//! `offsite.tsv` mean "uploaded and verified" and narrow what is archived.
+//! `--check-remote` logs in and lists the archive directory without uploading.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -15,9 +19,19 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::config::{Config, OffsiteRules};
+
 pub(crate) const MANIFEST: &str = "offsite.tsv";
 const MANIFEST_HEADER: &str = "# 存于 OpenList 的文件（见 docs/workflow/publish.md；1002 期起图片与原件不入 Git，更早期次的图片与原件已于历史改写时移出 Git，仍在网盘）。列：相对期次目录的路径	字节数	SHA-256";
-const USAGE: &str = "用法：barking offsite <期次目录>... [--upload [--jobs N]]";
+const USAGE: &str =
+    "用法：barking offsite <期次目录>... [--upload [--jobs N]]，或 barking offsite --check-remote";
+/// `[offsite] verified_manifest`: first line of a manifest whose files were
+/// all found on OpenList with their local size.
+const VERIFIED: &str = "# openlist: size-verified";
+const UNVERIFIED: &str = "# local inventory only; not uploaded";
+const VERIFIED_HEADER: &str = "# 列：相对期次目录的路径\t字节数\t本地 SHA-256";
+/// `[offsite] verified_manifest`: where a listing goes (git-ignored).
+const LOCAL_MANIFEST: &str = "offsite-local.tsv";
 /// Uploads in flight. A put returns only after OpenList has stored the file
 /// in its backend, so each file cost ~2 s of waiting whatever its size
 /// (serial runs of 1024–1026: 125–170 files in 290–538 s). Four overlap that
@@ -50,6 +64,22 @@ struct Opts {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
+    if args == ["--check-remote"] {
+        let checked = crate::repo_root()
+            .map_err(|e| e.to_string())
+            .and_then(|root| Settings::load(&*crate::config::for_dir(&root)?))
+            .and_then(|settings| check_remote(&settings));
+        return match checked {
+            Ok(()) => {
+                println!("OpenList 登录及归档目录读取成功；未上传");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let opts = match parse_args(args) {
         Ok(o) => o,
         Err(e) => {
@@ -134,18 +164,35 @@ pub(crate) fn process(
     client: &mut Option<OpenList>,
 ) -> Result<usize, String> {
     let (yymm, mmdd) = issue_key(root, dir)?;
+    let config = crate::config::for_dir(root)?;
+    let verified = config.offsite().verified_manifest;
     let entries = ignored_files(root, &yymm, &mmdd)?;
     if entries.is_empty() {
         println!("没有不入库的原件");
         return Ok(0);
     }
-    write_manifest(&root.join("docs").join(&yymm).join(&mmdd), &entries)?;
+    let issue = root.join("docs").join(&yymm).join(&mmdd);
+    if !verified {
+        write_manifest(&issue, &entries)?;
+    }
     if !upload {
+        if verified {
+            write_state(&issue, LOCAL_MANIFEST, UNVERIFIED, &entries)?;
+        }
         return Ok(0);
     }
+    // Fingerprints of the last verified upload: a file that changed without
+    // changing size must be sent again.
+    let previous = if verified {
+        // Before anything is sent: the manifest must be writable afterwards.
+        checked_manifest_path(&issue, MANIFEST)?;
+        verified_fingerprints(&issue)
+    } else {
+        HashMap::new()
+    };
 
     if client.is_none() {
-        *client = Some(OpenList::login(root, jobs)?);
+        *client = Some(OpenList::connect(&Settings::load(&config)?, jobs)?);
     }
     let Some(ol) = client.as_ref() else {
         unreachable!("client was just set")
@@ -158,10 +205,29 @@ pub(crate) fn process(
 
     // One listing per remote directory instead of one lookup per file.
     let (remote, unlisted) = ol.snapshot(parents(&files, 0..files.len()));
-    let todo = unmatched(&files, &remote, 0..files.len());
+    let mut todo = unmatched(&files, &remote, 0..files.len());
+    if verified {
+        todo.extend((0..files.len()).filter(|&i| {
+            let e = &entries[i];
+            remote.get(&files[i].0) == Some(&files[i].1)
+                && previous
+                    .get(&e.rel)
+                    .is_none_or(|(size, sha)| *size != e.size || *sha != e.sha256)
+        }));
+    }
     let skipped = files.len() - todo.len();
+    let same = if verified {
+        "且本地指纹未变"
+    } else {
+        "大小一致"
+    };
     if todo.is_empty() {
-        println!("远端已有全部 {skipped} 个文件，大小一致，跳过");
+        if verified {
+            println!("远端已有全部 {skipped} 个文件，{same}");
+            write_state(&issue, MANIFEST, VERIFIED, &entries)?;
+        } else {
+            println!("远端已有全部 {skipped} 个文件，{same}，跳过");
+        }
         return Ok(0);
     }
     let missing: BTreeSet<String> = unlisted
@@ -179,8 +245,13 @@ pub(crate) fn process(
         1 => "串行".to_string(),
         n => format!("{n} 路并发"),
     };
+    let kept = if verified {
+        "远端大小一致且本地指纹未变"
+    } else {
+        "远端已有且大小一致"
+    };
     println!(
-        "上传 {} 个（{mode}），远端已有且大小一致、跳过 {skipped} 个",
+        "上传 {} 个（{mode}），{kept}、跳过 {skipped} 个",
         todo.len()
     );
 
@@ -189,7 +260,7 @@ pub(crate) fn process(
     let (seeds, rest) = split_seeds(&files, &todo, &missing);
     let done = AtomicUsize::new(0);
     let put = |&i: &usize| {
-        let r = put_with_retry(ol, &entries[i], &files[i].0);
+        let r = put_with_retry(ol, &entries[i], &files[i].0, verified);
         let k = done.fetch_add(1, Ordering::Relaxed) + 1;
         match &r {
             Ok(()) => println!("put [{k}/{}]: {}", todo.len(), entries[i].rel),
@@ -227,12 +298,19 @@ pub(crate) fn process(
         "已上传并核对 {} 个，跳过 {skipped} 个，失败 {failed} 个",
         uploaded - bad
     );
+    if verified && failed == 0 {
+        write_state(&issue, MANIFEST, VERIFIED, &entries)?;
+    }
     Ok(failed)
 }
 
-/// Reads the file once and puts it, up to `PUT_ATTEMPTS` tries.
-fn put_with_retry(ol: &OpenList, e: &Entry, remote: &str) -> Result<(), String> {
+/// Reads the file once and puts it, up to `PUT_ATTEMPTS` tries. With
+/// `unchanged`, the bytes must still be the ones the manifest will vouch for.
+fn put_with_retry(ol: &OpenList, e: &Entry, remote: &str, unchanged: bool) -> Result<(), String> {
     let bytes = fs::read(&e.abs).map_err(|err| format!("读取失败：{err}"))?;
+    if unchanged && sha256_hex(&bytes) != e.sha256 {
+        return Err("文件在生成清单后发生变更，请重新运行".into());
+    }
     let mut attempt = 1;
     loop {
         match ol.put(remote, &bytes) {
@@ -395,6 +473,7 @@ fn issue_key(root: &Path, dir: &Path) -> Result<(String, String), String> {
 /// committed before the rules existed (0928 and earlier originals, older
 /// backup images): they stay in git but are archived offsite too.
 pub(crate) fn ignored_files(root: &Path, yymm: &str, mmdd: &str) -> Result<Vec<Entry>, String> {
+    let materials_only = crate::config::for_dir(root)?.offsite().materials_only;
     let prefix = format!("docs/{yymm}/{mmdd}/");
     let mut entries = Vec::new();
     for path in git_ls_files(
@@ -405,20 +484,96 @@ pub(crate) fn ignored_files(root: &Path, yymm: &str, mmdd: &str) -> Result<Vec<E
         let Some(rel) = path.strip_prefix(&prefix) else {
             continue;
         };
+        if materials_only && !is_backup_material(rel) {
+            continue;
+        }
         let abs = root.join(&path);
+        if materials_only {
+            refuse_links(root, &path)?;
+        }
         let bytes = fs::read(&abs).map_err(|e| format!("{path}: {e}"))?;
         entries.push(Entry {
             rel: rel.to_string(),
             abs,
             size: bytes.len() as u64,
-            sha256: Sha256::digest(&bytes)
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect(),
+            sha256: sha256_hex(&bytes),
         });
     }
     entries.sort_by(|a, b| a.rel.cmp(&b.rel));
     Ok(entries)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// `[offsite] materials_only`: images under `images/`; images, documents,
+/// saved pages and media under `sources/`. No hidden or control-character
+/// names.
+fn is_backup_material(rel: &str) -> bool {
+    if rel.chars().any(char::is_control) || rel.split('/').any(|part| part.starts_with('.')) {
+        return false;
+    }
+    let ext = Path::new(rel)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let image = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif");
+    let document = matches!(
+        ext.as_str(),
+        "pdf"
+            | "wps"
+            | "doc"
+            | "docx"
+            | "htm"
+            | "html"
+            | "mp4"
+            | "webm"
+            | "mov"
+            | "mp3"
+            | "m4a"
+            | "wav"
+    );
+    (rel.starts_with("images/") && image) || (rel.starts_with("sources/") && (image || document))
+}
+
+/// The repository-relative `path` must be a regular file reached without any
+/// symlink, so nothing outside the issue can be uploaded under its name.
+fn refuse_links(root: &Path, path: &str) -> Result<(), String> {
+    let at = |e: std::io::Error| format!("{path}: {e}");
+    let abs = root.join(path);
+    let expected = root.canonicalize().map_err(|e| e.to_string())?.join(path);
+    if abs.canonicalize().map_err(at)? != expected
+        || !fs::symlink_metadata(&abs).map_err(at)?.is_file()
+    {
+        return Err(format!("拒绝归档非普通文件或符号链接：{path}"));
+    }
+    Ok(())
+}
+
+/// `sources/<name>` of the issue, refused unless `sources` is a plain
+/// directory (created if absent) and the file, if present, a plain file.
+fn checked_manifest_path(issue: &Path, name: &str) -> Result<PathBuf, String> {
+    let sources = issue.join("sources");
+    match fs::symlink_metadata(&sources) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err("sources 必须是普通目录".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&sources).map_err(|e| format!("{}: {e}", sources.display()))?;
+        }
+        Err(e) => return Err(format!("{}: {e}", sources.display())),
+    }
+    let path = sources.join(name);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() => Ok(path),
+        Ok(_) => Err("归档清单必须是普通文件".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(path),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 /// `git ls-files -z <flags> -- <pathspec>`, as repo-relative `/` paths.
@@ -478,15 +633,42 @@ pub(crate) fn parse_manifest(text: &str) -> Vec<(String, u64, String)> {
 }
 
 pub(crate) fn write_manifest(issue: &Path, entries: &[Entry]) -> Result<(), String> {
-    let mut text = format!("{MANIFEST_HEADER}\n");
+    write_rows(
+        &issue.join("sources").join(MANIFEST),
+        format!("{MANIFEST_HEADER}\n"),
+        entries,
+    )
+}
+
+/// A `verified_manifest` file: the state line, the header, the rows.
+fn write_state(issue: &Path, name: &str, state: &str, entries: &[Entry]) -> Result<(), String> {
+    write_rows(
+        &checked_manifest_path(issue, name)?,
+        format!("{state}\n{VERIFIED_HEADER}\n"),
+        entries,
+    )
+}
+
+fn write_rows(path: &Path, mut text: String, entries: &[Entry]) -> Result<(), String> {
     for e in entries {
         text.push_str(&format!("{}\t{}\t{}\n", e.rel, e.size, e.sha256));
     }
-    write_if_changed(
-        &issue.join("sources").join(MANIFEST),
-        &text,
-        &format!("{} 个文件", entries.len()),
-    )
+    write_if_changed(path, &text, &format!("{} 个文件", entries.len()))
+}
+
+/// `(size, sha256)` per path of the last verified `offsite.tsv`; empty when it
+/// is absent or was not written by a verified upload.
+fn verified_fingerprints(issue: &Path) -> HashMap<String, (u64, String)> {
+    fs::read_to_string(issue.join("sources").join(MANIFEST))
+        .ok()
+        .filter(|text| text.lines().next() == Some(VERIFIED))
+        .map(|text| {
+            parse_manifest(&text)
+                .into_iter()
+                .map(|(path, size, sha)| (path, (size, sha)))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Minimal OpenList API client: `/api/auth/login`, `/api/fs/list`, `/api/fs/put`
@@ -501,38 +683,166 @@ pub(crate) struct OpenList {
     root: String,
 }
 
-impl OpenList {
-    fn login(repo: &Path, jobs: usize) -> Result<Self, String> {
-        let cfg = crate::config::for_dir(repo)?;
+/// What a login needs, with the `[offsite]` guards already applied.
+struct Settings {
+    base: String,
+    username: String,
+    password: String,
+    root: String,
+    pinned: Option<Pinned>,
+}
+
+struct Pinned {
+    rules: OffsiteRules,
+    /// `OPENLIST_ACCOUNT_BASE_PATH`: the account base path this machine is
+    /// allowed to write under, when it is neither `/` nor the pinned root.
+    account: Option<String>,
+}
+
+impl Settings {
+    fn load(cfg: &Config) -> Result<Self, String> {
         let get = |k: &str| {
             cfg.get(k)
                 .ok_or_else(|| format!("缺少 {k}（写入 .env，键名见 .env.example）"))
         };
-        let base = get("OPENLIST_URL")?.trim_end_matches('/').to_string();
-        let username = get("OPENLIST_USERNAME")?;
-        let password = get("OPENLIST_PASSWORD")?;
-        let root = match get("OPENLIST_ROOT")?.trim().trim_matches('/') {
-            "" => String::new(),
-            r => format!("/{r}"),
+        let rules = cfg.offsite();
+        Settings::new(
+            &get("OPENLIST_URL")?,
+            get("OPENLIST_USERNAME")?,
+            get("OPENLIST_PASSWORD")?,
+            &get("OPENLIST_ROOT")?,
+            (!rules.pinned_root.is_empty()).then(|| Pinned {
+                rules: rules.clone(),
+                account: cfg.get("OPENLIST_ACCOUNT_BASE_PATH"),
+            }),
+        )
+    }
+
+    fn new(
+        url: &str,
+        username: String,
+        password: String,
+        root: &str,
+        pinned: Option<Pinned>,
+    ) -> Result<Self, String> {
+        let base = url.trim_end_matches('/').to_string();
+        let root = match &pinned {
+            Some(p) => {
+                if !base.starts_with("https://") {
+                    return Err("OPENLIST_URL 必须使用 HTTPS".into());
+                }
+                let want = &p.rules.pinned_root;
+                if root.trim_end_matches('/') != want {
+                    return Err(format!(
+                        "OPENLIST_ROOT 必须是 {want}；拒绝写入旧归档或其它路径"
+                    ));
+                }
+                want.clone()
+            }
+            None => match root.trim().trim_matches('/') {
+                "" => String::new(),
+                r => format!("/{r}"),
+            },
         };
+        Ok(Settings {
+            base,
+            username,
+            password,
+            root,
+            pinned,
+        })
+    }
+}
+
+/// Where a pinned archive lives as seen by this account: `""` when the
+/// account's base path already is the pinned root. The base path must be `/`,
+/// the pinned root, or the one this machine names in `expected`, and must not
+/// lie inside another project's archive.
+fn archive_root(
+    base_path: &str,
+    expected: Option<&str>,
+    rules: &OffsiteRules,
+) -> Result<String, String> {
+    let base = base_path
+        .strip_suffix('/')
+        .filter(|p| !p.is_empty())
+        .unwrap_or(base_path);
+    let pinned = rules.pinned_root.as_str();
+    let foreign = |part: &str| {
+        rules
+            .foreign_dirs
+            .iter()
+            .any(|d| part.eq_ignore_ascii_case(d))
+    };
+    let valid = base == "/"
+        || base.strip_prefix('/').is_some_and(|s| {
+            !s.chars().any(|c| c.is_control() || c == '\\')
+                && s.split('/')
+                    .all(|part| !part.is_empty() && part != "." && part != ".." && !foreign(part))
+        });
+    if !valid
+        || expected.is_some_and(|p| p != base && p.strip_suffix('/') != Some(base))
+        || (expected.is_none() && base != "/" && base != pinned)
+    {
+        return Err("OpenList 账号基本路径未获配置允许，拒绝写入".into());
+    }
+    Ok(if base == pinned {
+        String::new()
+    } else {
+        pinned.to_string()
+    })
+}
+
+/// Login, then one listing of the archive directory. Nothing is written.
+fn check_remote(settings: &Settings) -> Result<(), String> {
+    let client = OpenList::connect(settings, 1)?;
+    let dir = if client.root.is_empty() {
+        "/"
+    } else {
+        &client.root
+    };
+    client.list(dir).map(|_| ())
+}
+
+impl OpenList {
+    fn connect(settings: &Settings, jobs: usize) -> Result<Self, String> {
+        let base = settings.base.clone();
         // Status codes are read from the JSON `code` field, not the HTTP status.
         // Keep one idle connection per upload thread (ureq keeps 3 per host),
         // so the threads do not redo the ~0.3 s TLS handshake on every file.
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let builder = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(900)))
             .max_idle_connections(jobs.max(10))
-            .max_idle_connections_per_host(jobs.max(3))
-            .build()
-            .into();
+            .max_idle_connections_per_host(jobs.max(3));
+        // A redirect could carry the token or a file to another place.
+        let builder = match settings.pinned {
+            Some(_) => builder.max_redirects(0),
+            None => builder,
+        };
+        let agent: ureq::Agent = builder.build().into();
         let v = api(agent
             .post(format!("{base}/api/auth/login").as_str())
-            .send_json(json!({ "username": username, "password": password })))
+            .send_json(json!({ "username": settings.username, "password": settings.password })))
         .map_err(|e| format!("OpenList 登录失败：{e}"))?;
         let token = v["data"]["token"]
             .as_str()
             .ok_or("OpenList 登录响应缺少 token")?
             .to_string();
+        let root = match &settings.pinned {
+            None => settings.root.clone(),
+            Some(p) => {
+                let me = api(agent
+                    .get(format!("{base}/api/me").as_str())
+                    .header("Authorization", token.as_str())
+                    .call())
+                .map_err(|e| format!("无法核对 OpenList 账号基本路径：{e}"))?;
+                let base_path = me["data"]["base_path"]
+                    .as_str()
+                    .ok_or("OpenList 未返回账号基本路径，拒绝上传")?;
+                archive_root(base_path, p.account.as_deref(), &p.rules)?
+            }
+        };
         Ok(Self {
             agent,
             base,
@@ -759,6 +1069,293 @@ mod tests {
             assert_eq!(out, items.iter().map(|x| x * 2).collect::<Vec<_>>());
         }
         assert!(run_pool(&[] as &[u8], 4, |_| 0).is_empty());
+    }
+
+    fn radar_rules() -> OffsiteRules {
+        OffsiteRules {
+            pinned_root: "/radar".into(),
+            foreign_dirs: vec!["ai-barking".into(), "aibarking".into()],
+            verified_manifest: true,
+            materials_only: true,
+        }
+    }
+
+    #[test]
+    fn account_scope_is_pinned() {
+        let r = radar_rules();
+        let at = |base: &str, expected: Option<&str>| archive_root(base, expected, &r);
+        assert_eq!(at("/", None).unwrap(), "/radar");
+        assert_eq!(at("/radar", None).unwrap(), "");
+        assert_eq!(at("/radar/", None).unwrap(), "");
+        assert_eq!(at("/team", Some("/team/")).unwrap(), "/radar");
+        for (base, expected) in [
+            ("/team", None),
+            ("/team", Some("/other")),
+            ("/AI-Barking", Some("/AI-Barking")),
+            ("/x/aibarking", Some("/x/aibarking")),
+            ("/a/../b", Some("/a/../b")),
+            ("/a//b", Some("/a//b")),
+            ("relative", Some("relative")),
+            ("", None),
+        ] {
+            assert!(at(base, expected).is_err(), "{base:?} {expected:?}");
+        }
+    }
+
+    fn settings(url: &str, root: &str, pinned: bool) -> Result<Settings, String> {
+        Settings::new(
+            url,
+            "u".into(),
+            "p".into(),
+            root,
+            pinned.then(|| Pinned {
+                rules: radar_rules(),
+                account: None,
+            }),
+        )
+    }
+
+    #[test]
+    fn pinned_settings_refuse_plain_http_and_other_roots() {
+        assert_eq!(
+            settings("https://h/", "/radar/", true).unwrap().root,
+            "/radar"
+        );
+        assert!(settings("http://h", "/radar", true).is_err());
+        assert!(settings("https://h", "/AI-Barking", true).is_err());
+        assert!(settings("https://h", "/radar/sub", true).is_err());
+        // Unpinned (AI-Barking): as before.
+        assert_eq!(settings("http://h", "x/", false).unwrap().root, "/x");
+    }
+
+    #[test]
+    fn material_scope() {
+        for ok in [
+            "images/publish/01.png",
+            "images/a.JPG",
+            "sources/x/report.pdf",
+            "sources/page.html",
+            "sources/clip.mp4",
+        ] {
+            assert!(is_backup_material(ok), "{ok}");
+        }
+        for no in [
+            "images/report.pdf",
+            "images/.hidden.png",
+            "sources/.env",
+            "sources/.cache/a.png",
+            "sources/cookies.json",
+            "sources/a\n.png",
+            "doc.png",
+        ] {
+            assert!(!is_backup_material(no), "{no}");
+        }
+    }
+
+    /// A stand-in OpenList on 127.0.0.1: answers each request from `reply`
+    /// (given `"<METHOD> <path>"`) and records the request lines.
+    fn fake(
+        reply: impl Fn(&str) -> (u16, String) + Send + 'static,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::clone(&log);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut reader = BufReader::new(stream.unwrap());
+                let mut first = String::new();
+                if reader.read_line(&mut first).unwrap() == 0 {
+                    continue;
+                }
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = line.split_once(':')
+                        && k.eq_ignore_ascii_case("content-length")
+                    {
+                        length = v.trim().parse().unwrap();
+                    }
+                }
+                reader.read_exact(&mut vec![0; length]).unwrap();
+                let line: Vec<&str> = first.split_whitespace().take(2).collect();
+                let line = line.join(" ");
+                seen.lock().unwrap().push(line.clone());
+                let (status, body) = reply(&line);
+                let head = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nLocation: /elsewhere\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = reader.get_mut().write_all((head + &body).as_bytes());
+            }
+        });
+        (url, log)
+    }
+
+    fn ok(data: Value) -> (u16, String) {
+        (200, json!({ "code": 200, "data": data }).to_string())
+    }
+
+    /// `Settings` pointing at the fake: the HTTPS rule is checked above, so
+    /// the URL is swapped in afterwards.
+    fn fake_settings(url: &str, pinned: bool) -> Settings {
+        let mut s = settings("https://h", "/radar", pinned).unwrap();
+        s.base = url.to_string();
+        s
+    }
+
+    #[test]
+    fn check_remote_logs_in_and_lists_without_writing() {
+        let (url, log) = fake(|line| match line {
+            "POST /api/auth/login" => ok(json!({ "token": "t" })),
+            "GET /api/me" => ok(json!({ "base_path": "/" })),
+            "POST /api/fs/list" => ok(json!({ "content": null })),
+            other => (404, format!("unexpected {other}")),
+        });
+        check_remote(&fake_settings(&url, true)).unwrap();
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["POST /api/auth/login", "GET /api/me", "POST /api/fs/list"]
+        );
+        // Unpinned: no /api/me.
+        log.lock().unwrap().clear();
+        check_remote(&fake_settings(&url, false)).unwrap();
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["POST /api/auth/login", "POST /api/fs/list"]
+        );
+    }
+
+    #[test]
+    fn check_remote_refuses_a_foreign_account_and_redirects() {
+        let (url, log) = fake(|line| match line {
+            "POST /api/auth/login" => ok(json!({ "token": "t" })),
+            _ => ok(json!({ "base_path": "/AI-Barking" })),
+        });
+        let err = check_remote(&fake_settings(&url, true)).unwrap_err();
+        assert!(err.contains("基本路径未获配置允许"), "{err}");
+        assert_eq!(log.lock().unwrap().len(), 2);
+        let (url, log) = fake(|_| (307, String::new()));
+        assert!(check_remote(&fake_settings(&url, true)).is_err());
+        assert_eq!(*log.lock().unwrap(), ["POST /api/auth/login"]);
+    }
+
+    /// A git repository with one issue holding one ignored image.
+    fn archive_repo(tag: &str, toml: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("barking-offsite-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("docs/2612/1206/images")).unwrap();
+        fs::write(root.join("barking.toml"), toml).unwrap();
+        fs::write(root.join(".gitignore"), "*.png\n").unwrap();
+        fs::write(root.join("docs/2612/1206/images/a.png"), b"12345").unwrap();
+        let init = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        root
+    }
+
+    #[test]
+    fn verified_manifest_is_written_only_after_a_verified_upload() {
+        let root = archive_repo(
+            "verified",
+            "[offsite]\nverified_manifest = true\nmaterials_only = true\n[publish]\nsteps = [\"outputs\"]\n",
+        );
+        let dir = root.join("docs/2612/1206");
+        let manifest = dir.join("sources/offsite.tsv");
+        // A listing writes only the local inventory.
+        assert_eq!(process(&root, &dir, false, 1, &mut None).unwrap(), 0);
+        let local = fs::read_to_string(dir.join("sources/offsite-local.tsv")).unwrap();
+        assert!(local.starts_with(UNVERIFIED) && local.contains("images/a.png\t5\t"));
+        assert!(!manifest.exists());
+
+        // The remote reports another size after the put: no verified manifest.
+        let listing = |size: u64| ok(json!({ "content": [{ "name": "a.png", "size": size }] }));
+        let (url, _) = fake(move |line| match line {
+            "POST /api/auth/login" => ok(json!({ "token": "t" })),
+            "POST /api/fs/list" => listing(4),
+            _ => ok(Value::Null),
+        });
+        let mut client = Some(OpenList::connect(&fake_settings(&url, false), 1).unwrap());
+        assert_eq!(process(&root, &dir, true, 1, &mut client).unwrap(), 1);
+        assert!(!manifest.exists());
+
+        // Same size on the remote but no verified record: sent again.
+        let (url, log) = fake(move |line| match line {
+            "POST /api/auth/login" => ok(json!({ "token": "t" })),
+            "POST /api/fs/list" => listing(5),
+            _ => ok(Value::Null),
+        });
+        let mut client = Some(OpenList::connect(&fake_settings(&url, false), 1).unwrap());
+        let puts = || {
+            log.lock()
+                .unwrap()
+                .iter()
+                .filter(|l| *l == "PUT /api/fs/put")
+                .count()
+        };
+        assert_eq!(process(&root, &dir, true, 1, &mut client).unwrap(), 0);
+        assert_eq!(puts(), 1);
+        assert!(fs::read_to_string(&manifest).unwrap().starts_with(VERIFIED));
+        // Recorded now: skipped. Changed in place at the same size: sent.
+        assert_eq!(process(&root, &dir, true, 1, &mut client).unwrap(), 0);
+        assert_eq!(puts(), 1);
+        fs::write(dir.join("images/a.png"), b"54321").unwrap();
+        assert_eq!(process(&root, &dir, true, 1, &mut client).unwrap(), 0);
+        assert_eq!(puts(), 2);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn default_upload_writes_the_manifest_first_and_skips_same_size() {
+        let root = archive_repo("default", "");
+        let dir = root.join("docs/2612/1206");
+        let manifest = dir.join("sources/offsite.tsv");
+        fs::create_dir_all(dir.join("sources")).unwrap();
+        // The listing alone writes the committed manifest, no state line.
+        assert_eq!(process(&root, &dir, false, 1, &mut None).unwrap(), 0);
+        let text = fs::read_to_string(&manifest).unwrap();
+        assert!(text.starts_with(MANIFEST_HEADER) && text.contains("images/a.png\t5\t"));
+        assert!(!dir.join("sources/offsite-local.tsv").exists());
+        // Same size on the remote: nothing is sent, whatever was recorded.
+        let (url, log) = fake(|line| match line {
+            "POST /api/auth/login" => ok(json!({ "token": "t" })),
+            "POST /api/fs/list" => ok(json!({ "content": [{ "name": "a.png", "size": 5 }] })),
+            other => (404, format!("unexpected {other}")),
+        });
+        let mut client = Some(OpenList::connect(&fake_settings(&url, false), 1).unwrap());
+        fs::remove_file(&manifest).unwrap();
+        assert_eq!(process(&root, &dir, true, 1, &mut client).unwrap(), 0);
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["POST /api/auth/login", "POST /api/fs/list"]
+        );
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), text);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_are_refused_only_with_materials_only() {
+        for (tag, toml, refused) in [
+            ("links", "[offsite]\nmaterials_only = true\n", true),
+            ("plain", "", false),
+        ] {
+            let root = archive_repo(tag, toml);
+            let images = root.join("docs/2612/1206/images");
+            std::os::unix::fs::symlink(images.join("a.png"), images.join("b.png")).unwrap();
+            let got = ignored_files(&root, "2612", "1206");
+            assert_eq!(got.is_err(), refused, "{tag}");
+            let _ = fs::remove_dir_all(&root);
+        }
     }
 
     #[test]

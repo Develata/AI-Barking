@@ -267,6 +267,16 @@ fn ship(opts: &Opts) -> Result<(), String> {
     let root = issue.root.clone();
     let mmdd = issue.mmdd.clone();
 
+    // Refused before the fetch: `ship` commits and pushes on the strength of
+    // these gates.
+    let missing = publish::missing_ship_gates(crate::config::for_dir(&root)?.publish());
+    if !missing.is_empty() {
+        return Err(format!(
+            "本仓库的 [publish] steps 缺少 ship 依赖的门禁（{}）：ship 不适用，按仓库自己的发布步骤做",
+            missing.join("、")
+        ));
+    }
+
     println!("== [1/6] 同步远端与门禁（git fetch origin）");
     repo::git(&root, &["fetch", "-q", "origin"])?;
     let branch = repo::git(&root, &["rev-parse", "--abbrev-ref", "HEAD"])?;

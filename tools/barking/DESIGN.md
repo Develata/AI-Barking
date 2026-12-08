@@ -97,6 +97,37 @@ theme = "cards/radar.css"
 roundup_item = "cards/roundup-item.html"
 ```
 
+- **`[offsite]`**（归档去向与“已备份”的含义；默认全关，即 AI-Barking 的行为。这些是规则，环境变量与 `.env` 改不动）：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `pinned_root` | 空 | 唯一允许写入的归档目录。设了以后：`OPENLIST_ROOT` 须与它一致；`OPENLIST_URL` 须为 HTTPS；不跟随重定向；登录后用 `/api/me` 核对账号基本路径——须是 `/`、该目录，或本机键 `OPENLIST_ACCOUNT_BASE_PATH` 指明的路径 |
+| `foreign_dirs` | `[]` | 账号基本路径里不许出现的目录名（不分大小写）：别的项目的归档 |
+| `verified_manifest` | false | `sources/offsite.tsv` 只在全部上传并核对后写，首行 `# openlist: size-verified`；只列清单时写 `sources/offsite-local.tsv`（应在 `.gitignore`）；远端大小一致、但本地指纹与上次核对不同的文件重传；上传前文件变了则报错。不能与 `[publish] steps` 的 `offsite` 同用 |
+| `materials_only` | false | 只归档 `images/` 下的图片与 `sources/` 下的图片、文档、网页、音视频；隐藏文件与控制字符文件名跳过，符号链接拒绝 |
+
+  `barking offsite --check-remote`（任何仓库可用）：登录并列一次归档目录，不上传、不写文件。
+
+- **`[publish]`**：`steps` 是 `publish-check` 依次执行、遇错即停的步骤，默认 `["lint", "markers", "oxipng", "offsite", "size", "identity", "secrets"]`；另有 `"outputs"`（卡片配置检查、标题不超过 `[lint] title_max`、`sources/fact-check.md` 非空、底图可读、成图 1080×1440、`images/publish/` 没有多余 PNG）。步骤里缺 `lint`、`markers`、`size`、`identity`、`secrets` 任一项时 `ship` 拒绝运行（它靠这些门禁提交与推送）。`scan_rows = "tables"`（默认，写 README 与 daily-scan 的行）或 `"print"`（只打印速览条目作去重索引）。
+- **`[review]`**：`visual_sections` 是视觉复核提示词里引用的 EDITORIAL.md 小节，默认 `["省流卡与批注截图", "速览"]`。
+
+  AI4Edu Radar 的写法：
+
+```toml
+[offsite]
+pinned_root = "/ai4edu-radar"
+foreign_dirs = ["ai-barking", "aibarking"]
+verified_manifest = true
+materials_only = true
+
+[publish]
+steps = ["outputs"]
+scan_rows = "print"
+
+[review]
+visual_sections = ["新闻页", "速览"]
+```
+
 ## 1. `publish-check`（模块 `publish.rs`，与 `stage` 同一文件）
 
 ```
@@ -182,6 +213,7 @@ barking shot <期次目录> <组前缀> cropbox (<name> | --from <png>) <out.png
 barking shot <期次目录> <组前缀> stack   <out.png> --part <png>:<x0>,<y0>,<x1>,<y1> [--part ...]... [--gap 24] [--bg auto|#rrggbb] [--url <url>]
 ```
 - 中间渲染放 `std::env::temp_dir()/barking-shot/<YYMM><MMDD>-<组>/<name>.png`；`<name>` 只允许 `[a-z0-9-]`。
+- `render` 的 `--chrome-arg --no-sandbox` 只接受 `file://` 本地页面；http(s) 页面一律拒绝（2026-12-09）。拦不住经 `BARKING_CHROME` 包装脚本加参数，那一层靠仓库约定。
 - `render`：无头 Chrome（`card::find_chrome` 找可执行文件；**不要复用 `card::chrome_cmd`**，它写死了 scale 1 与 `--allow-file-access-from-files`，自己构造 `Command`），参数：`--headless=new`、临时 `--user-data-dir`、`--disable-gpu`、`--hide-scrollbars`、`--force-device-scale-factor=<scale>`、`--window-size=<width>,<height>`、`--timeout=30000`、`--lang=en-US`、`--screenshot=<绝对路径>`；不用 `--virtual-time-budget`。打印输出路径与像素尺寸（`card::png_size`）。同名重渲会替换中间图（成功后才替换；中间图是草稿不是证据，日志已逐次记录渲染），正式输出 `images/` 仍拒绝覆盖。日志里的 URL 与 `--chrome-arg` 先净化：`file://` 只记仓库内相对路径或文件名，http(s) 去掉 `user:pass@`，键名含 token/key/secret/auth/sig/session/password/cookie/access 的查询参数值记 `[REDACTED]`。
 - `pdf`：用 poppler `pdftoppm -r <dpi> -f p -l p -png <pdf> <base>` 渲到中间目录（找到生成的文件改名为 `<name>.png`），同时用 `pdftotext -enc UTF-8 -bbox-layout -f p -l p <pdf> -` 解析 `<line xMin yMin xMax yMax>…<word>…</line>`，把各行文本与 y 范围（pt × dpi/72 → 像素）写到 sidecar `<name>.lines.tsv`（`y0\ty1\ttext`，HTML 实体解码）。
 - `lines`：若 sidecar 存在则打印它；否则对图跑 Tesseract（`card::run_ocr` 按 `line` 字段聚合成行）打印 `y0 y1 文本`，用于找锚点。

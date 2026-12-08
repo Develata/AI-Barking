@@ -46,6 +46,121 @@ struct FileConfig {
     /// Which cards `barking card` makes (never overridden by env or `.env`).
     #[serde(default)]
     cards: CardRules,
+    /// Where originals are archived and what counts as backed up.
+    #[serde(default)]
+    offsite: OffsiteRules,
+    /// Which checks `publish-check` runs and what `scan-rows` does.
+    #[serde(default)]
+    publish: PublishRules,
+    #[serde(default)]
+    review: ReviewRules,
+}
+
+/// `[offsite]`: all off by default (AI-Barking). These are rules, not machine
+/// keys: neither the environment nor `.env` can loosen them.
+#[derive(Deserialize, Default, Debug, Clone, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct OffsiteRules {
+    /// The only archive directory uploads may go to. When set, `OPENLIST_ROOT`
+    /// must equal it, the server must be HTTPS and must not redirect, and the
+    /// account's base path is checked (`OPENLIST_ACCOUNT_BASE_PATH`).
+    pub pinned_root: String,
+    /// Directory names that must not appear in the account's base path
+    /// (compared without ASCII case): other projects' archives.
+    pub foreign_dirs: Vec<String>,
+    /// `offsite.tsv` is written only after a verified upload; a listing writes
+    /// `offsite-local.tsv` instead, and a file whose fingerprint changed since
+    /// the last verified upload is sent again.
+    pub verified_manifest: bool,
+    /// Archive only images under `images/` and images, documents, pages and
+    /// media under `sources/`; refuse symlinks.
+    pub materials_only: bool,
+}
+
+impl OffsiteRules {
+    fn check(&self) -> Result<(), &'static str> {
+        let root = &self.pinned_root;
+        let well_formed = root.is_empty()
+            || root
+                .strip_prefix('/')
+                .is_some_and(|s| s.split('/').all(|p| !p.is_empty() && p != "." && p != ".."));
+        if !well_formed {
+            Err("pinned_root 须以 / 开头、不以 / 结尾，且不含空段、. 或 ..")
+        } else if root.is_empty() && !self.foreign_dirs.is_empty() {
+            Err("foreign_dirs 只用于设了 pinned_root 的仓库")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// `[publish]`.
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PublishRules {
+    /// `publish-check` steps, run in this order, stopping at the first failure.
+    pub steps: Vec<PublishStep>,
+    pub scan_rows: ScanRows,
+}
+
+impl Default for PublishRules {
+    fn default() -> Self {
+        use PublishStep as S;
+        PublishRules {
+            steps: vec![
+                S::Lint,
+                S::Markers,
+                S::Oxipng,
+                S::Offsite,
+                S::Size,
+                S::Identity,
+                S::Secrets,
+            ],
+            scan_rows: ScanRows::Tables,
+        }
+    }
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PublishStep {
+    Lint,
+    Markers,
+    Oxipng,
+    Offsite,
+    Size,
+    Identity,
+    Secrets,
+    /// Card config, title length, a non-empty fact-check, readable screenshot
+    /// bases, 1080×1440 outputs and nothing else in `images/publish/`.
+    Outputs,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanRows {
+    /// Write the README.md and daily-scan.md rows.
+    Tables,
+    /// Only print the 速览 entries as a de-duplication index.
+    Print,
+}
+
+/// `[review]`.
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReviewRules {
+    /// EDITORIAL.md sections quoted into the visual-review prompt.
+    pub visual_sections: Vec<String>,
+}
+
+impl Default for ReviewRules {
+    fn default() -> Self {
+        ReviewRules {
+            visual_sections: crate::review::VISUAL_RULE_SECTIONS
+                .map(String::from)
+                .to_vec(),
+        }
+    }
 }
 
 /// `[cards]`: which images an issue is made of and how `barking card` fills
@@ -244,6 +359,9 @@ pub struct Config {
     dotenv: HashMap<String, String>,
     lint: LintRules,
     cards: CardRules,
+    offsite: OffsiteRules,
+    publish: PublishRules,
+    review: ReviewRules,
 }
 
 impl Config {
@@ -273,6 +391,28 @@ impl Config {
         file.cards
             .check()
             .map_err(|e| format!("{}: [cards] {e}", path.display()))?;
+        file.offsite
+            .check()
+            .map_err(|e| format!("{}: [offsite] {e}", path.display()))?;
+        let steps = &file.publish.steps;
+        if steps.is_empty()
+            || steps
+                .iter()
+                .enumerate()
+                .any(|(i, s)| steps[..i].contains(s))
+        {
+            return Err(format!(
+                "{}: [publish] steps 不能为空或重复",
+                path.display()
+            ));
+        }
+        // That step writes `offsite.tsv` before anything is uploaded.
+        if file.offsite.verified_manifest && steps.contains(&PublishStep::Offsite) {
+            return Err(format!(
+                "{}: [offsite] verified_manifest 与 [publish] steps 里的 \"offsite\" 冲突",
+                path.display()
+            ));
+        }
         Ok(Config {
             name,
             prefix,
@@ -280,6 +420,9 @@ impl Config {
             machine: file.machine,
             lint: file.lint,
             cards: file.cards,
+            offsite: file.offsite,
+            publish: file.publish,
+            review: file.review,
             dotenv: parse_dotenv(&fs::read_to_string(root.join(".env")).unwrap_or_default()),
         })
     }
@@ -292,6 +435,21 @@ impl Config {
     /// `[cards]` layout (default: AI-Barking's).
     pub fn cards(&self) -> &CardRules {
         &self.cards
+    }
+
+    /// `[offsite]` rules (default: none).
+    pub fn offsite(&self) -> &OffsiteRules {
+        &self.offsite
+    }
+
+    /// `[publish]` rules (default: AI-Barking's seven steps).
+    pub fn publish(&self) -> &PublishRules {
+        &self.publish
+    }
+
+    /// `[review]` rules (default: AI-Barking's).
+    pub fn review(&self) -> &ReviewRules {
+        &self.review
     }
 
     /// Program name, for help text and temporary directories.
@@ -554,6 +712,53 @@ mod tests {
                 Some(&format!("[cards]\n{bad}\n")),
                 None,
             );
+            assert!(Config::load(&d).is_err(), "{bad}");
+            let _ = fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
+    fn offsite_publish_review_default_and_override() {
+        let none = repo("p4-none", None, None);
+        let c = Config::load(&none).unwrap();
+        assert_eq!(c.offsite(), &OffsiteRules::default());
+        assert_eq!(c.publish().steps.len(), 7);
+        assert_eq!(c.publish().scan_rows, ScanRows::Tables);
+        assert_eq!(c.review().visual_sections, ["省流卡与批注截图", "速览"]);
+        let some = repo(
+            "p4-some",
+            Some(
+                "[offsite]\npinned_root = \"/radar\"\nverified_manifest = true\n[publish]\nsteps = [\"outputs\"]\nscan_rows = \"print\"\n[review]\nvisual_sections = [\"新闻页\"]\n",
+            ),
+            Some("OPENLIST_PINNED_ROOT=/elsewhere\n"),
+        );
+        let c = Config::load(&some).unwrap();
+        assert_eq!(c.offsite().pinned_root, "/radar");
+        assert!(c.offsite().verified_manifest && !c.offsite().materials_only);
+        assert_eq!(c.publish().steps, [PublishStep::Outputs]);
+        assert_eq!(c.publish().scan_rows, ScanRows::Print);
+        assert_eq!(c.review().visual_sections, ["新闻页"]);
+        let _ = fs::remove_dir_all(&none);
+        let _ = fs::remove_dir_all(&some);
+    }
+
+    #[test]
+    fn offsite_and_publish_reject_contradictions() {
+        for (i, bad) in [
+            "[offsite]\npinned_root = \"radar\"",
+            "[offsite]\npinned_root = \"/radar/\"",
+            "[offsite]\npinned_root = \"/a/../b\"",
+            "[offsite]\nforeign_dirs = [\"x\"]",
+            "[offsite]\nverified_manifest = true",
+            "[publish]\nsteps = []",
+            "[publish]\nsteps = [\"outputs\", \"outputs\"]",
+            "[publish]\nsteps = [\"output\"]",
+            "[publish]\nscan_rows = \"none\"",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let d = repo(&format!("p4-bad{i}"), Some(bad), None);
             assert!(Config::load(&d).is_err(), "{bad}");
             let _ = fs::remove_dir_all(&d);
         }

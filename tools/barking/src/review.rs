@@ -18,6 +18,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::Instant;
 
 use crate::card::{self, Job, Kind, Spec};
+use crate::config::AnnotPost;
 use crate::offsite;
 use crate::repo::Issue;
 
@@ -50,7 +51,7 @@ const CLAUDE_VISUAL_TOOLS: &str = "Read,Grep,Glob";
 /// Lines of the report echoed after `--run`.
 const REPORT_PREVIEW_LINES: usize = 40;
 /// EDITORIAL.md sections the visual reviewer needs as its rule book.
-const VISUAL_RULE_SECTIONS: [&str; 2] = ["省流卡与批注截图", "速览"];
+pub(crate) const VISUAL_RULE_SECTIONS: [&str; 2] = ["省流卡与批注截图", "速览"];
 /// Only text goes into git (AGENTS.md), so every tracked file is a text
 /// archive the reverse reviewer may read, except the few binary kinds that
 /// predate the rule or slip through; those are listed here, not the text ones.
@@ -844,7 +845,8 @@ fn visual_prompt(
 
     let mut out = body;
     out.push_str("\n\n---\n\n以下是 EDITORIAL.md 中与卡片有关的两节原文（规则依据）：\n");
-    for title in VISUAL_RULE_SECTIONS {
+    let config = crate::config::current()?;
+    for title in &config.review().visual_sections {
         let sec = section(editorial, title)
             .ok_or_else(|| format!("EDITORIAL.md 里找不到“## {title}”一节"))?;
         let _ = write!(out, "\n{sec}\n");
@@ -1057,6 +1059,11 @@ fn publish_attachments(
     exists: impl Fn(&str) -> bool,
 ) -> (Vec<Attachment>, Vec<String>) {
     let (mut out, mut warns) = (Vec::new(), Vec::new());
+    // One page per news item: the labels such a repository's template uses.
+    let (roundup, annot) = match spec.layout.annot_post {
+        AnnotPost::Roundup => ("速览", "新闻页"),
+        AnnotPost::Main => ("速览聚合图", "批注图"),
+    };
     for (name, job) in spec.items() {
         let file = format!("images/{name}");
         let (label, required) = match job {
@@ -1065,10 +1072,10 @@ fn publish_attachments(
             Job::Cover((w, _)) if w > 1500 => ("模板封面（宽）", true),
             Job::Cover(_) => ("模板封面", true),
             Job::Tldr => ("省流卡", true),
-            Job::Roundup => ("速览聚合图", true),
+            Job::Roundup => (roundup, true),
             Job::Event(_) => ("事件卡", true),
             Job::Bark(_) => ("吠点卡", true),
-            Job::Annot(_) => ("批注图", true),
+            Job::Annot(_) => (annot, true),
         };
         if !exists(&file) {
             if required {

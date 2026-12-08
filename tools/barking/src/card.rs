@@ -1371,7 +1371,7 @@ fn clear_leftovers(spec: &Spec, images: &Path, cache: &mut Cache, cache_file: Op
 /// need neither Chrome nor OCR, lists every output with its path and whether
 /// the file exists, and names what a full run would delete. Writes nothing,
 /// takes no lock and leaves the render cache alone.
-fn check_issue(dir: &Path) -> Result<(), String> {
+pub(crate) fn check_issue(dir: &Path) -> Result<(), String> {
     let images = dir.join("images");
     let spec = load_spec(&images)?
         .ok_or_else(|| format!("{} 不存在", images.join(SPEC_FILE).display()))?;

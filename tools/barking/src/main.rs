@@ -29,7 +29,7 @@ const USAGE: &str = "\
 用法：
   barking doctor                            本机环境自检：Chrome、poppler、Tesseract、oxipng、opencli、codex、claude、timeout、ffmpeg 与 .env 必填键（不显示值）
   barking lint [期次目录...]                定稿前机械检查；不给目录则检查 docs/<YYMM>/<MMDD> 下全部期次（如 docs/2609/0925）
-  barking offsite <期次目录>... [--upload [--jobs N]]  把不入库的原件（含 images/publish/ 下的上传图）记入 sources/offsite.tsv；--upload 同时上传 OpenList（默认 4 路并发，--jobs 1 串行）
+  barking offsite <期次目录>... [--upload [--jobs N]] | --check-remote  把不入库的原件（含 images/publish/ 下的上传图）记入 sources/offsite.tsv；--upload 同时上传 OpenList（默认 4 路并发，--jobs 1 串行）
   barking card <期次目录> [文件名...|--all|--check] 按 images/cards.toml 渲染省流卡、速览聚合图、事件卡、吠点卡与批注截图（见 templates/cards/）；输入未变的跳过，--all 全部重渲，--check 只检查并列出输出清单（不渲染、不改文件）。1029 期起输出在 images/publish/，按上传顺序编号，序号变了会删旧编号的残留
   barking cover-draw <期次目录> [--redraw|--seed N]  按 templates/cover-styles.toml 抽两组封面画风轴（A、B），排除前几期用过的取值；种子由期号定，重跑结果不变，--redraw 为允许的那一次重抽
   barking cover-badge <候选.png> <输出.png> [--corner br|bl|tr|tl]  给抽到角标的封面叠圆形头像（短边 1/6，边距 1/30）

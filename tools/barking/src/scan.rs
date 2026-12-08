@@ -18,6 +18,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::card::{self, Kind, Spec};
+use crate::config::ScanRows;
 use crate::offsite::write_if_changed;
 use crate::repo::{Date, Issue};
 
@@ -88,6 +89,10 @@ fn scan_rows(dir: &Path, dry_run: bool) -> Result<(), String> {
             issue.images().join(card::SPEC_FILE).display()
         )
     })?;
+    if crate::config::for_dir(&issue.root)?.publish().scan_rows == ScanRows::Print {
+        print!("{}", dedup_index(&issue, &spec));
+        return Ok(());
+    }
     let rows = wanted_rows(&issue, &spec)?;
 
     println!(
@@ -144,6 +149,22 @@ fn scan_rows(dir: &Path, dry_run: bool) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// `[publish] scan_rows = "print"`: the 速览 entries, one tab-separated line
+/// each. Nothing is written.
+fn dedup_index(issue: &Issue, spec: &card::Spec) -> String {
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = format!("# {} 候选去重索引（不是已发布记录）\n", issue.rel());
+    for item in &spec.roundup {
+        out.push_str(&format!(
+            "{}\t{}\t{}\n",
+            issue.mmdd,
+            flat(&item.tag),
+            flat(&item.text)
+        ));
+    }
+    out
 }
 
 fn report(file: &str, section: &str, c: &Change) {

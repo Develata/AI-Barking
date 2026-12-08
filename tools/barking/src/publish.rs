@@ -15,6 +15,7 @@ use std::process::{Command, ExitCode};
 use sha2::{Digest, Sha256};
 
 use crate::card::{self, Kind};
+use crate::config::{self, PublishRules, PublishStep};
 use crate::lint::{self, Level};
 use crate::offsite;
 use crate::repo::{self, Issue, human_size};
@@ -25,7 +26,6 @@ const STAGE_USAGE: &str = "用法：barking stage <期次目录> [--batch 1|2|3]
 /// Largest file that may be committed without asking (AGENTS.md, publish.md):
 /// history cannot be undone with `.gitignore`.
 const SIZE_LIMIT: u64 = 1_048_576;
-const STEPS: usize = 7;
 /// The marker `scan-rows` leaves in a 已发过 row until Claude writes the
 /// summary; pushing it would pollute the scheduled scan's prompt.
 const PLACEHOLDER: &str = "待填";
@@ -89,23 +89,37 @@ pub fn run_check(args: &[String]) -> ExitCode {
 
 type StepFn = fn(&Issue) -> Step;
 
-/// The seven steps run in this order and stop at the first failure: later
-/// steps (the manifest, the size and identity scans) are only meaningful on
-/// files that earlier steps have already settled.
+fn step(id: PublishStep) -> (&'static str, StepFn) {
+    match id {
+        PublishStep::Lint => ("lint", step_lint),
+        PublishStep::Markers => ("发布后标记", step_markers),
+        PublishStep::Oxipng => ("oxipng 压缩", step_oxipng),
+        PublishStep::Offsite => ("offsite 清单", step_offsite),
+        PublishStep::Size => ("大文件", step_size),
+        PublishStep::Identity => ("身份", step_identity),
+        PublishStep::Secrets => ("凭据与会话状态", step_secrets),
+        PublishStep::Outputs => ("成品与交接文件", step_outputs),
+    }
+}
+
+/// The steps of `[publish] steps` run in order and stop at the first failure:
+/// later steps (the manifest, the size and identity scans) are only meaningful
+/// on files that earlier steps have already settled.
 pub(crate) fn check(issue: &Issue) -> ExitCode {
-    let steps: [(&str, StepFn); STEPS] = [
-        ("lint", step_lint),
-        ("发布后标记", step_markers),
-        ("oxipng 压缩", step_oxipng),
-        ("offsite 清单", step_offsite),
-        ("大文件", step_size),
-        ("身份", step_identity),
-        ("凭据与会话状态", step_secrets),
-    ];
-    for (i, (name, run)) in steps.iter().enumerate() {
+    let config = match config::for_dir(&issue.root) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let steps = &config.publish().steps;
+    let total = steps.len();
+    for (i, &id) in steps.iter().enumerate() {
+        let (name, run) = step(id);
         let step = run(issue);
         println!(
-            "[{}/{STEPS}] {name} … {}",
+            "[{}/{total}] {name} … {}",
             i + 1,
             if step.ok { "ok" } else { "失败" }
         );
@@ -120,10 +134,79 @@ pub(crate) fn check(issue: &Issue) -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    println!("publish-check：{STEPS}/{STEPS} 通过。");
-    let rel = issue.rel();
-    println!("下一步：barking stage {rel}（按 --batch 1、2、3 --add 依序暂存，再由 Claude 提交）");
+    println!("publish-check：{total}/{total} 通过。");
+    // The three-batch hand-over belongs to AI-Barking's step list.
+    if *steps == PublishRules::default().steps {
+        let rel = issue.rel();
+        println!(
+            "下一步：barking stage {rel}（按 --batch 1、2、3 --add 依序暂存，再由 Claude 提交）"
+        );
+    }
     ExitCode::SUCCESS
+}
+
+/// The gates `ship` relies on before it commits and pushes; those a
+/// repository's step list lacks.
+pub(crate) fn missing_ship_gates(rules: &PublishRules) -> Vec<&'static str> {
+    use PublishStep as S;
+    [S::Lint, S::Markers, S::Size, S::Identity, S::Secrets]
+        .into_iter()
+        .filter(|g| !rules.steps.contains(g))
+        .map(|g| step(g).0)
+        .collect()
+}
+
+fn step_outputs(issue: &Issue) -> Step {
+    match check_outputs(issue) {
+        Ok(n) => Step::pass(vec![format!(
+            "{n} 张卡、底图与交接文件通过机械检查；仍需人工核验、视觉复核与定稿"
+        )]),
+        Err(e) => Step::fail(vec![e]),
+    }
+}
+
+/// Returns the number of cards.
+fn check_outputs(issue: &Issue) -> Result<usize, String> {
+    issue.date()?;
+    let images = issue.images();
+    let spec = card::load_spec(&images)?.ok_or("缺少 images/cards.toml")?;
+    card::check_issue(&issue.dir)?;
+    let title = issue.title()?;
+    let max = config::for_dir(&issue.root)?.lint().title_max;
+    if title.chars().count() > max {
+        return Err(format!(
+            "正文标题 {} 字，超过上限 {max} 字：{title}",
+            title.chars().count()
+        ));
+    }
+    let facts = issue.sources().join("fact-check.md");
+    if fs::read_to_string(&facts)
+        .map_err(|e| format!("{}：{e}", facts.display()))?
+        .trim()
+        .is_empty()
+    {
+        return Err("sources/fact-check.md 为空".into());
+    }
+    for item in &spec.annot {
+        let name = spec.raw_file(item).ok_or("底图名称无效")?;
+        let path = images.join(name);
+        card::png_size(&path).map_err(|e| format!("{}：{e}", path.display()))?;
+    }
+    let expected = spec.outputs();
+    for name in &expected {
+        let path = images.join(name);
+        if card::png_size(&path).map_err(|e| format!("{}：{e}", path.display()))? != (1080, 1440) {
+            return Err(format!("{}：尺寸应为 1080×1440", path.display()));
+        }
+    }
+    for path in top_level_pngs(&images.join(card::PUBLISH_DIR))? {
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = format!("{}/{file}", card::PUBLISH_DIR);
+        if !expected.contains(&name) {
+            return Err(format!("成图目录有不属于本期配置的图片：{name}"));
+        }
+    }
+    Ok(expected.len())
 }
 
 /// Strip the repository root from the paths lint prints.
@@ -1678,5 +1761,13 @@ images/00-cover.png\t10\taa\n";
         assert!(a(&["d", "--batch"]).is_err());
         assert!(a(&["d", "e"]).is_err());
         assert!(a(&["d", "--force"]).is_err());
+    }
+
+    #[test]
+    fn ship_needs_the_gates_it_relies_on() {
+        let mut rules = PublishRules::default();
+        assert!(missing_ship_gates(&rules).is_empty());
+        rules.steps = vec![PublishStep::Outputs];
+        assert_eq!(missing_ship_gates(&rules).len(), 5);
     }
 }
