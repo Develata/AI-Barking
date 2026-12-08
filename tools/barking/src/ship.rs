@@ -1,5 +1,5 @@
 //! `barking ship`: the mechanical tail of an issue (docs/workflow/publish.md,
-//! AGENTS.md 提交约定) as one command: publish-check → the three batch
+//! publish.md 提交约定) as one command: publish-check → the three batch
 //! commits → OpenList upload → push gate → push → fetch and compare.
 //!
 //! Without `--go` it only checks and prints the plan. With `--go` it commits

@@ -13,7 +13,7 @@ description: >-
 
 ## 必读规范（按顺序）
 
-1. [AGENTS.md](../../../AGENTS.md) — 交付格式、目录结构、期号规则与三批提交/推送约定。
+1. [AGENTS.md](../../../AGENTS.md) — 交付格式、目录结构、期号规则与提交/推送约定摘要（三批细则见 `docs/workflow/publish.md`，配图命名见 `docs/workflow/images.md`）。
 2. [EDITORIAL.md](../../../EDITORIAL.md) — 选题、正文结构、标题、对比、文风、封面、卡片、速览、事实分级与六步核验流程。
 3. [docs/workflow/harness.md](../../../docs/workflow/harness.md) — 角色划分、GPT / Claude / Gemini / DeepSeek 四家模型家族互斥表、复核运行时、派工盯进度与封面生图替代方案。
 4. [docs/workflow/hosts.md](../../../docs/workflow/hosts.md) — Windows / Linux / macOS 依赖、沙箱与路径差异。

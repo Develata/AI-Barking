@@ -1,6 +1,6 @@
 //! `barking publish-check` and `barking stage`: the mechanical half of
 //! docs/workflow/publish.md (steps 1-2, then splitting the commit into the
-//! three batches of AGENTS.md "提交约定").
+//! three batches of publish.md "提交约定").
 //!
 //! Neither command commits or pushes, and neither writes the table rows of
 //! README.md / daily-scan.md: those are only *checked* here, line by line

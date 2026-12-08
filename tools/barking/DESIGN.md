@@ -47,7 +47,7 @@ barking publish-check <期次目录>
 ```
 barking stage <期次目录> [--batch 1|2|3] [--add]
 ```
-按 `AGENTS.md`“提交约定”把本期待提交文件分三批（仓库相对路径，`/` 分隔），只看 `git status` 中未跟踪与已修改的文件（忽略被 .gitignore 排除的）：
+按 `docs/workflow/publish.md`“提交约定”把本期待提交文件分三批（仓库相对路径，`/` 分隔），只看 `git status` 中未跟踪与已修改的文件（忽略被 .gitignore 排除的）：
 
 - ①仓库层：`README.md`、`daily-scan.md`、`.handoff/*-<MMDD>-*.md`。
 - ③本期成品：`docs/<YYMM>/<MMDD>/doc_<MMDD>_publish.txt`、`images/README.md`、`images/cards.toml`、`sources/README.md`、`sources/fact-check.md`、`sources/evidence.md`、`sources/capture-log.md`（存在且有改动的）。
