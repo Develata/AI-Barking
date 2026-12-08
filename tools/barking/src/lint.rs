@@ -10,15 +10,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::card::{self, Kind, issue_key};
+use crate::config::LintRules;
 use crate::cover;
 
-const TITLE_MAX: usize = 20;
-const TOTAL_MAX: usize = 1000;
-const OPENING: &str = "AI 沸点，今日谁吠？";
-const SLOGAN: &str = "AI 吠点：聊 AI 沸点，轻松识破吠点。";
-const TLDR_PREFIX: &str = "省流：";
+pub(crate) const TITLE_MAX: usize = 20;
+pub(crate) const TOTAL_MAX: usize = 1000;
+pub(crate) const OPENING: &str = "AI 沸点，今日谁吠？";
+pub(crate) const SLOGAN: &str = "AI 吠点：聊 AI 沸点，轻松识破吠点。";
+pub(crate) const TLDR_PREFIX: &str = "省流：";
 const SOURCES_PREFIX: &str = "来源：";
-const BANNED: [&str; 5] = [
+pub(crate) const BANNED: [&str; 5] = [
     "值得注意的是",
     "需要指出的是",
     "随着人工智能不断发展",
@@ -45,7 +46,7 @@ const EVENT_FROM: u32 = 2610_1028;
 /// warning for verification footnotes inside a 吠点 (EDITORIAL.md 正文结构,
 /// decided 2026-11-18; trial from 1117).
 const BARK_CAP_FROM: u32 = 2611_1117;
-const BARK_MAX: usize = 3;
+pub(crate) const BARK_MAX: usize = 3;
 /// Words that usually mark a note on our own checking (“截至17日未见回应”)
 /// rather than a 吠点 a reader can use. Only a warning: a specific gap may
 /// still need one of them.
@@ -103,7 +104,7 @@ const BLOCKED_PLATFORMS: [&str; 6] = [
     "x.com",
 ];
 const BLOCKED_PLATFORMS_ZH: [&str; 3] = ["推特", "油管", "脸书"];
-const PLACEHOLDERS: [&str; 6] = ["TODO", "TBD", "待补", "待核", "【图", "[图"];
+pub(crate) const PLACEHOLDERS: [&str; 6] = ["TODO", "TBD", "待补", "待核", "【图", "[图"];
 pub const IMAGE_EXTS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
 /// Characters that mark a number as a quantity or date rather than a version.
 const UNITS: [char; 14] = [
@@ -164,6 +165,22 @@ impl Sink<'_> {
 
 pub fn lint_issue(dir: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
+    // Rules come from the repository's barking.toml; a directory outside any
+    // repository (tests, ad-hoc checks) gets AI-Barking's defaults.
+    let rules = match crate::config::find_root(dir) {
+        Err(_) => LintRules::default(),
+        Ok(root) => match crate::config::for_dir(&root) {
+            Ok(c) => c.lint().clone(),
+            Err(e) => {
+                Sink {
+                    path: &root.join(crate::config::FILE),
+                    out: &mut out,
+                }
+                .error(None, e);
+                return out;
+            }
+        },
+    };
     // Resolve `.` and relative paths so the YYMM/MMDD components are visible;
     // unrecognised paths get the current rules.
     let resolved = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
@@ -239,7 +256,7 @@ pub fn lint_issue(dir: &Path) -> Vec<Finding> {
                         .map(|l| l.chars().filter(|c| !c.is_whitespace()).collect::<String>())
                         .filter(|l| !l.is_empty()),
                 );
-                lint_publish(&mut sink, &raw, fact_check.as_deref(), era, kind);
+                lint_publish(&mut sink, &raw, fact_check.as_deref(), era, kind, &rules);
             }
             Err(e) => sink.error(None, format!("读取失败：{e}")),
         }
@@ -249,7 +266,7 @@ pub fn lint_issue(dir: &Path) -> Vec<Finding> {
     // the ones a fresh clone lacks.
     let offsite = offsite_paths(dir);
     lint_images(&images, era, spec.as_ref(), &offsite, &mut out);
-    if era.style && kind == Kind::Main {
+    if era.style && kind == Kind::Main && rules.cover_ledger {
         lint_cover_ledger(dir, key.unwrap_or(u32::MAX), &images, &mut out);
     }
     lint_cards(&images, &body_lines, era, spec.as_ref(), &offsite, &mut out);
@@ -263,6 +280,7 @@ pub fn lint_issue(dir: &Path) -> Vec<Finding> {
         }
     }
     if new_format
+        && rules.visual_review_record
         && fact_check
             .as_deref()
             .is_some_and(|fc| !fc.contains("视觉复核"))
@@ -293,36 +311,45 @@ pub fn char_count(s: &str) -> usize {
     s.chars().count()
 }
 
-fn lint_publish(sink: &mut Sink, raw: &str, fact_check: Option<&str>, era: Era, kind: Kind) {
+fn lint_publish(
+    sink: &mut Sink,
+    raw: &str,
+    fact_check: Option<&str>,
+    era: Era,
+    kind: Kind,
+    rules: &LintRules,
+) {
     let new_format = era.new_format;
     let text = normalize(raw);
     let lines: Vec<&str> = text.lines().collect();
     let title = lines.first().map_or("", |l| l.trim());
     let (tn, total) = (char_count(title), char_count(&text));
 
-    sink.push(
-        Level::Info,
-        None,
+    let (title_max, total_max) = (rules.title_max, rules.total_max);
+    let summary = if total_max > 0 {
         format!(
-            "标题 {tn}/{TITLE_MAX} 字；全文 {total}/{TOTAL_MAX} 字，余量 {}",
-            TOTAL_MAX as isize - total as isize
-        ),
-    );
+            "标题 {tn}/{title_max} 字；全文 {total}/{total_max} 字，余量 {}",
+            total_max as isize - total as isize
+        )
+    } else {
+        format!("标题 {tn}/{title_max} 字；全文 {total} 字")
+    };
+    sink.push(Level::Info, None, summary);
     if title.is_empty() {
         sink.error(Some(1), "首行应为标题");
-    } else if tn > TITLE_MAX {
-        sink.error(Some(1), format!("标题 {tn} 字，超过上限 {TITLE_MAX}"));
+    } else if tn > title_max {
+        sink.error(Some(1), format!("标题 {tn} 字，超过上限 {title_max}"));
     }
-    if total > TOTAL_MAX {
-        sink.error(None, format!("全文 {total} 字，超过上限 {TOTAL_MAX}"));
+    if total_max > 0 && total > total_max {
+        sink.error(None, format!("全文 {total} 字，超过上限 {total_max}"));
     }
-    if era.style {
+    if era.style && rules.style {
         lint_style(sink, title, &text);
     }
 
-    lint_structure(sink, &lines, new_format, kind);
-    if era.bark_cap {
-        lint_bark_points(sink, &lines);
+    lint_structure(sink, &lines, new_format, kind, rules);
+    if era.bark_cap && rules.bark_points {
+        lint_bark_points(sink, &lines, rules.bark_max);
     }
 
     let fc_compact: Option<String> =
@@ -332,13 +359,17 @@ fn lint_publish(sink: &mut Sink, raw: &str, fact_check: Option<&str>, era: Era, 
         for issue in markup_issues(line) {
             sink.error(n, issue);
         }
-        for w in BANNED.iter().filter(|w| line.contains(*w)) {
+        for w in rules.banned.iter().filter(|w| line.contains(w.as_str())) {
             sink.error(n, format!("禁用套话「{w}」"));
         }
-        for p in PLACEHOLDERS.iter().filter(|p| line.contains(*p)) {
+        for p in rules
+            .placeholders
+            .iter()
+            .filter(|p| line.contains(p.as_str()))
+        {
             sink.error(n, format!("编辑占位符「{p}」"));
         }
-        if era.roundup {
+        if era.roundup && rules.blocked_platforms {
             for name in blocked_platforms(line) {
                 sink.error(n, blocked_msg(&name));
             }
@@ -351,7 +382,7 @@ fn lint_publish(sink: &mut Sink, raw: &str, fact_check: Option<&str>, era: Era, 
         for name in spaced_model_names(line) {
             sink.warn(n, format!("疑似型号名用空格分隔：「{name}」，应改用连字符"));
         }
-        if let Some(fc) = &fc_compact {
+        if let Some(fc) = fc_compact.as_ref().filter(|_| rules.numbers_in_fact_check) {
             for num in key_numbers(line) {
                 if !fc.contains(&num) {
                     sink.warn(
@@ -367,7 +398,13 @@ fn lint_publish(sink: &mut Sink, raw: &str, fact_check: Option<&str>, era: Era, 
 /// Required order: 标题 → 固定开场 → 省流 → … → Slogan（最后一行）.
 /// Old-format issues may end with one extra 来源 line after the Slogan. A
 /// 速览专帖 has no main post, so no 省流 paragraph is required.
-fn lint_structure(sink: &mut Sink, lines: &[&str], new_format: bool, kind: Kind) {
+fn lint_structure(
+    sink: &mut Sink,
+    lines: &[&str],
+    new_format: bool,
+    kind: Kind,
+    rules: &LintRules,
+) {
     let nonempty: Vec<(usize, &str)> = lines
         .iter()
         .enumerate()
@@ -376,24 +413,40 @@ fn lint_structure(sink: &mut Sink, lines: &[&str], new_format: bool, kind: Kind)
         .collect();
     let at = |i: usize| Some(i + 1);
 
+    let (opening, slogan_line, tldr_prefix) = (
+        rules.opening.as_str(),
+        rules.slogan.as_str(),
+        rules.tldr_prefix.as_str(),
+    );
+    // Lines before the first body line: the title, plus the opening if any.
+    let head = if opening.is_empty() { 1 } else { 2 };
     match nonempty.get(1) {
-        Some(&(_, l)) if l == OPENING => {}
-        Some(&(i, _)) => sink.error(at(i), format!("标题后第一行应为固定开场「{OPENING}」")),
+        _ if opening.is_empty() && nonempty.len() > 1 => {}
+        Some(&(_, l)) if l == opening => {}
+        Some(&(i, _)) => sink.error(at(i), format!("标题后第一行应为固定开场「{opening}」")),
         None => sink.error(None, "正文为空"),
     }
 
-    let tldr = nonempty
-        .iter()
-        .position(|(_, l)| l.starts_with(TLDR_PREFIX));
-    let slogan = nonempty.iter().rposition(|(_, l)| *l == SLOGAN);
+    let tldr = (!tldr_prefix.is_empty())
+        .then(|| {
+            nonempty
+                .iter()
+                .position(|(_, l)| l.starts_with(tldr_prefix))
+        })
+        .flatten();
     match tldr {
+        _ if tldr_prefix.is_empty() => {}
         None if kind == Kind::Roundup => {}
-        None => sink.error(None, format!("缺少「{TLDR_PREFIX}」段")),
-        Some(k) if k < 2 => sink.error(at(nonempty[k].0), "省流应在固定开场之后"),
+        None => sink.error(None, format!("缺少「{tldr_prefix}」段")),
+        Some(k) if k < head => sink.error(at(nonempty[k].0), "省流应在固定开场之后"),
         _ => {}
     }
+    if slogan_line.is_empty() {
+        return;
+    }
+    let slogan = nonempty.iter().rposition(|(_, l)| *l == slogan_line);
     match slogan {
-        None => sink.error(None, format!("缺少 Slogan 行「{SLOGAN}」")),
+        None => sink.error(None, format!("缺少 Slogan 行「{slogan_line}」")),
         Some(k) => {
             if tldr.is_some_and(|t| t > k) {
                 sink.error(at(nonempty[k].0), "Slogan 应在省流之后");
@@ -681,7 +734,7 @@ fn lint_style(sink: &mut Sink, title: &str, text: &str) {
 /// Points are read as `bark_sections` reads them, on lines with all
 /// whitespace removed (so “吠点 ：” is a header too): inline after “吠点：”,
 /// then the ①② lines that follow, blank lines skipped.
-fn lint_bark_points(sink: &mut Sink, lines: &[&str]) {
+fn lint_bark_points(sink: &mut Sink, lines: &[&str], bark_max: usize) {
     let compact: Vec<String> = lines
         .iter()
         .map(|l| l.chars().filter(|c| !c.is_whitespace()).collect())
@@ -712,11 +765,11 @@ fn lint_bark_points(sink: &mut Sink, lines: &[&str]) {
             points.push((i, p));
             i += 1;
         }
-        if points.len() > BARK_MAX {
+        if points.len() > bark_max {
             sink.error(
                 Some(head + 1),
                 format!(
-                    "第 {section} 段吠点有 {} 条，每个主帖至多 {BARK_MAX} 条（EDITORIAL.md 正文结构）",
+                    "第 {section} 段吠点有 {} 条，每个主帖至多 {bark_max} 条（EDITORIAL.md 正文结构）",
                     points.len()
                 ),
             );
@@ -1530,6 +1583,7 @@ mod tests {
             &lines,
             new_format,
             kind,
+            &LintRules::default(),
         );
         out.iter().any(|f| f.level == Level::Error)
     }
@@ -1543,6 +1597,7 @@ mod tests {
                 out: &mut out,
             },
             &lines,
+            BARK_MAX,
         );
         out.iter().map(|f| (f.level, f.line)).collect()
     }
@@ -2139,5 +2194,70 @@ mod tests {
             ["配图说明提到的仓库素材 common_images/gone.png 不存在"]
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    fn text_findings(text: &str, rules: &LintRules) -> Vec<(Level, String)> {
+        let mut out = Vec::new();
+        let era = Era {
+            new_format: true,
+            roundup: true,
+            style: true,
+            bark: true,
+            event: true,
+            bark_cap: true,
+            publish: true,
+            wechat: false,
+        };
+        lint_publish(
+            &mut Sink {
+                path: Path::new("t"),
+                out: &mut out,
+            },
+            text,
+            None,
+            era,
+            Kind::Main,
+            rules,
+        );
+        out.into_iter().map(|f| (f.level, f.msg)).collect()
+    }
+
+    #[test]
+    fn rules_from_config_replace_barking_structure() {
+        // A Radar-style text: title, body, no opening, 省流 or slogan.
+        let text = "教育部发布会说了什么\n\n第一条新闻的要点。\n\n第二条新闻的要点。\n";
+        let barking = text_findings(text, &LintRules::default());
+        assert!(
+            barking
+                .iter()
+                .any(|(l, m)| *l == Level::Error && m.contains("固定开场"))
+        );
+        let radar = LintRules {
+            opening: String::new(),
+            slogan: String::new(),
+            tldr_prefix: String::new(),
+            total_max: 0,
+            title_max: 12,
+            banned: vec!["要点".into()],
+            ..LintRules::default()
+        };
+        let found = text_findings(text, &radar);
+        let errors: Vec<&String> = found
+            .iter()
+            .filter(|(l, _)| *l == Level::Error)
+            .map(|(_, m)| m)
+            .collect();
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors.iter().all(|m| m.contains("禁用套话「要点」")));
+        assert!(found.iter().any(|(_, m)| m == "标题 10/12 字；全文 32 字"));
+        let long = LintRules {
+            title_max: 5,
+            ..radar
+        };
+        assert!(
+            text_findings(text, &long)
+                .iter()
+                .any(|(l, m)| *l == Level::Error && m.contains("超过上限 5"))
+        );
     }
 }

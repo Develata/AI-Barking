@@ -44,6 +44,26 @@ dir = "templates"
 OPENLIST_ROOT = "/ai4edu-radar"
 ```
 
+- **`[lint]`**（`barking lint` 的正文规则；只写与 AI-Barking 不同的键，其余沿用 EDITORIAL.md 的值）：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `title_max` | 20 | 标题字数上限（逐字符计，空格标点都算） |
+| `total_max` | 1000 | 全文字数上限；0 为不限 |
+| `opening` | AI-Barking 固定开场 | 标题后第一行；空字符串为不要求 |
+| `slogan` | AI-Barking Slogan | 最后一行；空字符串为不要求 |
+| `tldr_prefix` | `省流：` | 主帖必有以此开头的一段；空字符串为不要求 |
+| `banned` | 5 句套话 | 出现即错误 |
+| `placeholders` | `TODO` 等 6 个 | 编辑占位符，出现即错误 |
+| `style` | true | 标题与文风警告（品牌大小写、通稿词、告诫式套话） |
+| `bark_points` / `bark_max` | true / 3 | 每段“吠点：”至多几条 |
+| `cover_ledger` | true | `images/README.md` 须有 `封面抽签：` 行 |
+| `blocked_platforms` | true | 正文不点名境内无法访问的平台 |
+| `numbers_in_fact_check` | true | 正文数字应在 `sources/fact-check.md` 出现（警告） |
+| `visual_review_record` | true | 事实清单须记“视觉复核”（警告） |
+
+  AI-Barking 按期次日期分段的历史规则（2026-10-02 新格式、1029 起 `images/publish/` 等）仍在代码里，按期号生效；新仓库的期号都晚于这些日期，自然套用现行规则。配图与卡片的要求（哪类帖子要哪些卡）随第 3 阶段的卡种配置抽出。
+
 ## 1. `publish-check`（模块 `publish.rs`，与 `stage` 同一文件）
 
 ```

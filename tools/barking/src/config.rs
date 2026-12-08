@@ -40,6 +40,61 @@ struct FileConfig {
     /// Per-repository defaults for machine keys (lowest layer but one).
     #[serde(default)]
     machine: BTreeMap<String, String>,
+    /// Editorial rules of `barking lint` (never overridden by env or `.env`).
+    #[serde(default)]
+    lint: LintRules,
+}
+
+/// `[lint]`: the publish-text rules. Every field defaults to AI-Barking's
+/// rule (EDITORIAL.md), so a repository only lists what differs. An empty
+/// `opening`, `slogan` or `tldr_prefix` means that line is not required;
+/// `total_max = 0` means no length cap.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(default, deny_unknown_fields)]
+pub struct LintRules {
+    pub title_max: usize,
+    pub total_max: usize,
+    pub opening: String,
+    pub slogan: String,
+    pub tldr_prefix: String,
+    pub banned: Vec<String>,
+    pub placeholders: Vec<String>,
+    /// EDITORIAL.md 标题 / 文风 warnings (brand casing, wire words, hedges).
+    pub style: bool,
+    /// At most `bark_max` points per “吠点：” section.
+    pub bark_points: bool,
+    pub bark_max: usize,
+    /// A `封面抽签：` line in `images/README.md` (`barking cover-draw`).
+    pub cover_ledger: bool,
+    /// Platforms unreachable from mainland China are not named.
+    pub blocked_platforms: bool,
+    /// Numbers in the text should appear in `sources/fact-check.md`.
+    pub numbers_in_fact_check: bool,
+    /// `sources/fact-check.md` records a “视觉复核”.
+    pub visual_review_record: bool,
+}
+
+impl Default for LintRules {
+    fn default() -> Self {
+        use crate::lint as l;
+        let own = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
+        LintRules {
+            title_max: l::TITLE_MAX,
+            total_max: l::TOTAL_MAX,
+            opening: l::OPENING.into(),
+            slogan: l::SLOGAN.into(),
+            tldr_prefix: l::TLDR_PREFIX.into(),
+            banned: own(&l::BANNED),
+            placeholders: own(&l::PLACEHOLDERS),
+            style: true,
+            bark_points: true,
+            bark_max: l::BARK_MAX,
+            cover_ledger: true,
+            blocked_platforms: true,
+            numbers_in_fact_check: true,
+            visual_review_record: true,
+        }
+    }
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -83,6 +138,7 @@ pub struct Config {
     templates: PathBuf,
     machine: BTreeMap<String, String>,
     dotenv: HashMap<String, String>,
+    lint: LintRules,
 }
 
 impl Config {
@@ -114,8 +170,14 @@ impl Config {
             prefix,
             templates,
             machine: file.machine,
+            lint: file.lint,
             dotenv: parse_dotenv(&fs::read_to_string(root.join(".env")).unwrap_or_default()),
         })
+    }
+
+    /// `[lint]` rules (defaults: AI-Barking's).
+    pub fn lint(&self) -> &LintRules {
+        &self.lint
     }
 
     /// Program name, for help text and temporary directories.
@@ -314,6 +376,25 @@ mod tests {
         );
         assert_eq!(c.aliases("OPENLIST_URL"), ["OPENLIST_URL"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lint_rules_default_and_partial_override() {
+        let none = repo("lint-none", None, None);
+        assert_eq!(Config::load(&none).unwrap().lint().title_max, 20);
+        let some = repo(
+            "lint-some",
+            Some("[lint]\nopening = \"\"\ntotal_max = 0\n"),
+            Some("BARKING_LINT_TITLE_MAX=99\n"),
+        );
+        let c = Config::load(&some).unwrap();
+        assert_eq!(c.lint().opening, "");
+        assert_eq!(c.lint().total_max, 0);
+        // Untouched keys keep AI-Barking's values; .env cannot reach rules.
+        assert_eq!(c.lint().title_max, 20);
+        assert_eq!(c.lint().slogan, crate::lint::SLOGAN);
+        let _ = fs::remove_dir_all(&none);
+        let _ = fs::remove_dir_all(&some);
     }
 
     #[test]
