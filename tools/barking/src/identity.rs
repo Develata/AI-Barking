@@ -145,6 +145,33 @@ pub(crate) fn patterns(root: &Path) -> (Vec<String>, Vec<String>) {
     (kept, notes)
 }
 
+/// Phrases that contain a pattern but are ordinary words (a two-character
+/// Chinese display name inside a common word). Read only from the local
+/// `.env` / environment (`BARKING_IDENTITY_ALLOW`, `;`-separated), so the
+/// identity fragment never enters the repository. A phrase equal to a pattern
+/// would switch that pattern off entirely, so it is dropped with a warning.
+pub(crate) fn allowed(root: &Path, patterns: &[String]) -> (Vec<String>, Vec<String>) {
+    let env = offsite::load_env(root);
+    let raw = std::env::var("BARKING_IDENTITY_ALLOW")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| env.get("BARKING_IDENTITY_ALLOW").cloned())
+        .unwrap_or_default();
+    let (bad, ok): (Vec<String>, Vec<String>) =
+        split(&raw).into_iter().partition(|a| patterns.contains(a));
+    let mut notes = Vec::new();
+    if !ok.is_empty() {
+        notes.push(format!("误报豁免短语 {} 个（BARKING_IDENTITY_ALLOW）", ok.len()));
+    }
+    if !bad.is_empty() {
+        notes.push(format!(
+            "warn: {} 个豁免短语与身份模式完全相同，会让该模式失效，已忽略",
+            bad.len()
+        ));
+    }
+    (ok, notes)
+}
+
 pub(crate) fn split(raw: &str) -> Vec<String> {
     raw.split(';')
         .map(|s| s.trim().to_lowercase())

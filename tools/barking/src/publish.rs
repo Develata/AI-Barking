@@ -555,9 +555,18 @@ struct Hit {
     pattern: usize,
 }
 
-fn identity_hits(rel: &str, content: &str, patterns: &[String]) -> Vec<Hit> {
+/// `text` (already lower-case) with every allowed phrase blanked out, so a
+/// pattern inside an allowed word no longer matches there but still matches
+/// anywhere else on the line.
+fn without_allowed(text: String, allow: &[String]) -> String {
+    allow
+        .iter()
+        .fold(text, |t, a| if t.contains(a.as_str()) { t.replace(a.as_str(), "\u{0}") } else { t })
+}
+
+fn identity_hits(rel: &str, content: &str, patterns: &[String], allow: &[String]) -> Vec<Hit> {
     let mut hits = Vec::new();
-    let name = rel.to_lowercase();
+    let name = without_allowed(rel.to_lowercase(), allow);
     if let Some(pattern) = patterns.iter().position(|p| name.contains(p)) {
         hits.push(Hit {
             line: None,
@@ -565,7 +574,7 @@ fn identity_hits(rel: &str, content: &str, patterns: &[String]) -> Vec<Hit> {
         });
     }
     for (i, line) in content.lines().enumerate() {
-        let lower = line.to_lowercase();
+        let lower = without_allowed(line.to_lowercase(), allow);
         if let Some(pattern) = patterns.iter().position(|p| lower.contains(p)) {
             hits.push(Hit {
                 line: Some(i + 1),
@@ -585,6 +594,8 @@ fn step_identity(issue: &Issue) -> Step {
         );
         return Step::pass(notes);
     }
+    let (allow, allow_notes) = crate::identity::allowed(&issue.root, &patterns);
+    notes.extend(allow_notes);
     let rows = match repo::git_status(&issue.root) {
         Ok(r) => r,
         Err(e) => return Step::fail(vec![e]),
@@ -596,7 +607,7 @@ fn step_identity(issue: &Issue) -> Step {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
             Err(e) => return Step::fail(vec![format!("{rel}: {e}")]),
         };
-        for h in identity_hits(rel, &content, &patterns) {
+        for h in identity_hits(rel, &content, &patterns, &allow) {
             hits.push(match h.line {
                 Some(n) => format!("{rel}:{n}（模式 #{}）", h.pattern + 1),
                 None => format!("{rel}（文件名，模式 #{}）", h.pattern + 1),
@@ -1326,6 +1337,7 @@ mod tests {
             "docs/2610/1009/sources/ALICE-profile.txt",
             "ok\nhandle @BOB_99 here\nnothing\n",
             &pats,
+            &[],
         );
         assert_eq!(
             hits,
@@ -1340,8 +1352,25 @@ mod tests {
                 }
             ]
         );
-        assert!(identity_hits("a.txt", "clean", &pats).is_empty());
+        assert!(identity_hits("a.txt", "clean", &pats, &[]).is_empty());
         assert!(crate::identity::split("  ;; ").is_empty());
+    }
+
+    #[test]
+    fn allowed_phrases_only_mask_themselves() {
+        // Placeholder fragment: a two-character pattern inside a common word.
+        let pats = vec!["甲乙".to_string()];
+        let allow = vec!["甲乙丙".to_string()];
+        assert!(identity_hits("a.txt", "只是甲乙丙的事", &pats, &allow).is_empty());
+        let hits = identity_hits("a.txt", "甲乙丙\n署名 甲乙 与 甲乙丙", &pats, &allow);
+        assert_eq!(
+            hits,
+            [Hit {
+                line: Some(2),
+                pattern: 0
+            }]
+        );
+        assert_eq!(identity_hits("a.txt", "甲乙丙", &pats, &[]).len(), 1);
     }
 
     #[test]
