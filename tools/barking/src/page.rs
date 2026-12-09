@@ -35,17 +35,25 @@ const PROBE: &str = r#"(() => {
     while (e !== root && e.parentElement && isInline(cs(e).display)) e = e.parentElement;
     return e;
   };
-  // Visually hidden text (the "sr-only" pattern: a 1 px box that clips its
-  // overflow, `clip: rect(0 0 0 0)`, `clip-path: inset(50%)`) has boxes but
-  // no pixels; it must not become words.
+  // Visually hidden text has boxes but no pixels and must not become words:
+  // an element or any ancestor fully transparent (opacity does not
+  // inherit, so each ancestor is checked), or clipped away (the "sr-only"
+  // pattern: a 1 px box that clips its overflow, `clip: rect(0 0 0 0)`,
+  // `clip-path: inset(50%)`).
   const hiddenMemo = new Map();
   const clippedAway = el => {
-    if (!el || el === root) return false;
+    if (!el) return false;
     let v = hiddenMemo.get(el);
     if (v !== undefined) return v;
     const st = cs(el);
+    if (el === root || el === document.documentElement) {
+      v = parseFloat(st.opacity) === 0;
+      hiddenMemo.set(el, v);
+      return v;
+    }
     const r = el.getBoundingClientRect();
-    v = (st.clip && st.clip !== 'auto') ||
+    v = parseFloat(st.opacity) === 0 ||
+      (st.clip && st.clip !== 'auto') ||
       (st.clipPath && /inset\(\s*50%/.test(st.clipPath)) ||
       (st.overflow !== 'visible' && (r.width <= 1 || r.height <= 1)) ||
       clippedAway(el.parentElement);
@@ -111,7 +119,8 @@ const PROBE: &str = r#"(() => {
     if (r.width * r.height < 1024 || cs(m).visibility !== 'visible' || clippedAway(m)) continue;
     cand.add(atomOf(m));
   }
-  const list = Array.from(cand).filter(e => e !== root && e !== document.documentElement);
+  // The root itself is a block only for text it owns directly.
+  const list = Array.from(cand).filter(e => e !== document.documentElement && (e !== root || ownerIdx.has(root)));
   list.sort((a, b) => a === b ? 0 : (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   const blocks = [];
   for (const e of list) {
@@ -121,10 +130,13 @@ const PROBE: &str = r#"(() => {
     const tight = oi !== undefined && !ATOM.has(e.tagName.toUpperCase()) && ownerBox[oi];
     const r = tight ? { left: tight[0], top: tight[1], right: tight[2], bottom: tight[3], width: tight[2] - tight[0], height: tight[3] - tight[1] } : er;
     if (!visible(r) || r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) continue;
-    let text = e.innerText !== undefined ? e.innerText : (e.textContent || '');
-    text = text.replace(/\s+/g, ' ').trim();
-    if (!text) text = e.getAttribute('alt') || e.getAttribute('aria-label') || '';
-    blocks.push([e.tagName.toLowerCase(), r.left, r.top, r.right, r.bottom, text.slice(0, 120)]);
+    // Its words: its own, or for a table / figure / pre everything inside.
+    // The label is only a fallback for blocks without words (images).
+    const atom = ATOM.has(e.tagName.toUpperCase());
+    const mine = [];
+    owners.forEach((o, i) => { if (o === e || (atom && e.contains(o))) mine.push(i); });
+    const label = (e.getAttribute('alt') || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    blocks.push([e.tagName.toLowerCase(), r.left, r.top, r.right, r.bottom, label.slice(0, 120), mine]);
   }
   // Fixed and sticky elements float over whatever lies under them; a crop
   // that overlaps one is reported.
@@ -341,10 +353,38 @@ fn convert(
         .iter()
         .enumerate()
     {
-        let (Some(tag), Some(r), Some(text)) = (b[0].as_str(), rect_of(b), b[5].as_str()) else {
+        let (Some(tag), Some(r), Some(label), Some(mine)) =
+            (b[0].as_str(), rect_of(b), b[5].as_str(), b[6].as_array())
+        else {
             return Err("探针的块记录格式不对".into());
         };
         if let Some(([x0, y0, x1, y1], clipped)) = to_px(r, scale, size) {
+            // Searchable text: the block's own words that are in the image,
+            // in full (`blocks --find` must find what the crop will show).
+            let mine: std::collections::HashSet<u32> = mine
+                .iter()
+                .filter_map(|v| v.as_u64())
+                .map(|v| v as u32)
+                .collect();
+            let own: Vec<Word> = words
+                .iter()
+                .filter(|w| mine.contains(&w.line.0))
+                .cloned()
+                .collect();
+            let mut text = String::new();
+            for (_, _, t) in lines(&own) {
+                let wide_seam = text.chars().last().is_some_and(crate::textlayer::wide)
+                    && t.chars().next().is_some_and(crate::textlayer::wide);
+                if !text.is_empty() && !wide_seam {
+                    text.push(' ');
+                }
+                text.push_str(&t);
+            }
+            let text = if text.is_empty() {
+                label.to_string()
+            } else {
+                text
+            };
             blocks.push(Block {
                 id: i as u32 + 1,
                 x0,
@@ -568,7 +608,8 @@ mod tests {
         let probe = json!({
             "vw": 50.0, "vh": 50.0, "sy": 0.0, "sh": 300.0,
             "words": [["a", 1.0, 1.0, 5.0, 5.0, 0], ["cut", 1.0, 48.0, 9.0, 55.0, 0]],
-            "blocks": [["p", 0.0, -100.0, 50.0, -10.0, "gone"], ["p", 0.0, 0.0, 50.0, 60.0, "a cut"]],
+            "blocks": [["p", 0.0, -100.0, 50.0, -10.0, "", [1]], ["p", 0.0, 0.0, 50.0, 60.0, "", [0]],
+                       ["img", 0.0, 20.0, 50.0, 40.0, "logo", []]],
         });
         let o = Opts {
             url: "https://example.com/",
@@ -581,9 +622,13 @@ mod tests {
         let c = convert(&probe, vec![], (100, 100), &o, vec![]).unwrap();
         assert_eq!(c.words.len(), 1);
         assert_eq!((c.words[0].left, c.words[0].bottom), (2, 10));
-        assert_eq!(c.blocks.len(), 1);
+        assert_eq!(c.blocks.len(), 2);
         assert_eq!(c.blocks[0].id, 1);
         assert!(c.blocks[0].clipped);
+        // Text is the block's own words in the image (not "cut"), in full;
+        // a block without words falls back to its label.
+        assert_eq!(c.blocks[0].text, "a");
+        assert_eq!((c.blocks[1].id, c.blocks[1].text.as_str()), (2, "logo"));
         assert_eq!(parse_blocks_tsv(&blocks_tsv(&c.blocks)).unwrap(), c.blocks);
     }
 }

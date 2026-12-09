@@ -98,7 +98,7 @@
    - 第一轮反向核验：`barking review docs/<YYMM>/<MMDD> --reverse --reviewer <异家族> --executor <本家族> [--run]`。`--run` 必须声明主执行方家族（`--executor` 或环境变量 `BARKING_EXECUTOR`），与复核方同家族时工具拒绝运行。
 5. **封面与卡片**（可与第 4 步并行）：
    - 封面：`barking cover-draw docs/<YYMM>/<MMDD>` → 写 A/B 提示词 → 等读者稿检查与第一轮反向核验回来、标题冻结（见 `EDITORIAL.md`“封面”的时机一条）→ 生图 A/B 候选 → 逐字与前 3 期对比验收 → 复制至 `images/publish/00-cover.png`（速览专帖跳过生图，由 `barking card` 渲模板封面）。
-   - 后补截图（2026-12-09 起）：标题与正文冻结后，主执行方把要配的图写成 `sources/shot-list.md`（每行：输出名、URL、`--find` 用的摘句、备注），派一个廉价子代理（Haiku）逐行 `barking shot page` → `blocks --find` → `block`，交回一张 `barking sheet` 联系表，主执行方读联系表验收。按摘句找不到块说明页面已改：当作核验信号回存档对照、记入 `sources/fact-check.md`，不拿邻近段落凑图；`fetch` 存档仍是证据本身。批注底图也用 `block` 直接出成 `images/<名>-raw.png`，带文字层，`barking card` 定位引文时不再 OCR。
+   - 后补截图（2026-12-09 起）：标题与正文冻结后，主执行方把要配的图写成 `sources/shot-list.md`（每行：输出名、URL、`--find` 用的摘句、备注），派一个廉价子代理（Haiku）逐行 `barking shot page` → `blocks --find` → `block`，交回一张 `barking sheet` 联系表，主执行方读联系表验收。按摘句找不到块时先换 `--skip` / `--height` 重截（`blocks` 只查当前这一屏），仍找不到再对照存档：存档有而现页没有，说明页面已改，当作核验信号记入 `sources/fact-check.md`；不拿邻近段落凑图；`fetch` 存档仍是证据本身。批注底图也用 `block` 直接出成 `images/<名>-raw.png`，带文字层，`barking card` 定位引文时不再 OCR。
    - 卡片：填 `images/cards.toml` → `barking card docs/<YYMM>/<MMDD>` → 打开成图逐张自查。
 6. **二轮复核**：卡片渲染且一轮 BLOCKER 改完后，跑 `barking review docs/<YYMM>/<MMDD> --visual --reviewer <异家族> --executor <本家族> [--run]`，并视改动情况补一轮 `--reverse` 短审（可与视觉复核同时跑）；结论记入 `sources/fact-check.md`。再往后的轮次按 `EDITORIAL.md` 核验流程第 5 步的“收敛”一条：只为事实性 BLOCKER 开，反向累计最多四轮、视觉最多两轮，到上限的争议写进交付回报，不再循环。
 7. **机械校验**：`barking lint docs/<YYMM>/<MMDD>`，必须 `0 个错误`。

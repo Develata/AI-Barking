@@ -990,12 +990,21 @@ enum LayerId {
     Ocr,
 }
 
+/// The hash of the text layer a render of `a` would use now, if any.
+fn layer_in_use(spec: &Spec, a: &Annot, images: &Path) -> Option<String> {
+    let raw = spec.raw_path(a, images)?;
+    match crate::textlayer::for_raw(&raw) {
+        Ok(Ok(l)) => Some(l.file_hash),
+        _ => None,
+    }
+}
+
 fn layer_id(spec: &Spec, a: &Annot, images: &Path) -> LayerId {
     let Some(raw) = spec.raw_path(a, images) else {
         return LayerId::Ocr;
     };
     match crate::textlayer::for_raw(&raw) {
-        Ok(Ok(l)) => LayerId::Use(format!("text-layer {}", l.file_hash)),
+        Ok(Ok(l)) => LayerId::Use(l.file_hash),
         Ok(Err(crate::textlayer::Unused::Stale)) => {
             println!(
                 "（{} 的文字层与图片像素不符（图换过？），改用 OCR）",
@@ -1270,23 +1279,31 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
                     .iter()
                     .any(|n| n.quote.is_some() || n.rects.is_some()) =>
             {
-                match layer_id(&spec, a, &images) {
-                    LayerId::Use(id) => Some(id),
+                let layer = layer_id(&spec, a, &images);
+                let ocr = ocr_ids
+                    .entry(a.lang.as_str())
+                    .or_insert_with(|| {
+                        let id = ocr_identity(&a.lang);
+                        if id.is_none() {
+                            println!(
+                                "（认不出 Tesseract 或语言包 {}，用它的批注图不记缓存、每次重渲）",
+                                a.lang
+                            );
+                        }
+                        id
+                    })
+                    .clone();
+                match layer {
+                    // A quote the layer lacks (an image-only part of the
+                    // crop) falls back to OCR, so its identity counts too;
+                    // without Tesseract the layer alone decides.
+                    LayerId::Use(h) => Some(match ocr {
+                        Some(o) => format!("text-layer {h}; {o}"),
+                        None => format!("text-layer {h}"),
+                    }),
                     // Rendering reports it; never cached meanwhile.
                     LayerId::Broken => None,
-                    LayerId::Ocr => ocr_ids
-                        .entry(a.lang.as_str())
-                        .or_insert_with(|| {
-                            let id = ocr_identity(&a.lang);
-                            if id.is_none() {
-                                println!(
-                                    "（认不出 Tesseract 或语言包 {}，用它的批注图不记缓存、每次重渲）",
-                                    a.lang
-                                );
-                            }
-                            id
-                        })
-                        .clone(),
+                    LayerId::Ocr => ocr,
                 }
             }
             _ => Some(String::new()),
@@ -1338,9 +1355,21 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
     let mut failed = Vec::new();
     let mut rendered = 0;
     for (out, job, fp) in todo {
+        let planned = match job {
+            Job::Annot(a) => layer_in_use(&spec, a, &images),
+            _ => None,
+        };
         let result = render_one(&mut cache, cache_file.as_deref(), &out, fp, || {
             let (html, size) = job_html(&spec, job, &images, &work, avatar.as_deref())?;
-            render(&chrome, &work, &html, size, &images.join(&out))
+            render(&chrome, &work, &html, size, &images.join(&out))?;
+            // The fingerprint names the layer seen when planning; one that
+            // changed meanwhile must not be cached under it.
+            if let Job::Annot(a) = job
+                && layer_in_use(&spec, a, &images) != planned
+            {
+                return Err("渲染期间底图的文字层变了：这张不记缓存，重跑一次".into());
+            }
+            Ok(())
         });
         match result {
             Ok(()) => rendered += 1,
@@ -2073,23 +2102,18 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
     }
     let raw = spec.raw_path(a, images).ok_or("out 须为 .png 文件名")?;
     let (w, h) = png_size(&raw)?;
-    // OCR runs at most once per image, on first need; a text layer that
-    // matches the image replaces it.
+    // A text layer that matches the image is searched first; OCR runs at
+    // most once per image, only for a quote the layer does not have (a crop
+    // that is partly a bitmap: a chart, a table image).
+    let layer: Option<Vec<Word>> = if a.note.iter().any(|n| n.quote.is_some()) {
+        crate::textlayer::for_raw(&raw)?.ok().map(|l| l.words)
+    } else {
+        None
+    };
     let mut ocr: Option<Vec<Word>> = None;
-    let mut from_layer = false;
-    if a.note.iter().any(|n| n.quote.is_some())
-        && let Ok(layer) = crate::textlayer::for_raw(&raw)?
-    {
-        ocr = Some(layer.words);
-        from_layer = true;
-    }
     let said = |e: String| {
-        if from_layer {
-            e.replace("OCR 结果", "文字层")
-                .replace("OCR 词", "文字层的词")
-        } else {
-            e
-        }
+        e.replace("OCR 结果", "文字层")
+            .replace("OCR 词", "文字层的词")
     };
 
     // Pass 1: highlight and underline boxes per note, in raw-image pixels.
@@ -2105,27 +2129,48 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
                 r.iter().map(|&[x, y, w, h]| Rect { x, y, w, h }).collect(),
                 None,
             ),
-            (None, Some(q)) => match locate(ocr_words(&raw, w, &a.lang, work, &mut ocr)?, q) {
-                Ok(found) => (
-                    found.lines.into_iter().map(|(r, _)| r).collect(),
-                    Some(found.words),
-                ),
-                Err(e) => {
-                    errs.push(format!("第 {c} 条 quote：{}", said(e)));
-                    continue;
+            (None, Some(q)) => {
+                // One source per note, so quote and underline indices agree.
+                let in_layer = layer.as_deref().map(|l| locate(l, q));
+                let found = match in_layer {
+                    Some(Ok(f)) => Ok((f, true)),
+                    // Not in the layer: OCR may still find it in a bitmap
+                    // part; if OCR cannot, the layer's reason is the one shown.
+                    Some(Err(le)) => match ocr_words(&raw, w, &a.lang, work, &mut ocr) {
+                        Ok(ws) => locate(ws, q).map(|f| (f, false)).map_err(|_| said(le)),
+                        Err(_) => Err(said(le)),
+                    },
+                    None => {
+                        locate(ocr_words(&raw, w, &a.lang, work, &mut ocr)?, q).map(|f| (f, false))
+                    }
+                };
+                match found {
+                    Ok((found, from_layer)) => (
+                        found.lines.into_iter().map(|(r, _)| r).collect(),
+                        Some((found.words, from_layer)),
+                    ),
+                    Err(e) => {
+                        errs.push(format!("第 {c} 条 quote：{e}"));
+                        continue;
+                    }
                 }
-            },
+            }
             // Gloss-only: nothing to highlight, no marker.
             (None, None) => (Vec::new(), None),
         };
         hls.push(rects);
-        if let (Some(u), Some(quote_words)) = (&note.underline, quote_words) {
-            match locate(ocr_words(&raw, w, &a.lang, work, &mut ocr)?, u) {
+        if let (Some(u), Some((quote_words, from_layer))) = (&note.underline, quote_words) {
+            let words = match (from_layer, layer.as_deref()) {
+                (true, Some(l)) => l,
+                _ => ocr_words(&raw, w, &a.lang, work, &mut ocr)?,
+            };
+            match locate(words, u) {
                 Ok(found) if found.words.iter().all(|i| quote_words.contains(i)) => {
                     uls.extend(found.lines);
                 }
                 Ok(_) => errs.push(format!("第 {c} 条 underline「{u}」不在本条 quote 范围内")),
-                Err(e) => errs.push(format!("第 {c} 条 underline：{}", said(e))),
+                Err(e) if from_layer => errs.push(format!("第 {c} 条 underline：{}", said(e))),
+                Err(e) => errs.push(format!("第 {c} 条 underline：{e}")),
             }
         }
     }
@@ -4718,6 +4763,15 @@ gloss = "g"
                 && html.contains(r#"class="ul" style="left:88px; top:31px; width:44px""#),
             "{html}"
         );
+        // A quote the layer lacks goes to OCR (none here): the layer's reason
+        // is reported.
+        let mut spec2: Spec = toml::from_str(
+            "date = \"12月9日\"\n[[annot]]\nout = \"01-x.png\"\ntitle = \"t\"\nsource = \"s\"\nlang = \"no-such-tesseract-language\"\n[[annot.note]]\nquote = \"机器学习\"\ngloss = \"g\"\n"
+        )
+        .unwrap();
+        spec2.publish = spec.publish;
+        let e = annot_html(&spec2, &spec2.annot[0], &images, &work).unwrap_err();
+        assert!(e.contains("文字层") || e.contains("找不到"), "{e}");
         // Other pixels: the layer is stale, so OCR is needed and fails here.
         write_raw(10);
         assert!(matches!(layer_id(&spec, a, &images), LayerId::Ocr));

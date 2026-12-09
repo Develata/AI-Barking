@@ -35,6 +35,8 @@ const MAX_MESSAGE: usize = 768 << 20;
 struct Ws {
     reader: BufReader<TcpStream>,
     writer: TcpStream,
+    /// No read or write may run past this, however slowly bytes trickle in.
+    deadline: Instant,
 }
 
 fn timeout_kind(e: &io::Error) -> bool {
@@ -63,13 +65,15 @@ impl Ws {
         let mut ws = Ws {
             reader: BufReader::new(stream),
             writer,
+            deadline: until,
         };
-        // The key only has to be 16 bytes in base64; nothing here is secret.
+        // A fresh 16-byte nonce per connection, as RFC 6455 asks.
+        let nonce: Vec<u8> = (0..4).flat_map(|_| random4()).collect();
         let req = format!(
-            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            base64_encode(&nonce)
         );
-        ws.writer
-            .write_all(req.as_bytes())
+        ws.write(req.as_bytes())
             .map_err(|e| format!("WebSocket 握手：{e}"))?;
         let mut head = Vec::new();
         while !head.ends_with(b"\r\n\r\n") {
@@ -111,13 +115,28 @@ impl Ws {
             f.push(0x80 | 127);
             f.extend_from_slice(&(n as u64).to_be_bytes());
         }
-        // Clients must mask; the key need not be unpredictable here.
-        let key = mask_key();
+        let key = random4();
         f.extend_from_slice(&key);
         f.extend(payload.iter().enumerate().map(|(i, b)| b ^ key[i % 4]));
-        self.writer
-            .write_all(&f)
+        self.write(&f)
             .map_err(|e| format!("向 Chrome 发送失败：{e}"))
+    }
+
+    /// `write_all` with the deadline re-applied before every write call.
+    fn write(&mut self, mut buf: &[u8]) -> Result<(), String> {
+        while !buf.is_empty() {
+            self.writer
+                .set_write_timeout(Some(remaining(self.deadline)?))
+                .map_err(|e| e.to_string())?;
+            match self.writer.write(buf) {
+                Ok(0) => return Err("连接已断开".into()),
+                Ok(n) => buf = &buf[n..],
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if timeout_kind(&e) => return Err("等待 Chrome 超时".into()),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Ok(())
     }
 
     fn send_text(&mut self, text: &str) -> Result<(), String> {
@@ -128,13 +147,15 @@ impl Ws {
     /// first byte of a message arrives; once a message has begun, the whole of
     /// it must arrive before `hard_until`.
     fn recv(&mut self, wait_until: Instant, hard_until: Instant) -> Result<Option<String>, String> {
+        let hard_until = hard_until.min(self.deadline);
         let mut msg: Vec<u8> = Vec::new();
+        // A data message split into frames: text, then continuations.
+        let mut in_message = false;
         let mut started = false;
         loop {
             let mut h = [0u8; 2];
             if started {
-                self.set_timeout(hard_until)?;
-                self.read(&mut h)?;
+                self.read(&mut h, hard_until)?;
             } else {
                 // Waiting for a message to begin is allowed to time out.
                 if self
@@ -158,8 +179,7 @@ impl Ws {
                     Err(e) => return Err(format!("读取 Chrome 消息失败：{e}")),
                 }
                 started = true;
-                self.set_timeout(hard_until)?;
-                self.read(&mut h[1..])?;
+                self.read(&mut h[1..], hard_until)?;
             }
             let fin = h[0] & 0x80 != 0;
             let opcode = h[0] & 0x0F;
@@ -169,12 +189,12 @@ impl Ws {
             let len = match h[1] & 0x7F {
                 126 => {
                     let mut b = [0u8; 2];
-                    self.read(&mut b)?;
+                    self.read(&mut b, hard_until)?;
                     u64::from(u16::from_be_bytes(b))
                 }
                 127 => {
                     let mut b = [0u8; 8];
-                    self.read(&mut b)?;
+                    self.read(&mut b, hard_until)?;
                     u64::from_be_bytes(b)
                 }
                 n => u64::from(n),
@@ -183,10 +203,17 @@ impl Ws {
                 .ok()
                 .filter(|&n| n <= MAX_MESSAGE)
                 .ok_or("Chrome 的消息过大")?;
+            if opcode >= 0x8 && (!fin || len > 125) {
+                return Err("Chrome 发来分片或过长的控制帧（协议错误）".into());
+            }
             let mut payload = vec![0u8; len];
-            self.read(&mut payload)?;
+            self.read(&mut payload, hard_until)?;
             match opcode {
                 0x0 | 0x1 => {
+                    if (opcode == 0x1) == in_message {
+                        return Err("Chrome 的消息分片顺序不对（协议错误）".into());
+                    }
+                    in_message = !fin;
                     if msg.len() + payload.len() > MAX_MESSAGE {
                         return Err("Chrome 的消息过大".into());
                     }
@@ -205,23 +232,53 @@ impl Ws {
         }
     }
 
-    fn read(&mut self, buf: &mut [u8]) -> Result<(), String> {
-        self.reader.read_exact(buf).map_err(|e| {
-            if timeout_kind(&e) {
-                "等待 Chrome 超时".to_string()
-            } else {
-                format!("读取 Chrome 消息失败：{e}")
+    /// `read_exact` with the deadline re-applied before every read call, so
+    /// a slow trickle of bytes cannot stretch it.
+    fn read(&mut self, buf: &mut [u8], until: Instant) -> Result<(), String> {
+        let mut filled = 0;
+        while filled < buf.len() {
+            self.set_timeout(until)?;
+            match self.reader.read(&mut buf[filled..]) {
+                Ok(0) => return Err("Chrome 断开了调试连接".into()),
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if timeout_kind(&e) => return Err("等待 Chrome 超时".into()),
+                Err(e) => return Err(format!("读取 Chrome 消息失败：{e}")),
             }
-        })
+        }
+        Ok(())
     }
 }
 
-fn mask_key() -> [u8; 4] {
-    let n = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0x5A5A_5A5A);
-    n.to_le_bytes()
+/// Four bytes from the standard library's per-process random hash keys (no
+/// dependency): unpredictable enough for WebSocket masks and nonces.
+fn random4() -> [u8; 4] {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos()),
+    );
+    (h.finish() as u32).to_le_bytes()
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for k in 0..4 {
+            if k <= c.len() {
+                out.push(char::from(A[(n >> (18 - 6 * k)) as usize & 63]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -303,6 +360,12 @@ pub(crate) fn launch(
 ) -> Result<Page, String> {
     let _ = fs::remove_dir_all(profile);
     fs::create_dir_all(profile).map_err(|e| format!("{}: {e}", profile.display()))?;
+    // From here on every early return removes the profile (and, once it is
+    // spawned, kills Chrome).
+    let mut guard = Guard {
+        child: None,
+        profile: Some(profile.to_path_buf()),
+    };
     let log_file = fs::File::create(log).map_err(|e| format!("{}: {e}", log.display()))?;
     let mut args = vec![
         "--headless=new".to_string(),
@@ -315,21 +378,17 @@ pub(crate) fn launch(
     ];
     args.extend(extra.iter().cloned());
     args.push("about:blank".to_string());
-    let child = Command::new(chrome)
-        .args(&args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::from(log_file))
-        .spawn()
-        .map_err(|e| format!("无法运行 {}: {e}", chrome.display()))?;
-
-    // From here on `page` owns the child and the profile, so every early
-    // return below kills Chrome and removes the profile.
+    guard.child = Some(
+        Command::new(chrome)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::from(log_file))
+            .spawn()
+            .map_err(|e| format!("无法运行 {}: {e}", chrome.display()))?,
+    );
     let port_file = profile.join("DevToolsActivePort");
-    let mut guard = Guard {
-        child: Some(child),
-        profile: Some(profile.to_path_buf()),
-    };
+    let start_by = deadline.min(Instant::now() + Duration::from_secs(60));
     let (port, path) = loop {
         if let Ok(text) = fs::read_to_string(&port_file) {
             let mut rows = text.lines();
@@ -349,7 +408,7 @@ pub(crate) fn launch(
                 tail(log)
             ));
         }
-        if Instant::now() >= deadline.min(Instant::now() + Duration::from_secs(60)) {
+        if Instant::now() >= start_by {
             return Err(format!("Chrome 没有打开调试端口（日志 {}）", log.display()));
         }
         thread::sleep(Duration::from_millis(100));
@@ -538,6 +597,11 @@ mod tests {
         assert_eq!(base64_decode("+/8=").unwrap(), [0xFB, 0xFF]);
         assert!(base64_decode("Zm9").is_err());
         assert!(base64_decode("Zm9*").is_err());
+        for v in [&b""[..], b"f", b"fo", b"foo", b"foobar", &[0xFB, 0xFF]] {
+            assert_eq!(base64_decode(&base64_encode(v)).unwrap(), v);
+        }
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_ne!(random4(), random4());
     }
 
     /// A fake server: answers the handshake, then sends a fragmented text

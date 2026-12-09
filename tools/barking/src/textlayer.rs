@@ -195,7 +195,13 @@ pub(crate) fn write(
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let tmp = path.with_extension(format!("tsv.writing-{}", std::process::id()));
+    fs::write(&tmp, text)
+        .and_then(|()| fs::rename(&tmp, &path))
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("{}: {e}", path.display())
+        })?;
     Ok(Some(path))
 }
 
@@ -249,11 +255,17 @@ pub(crate) fn for_raw(raw: &Path) -> Result<Result<Layer, Unused>, String> {
         .and_then(|r| {
             let f: Vec<&str> = r.split('\t').collect();
             match f.as_slice() {
-                ["pixels", w, h, d] if d.len() == 64 => Some((
-                    w.parse::<u32>().ok()?,
-                    h.parse::<u32>().ok()?,
-                    d.to_string(),
-                )),
+                ["pixels", w, h, d]
+                    if d.len() == 64
+                        && d.bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+                {
+                    Some((
+                        w.parse::<u32>().ok()?,
+                        h.parse::<u32>().ok()?,
+                        d.to_string(),
+                    ))
+                }
                 _ => None,
             }
         })
@@ -268,6 +280,10 @@ pub(crate) fn for_raw(raw: &Path) -> Result<Result<Layer, Unused>, String> {
     }
     let body: Vec<&str> = rows.collect();
     let words = parse_rows(&body.join("\n")).map_err(|e| format!("{}: 正文{e}", path.display()))?;
+    // `write` never makes an empty layer; one is a truncated file.
+    if words.is_empty() {
+        return Err(format!("{} 没有词（文件不完整？）", path.display()));
+    }
     if pixel_digest(raw)? != bound {
         return Ok(Err(Unused::Stale));
     }
@@ -388,6 +404,22 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "# barking text layer 1\nnonsense\n").unwrap();
         assert!(for_raw(&raw).is_err());
+        // A malformed digest is broken, not stale; a layer cut after its
+        // header is broken, not an empty valid layer.
+        let (w, h, dg) = pixel_digest(&raw).unwrap();
+        let bad = "z".repeat(64);
+        fs::write(
+            &path,
+            format!("{HEADER}\npixels\t{w}\t{h}\t{bad}\nsource\tt\n0\t0\t1\t1\t0\t0\t0\ta\n"),
+        )
+        .unwrap();
+        assert!(for_raw(&raw).err().unwrap().contains("第 2 行"));
+        fs::write(
+            &path,
+            format!("{HEADER}\npixels\t{w}\t{h}\t{dg}\nsource\tt\n"),
+        )
+        .unwrap();
+        assert!(for_raw(&raw).err().unwrap().contains("没有词"));
         let _ = fs::remove_dir_all(&d);
     }
 

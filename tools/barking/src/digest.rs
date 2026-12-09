@@ -163,15 +163,19 @@ fn read_log(text: &str) -> Result<Vec<(String, Fetched)>, String> {
         .collect())
 }
 
+/// One character lowercased to one character (the first of its lowercase
+/// form), so positions in the lowered text are positions in the original.
+/// Text and query go through the same function.
+fn lower(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
 /// The window of `line` around the first case-insensitive occurrence of any
 /// of `alts`, or `None`. Lowercasing is done per character (first char of
 /// its lowercase form), so indices match the original line.
 fn hit(line: &str, alts: &[Vec<char>], width: usize) -> Option<String> {
     let orig: Vec<char> = line.chars().collect();
-    let low: Vec<char> = orig
-        .iter()
-        .map(|c| c.to_lowercase().next().unwrap_or(*c))
-        .collect();
+    let low: Vec<char> = orig.iter().copied().map(lower).collect();
     let at = alts.iter().filter(|a| !a.is_empty()).find_map(|a| {
         low.windows(a.len())
             .position(|w| w == a.as_slice())
@@ -203,7 +207,7 @@ fn hit(line: &str, alts: &[Vec<char>], width: usize) -> Option<String> {
 fn hits(text: &str, alts: &[String], width: usize) -> (Vec<(usize, String)>, usize) {
     let alts: Vec<Vec<char>> = alts
         .iter()
-        .map(|a| a.chars().flat_map(char::to_lowercase).collect())
+        .map(|a| a.chars().map(lower).collect())
         .collect();
     let mut shown = Vec::new();
     let mut total = 0;
@@ -282,11 +286,24 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
             cell(&f.url)
         ));
     }
+    // Every text is read here, once: one that cannot be read is an error,
+    // never a silent "no hit".
+    let mut texts: Vec<(PathBuf, String)> = Vec::new();
+    let mut lists: Vec<&PathBuf> = Vec::new();
+    for p in &txts {
+        let bytes = fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if is_fetch_list(&text) {
+            lists.push(p);
+        } else {
+            texts.push((p.clone(), text));
+        }
+    }
     let logged: Vec<&str> = log.iter().filter_map(|(_, f)| f.txt.as_deref()).collect();
     let extra: Vec<&PathBuf> = txts
         .iter()
         .filter(|p| !logged.iter().any(|t| issue.root.join(t) == **p))
-        .filter(|p| !fs::read_to_string(p).is_ok_and(|t| is_fetch_list(&t)))
+        .filter(|p| !lists.contains(p))
         .collect();
     if !extra.is_empty() {
         md.push_str("\n抓取日志以外的文本：");
@@ -303,17 +320,11 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
     }
     if !o.terms.is_empty() {
         md.push_str("\n## 命中\n");
-        let texts: Vec<(String, String)> = txts
+        let texts: Vec<(String, &String)> = texts
             .iter()
-            .filter_map(|p| {
-                let t = fs::read(p).ok()?;
-                if is_fetch_list(&String::from_utf8_lossy(&t)) {
-                    return None;
-                }
-                Some((
-                    p.file_name()?.to_str()?.to_string(),
-                    String::from_utf8_lossy(&t).into_owned(),
-                ))
+            .map(|(p, t)| {
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                (name.unwrap_or_default(), t)
             })
             .collect();
         for alts in &o.terms {
@@ -352,23 +363,10 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
-/// A `barking fetch` list (`name<TAB>url` lines), not an archive.
+/// A `barking fetch` list (`name<TAB>url` lines, as `fetch` itself parses
+/// them), not an archive: its raw URLs must not be quoted as page text.
 fn is_fetch_list(text: &str) -> bool {
-    let mut rows = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .peekable();
-    rows.peek().is_some()
-        && rows.all(|l| {
-            l.split_once('\t').is_some_and(|(n, u)| {
-                let u = u.trim();
-                !n.trim().is_empty()
-                    && !n.contains(' ')
-                    && (u.starts_with("http://") || u.starts_with("https://"))
-                    && !u.contains(' ')
-            })
-        })
+    crate::archive::is_manifest(text)
 }
 
 fn repo_rel(issue: &Issue, p: &Path) -> String {
@@ -453,6 +451,8 @@ mod tests {
         let (shown, total) = hits("a\nb\na\na\na", &s(&["a"]), 3);
         assert_eq!((shown.len(), total), (3, 4));
         assert_eq!(hits("abc", &s(&["x"]), 3).1, 0);
+        // A verbatim copy always matches, even where lowercase is two chars.
+        assert_eq!(hits("İstanbul da", &s(&["İstanbul"]), 3).1, 1);
         let (shown, _) = hits("   Vidu      S3 model", &s(&["s3"]), 30);
         assert_eq!(shown, vec![(1, "Vidu S3 model".to_string())]);
     }
@@ -464,5 +464,7 @@ mod tests {
         ));
         assert!(!is_fetch_list("x\thttps://e.com/a\nSome prose here.\n"));
         assert!(!is_fetch_list("\n# only a comment\n"));
+        // A URL path with spaces is still a list line (fetch encodes it).
+        assert!(is_fetch_list("x\thttps://e.com/a b?session=SECRET\n"));
     }
 }

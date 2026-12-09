@@ -247,12 +247,12 @@ barking shot <期次目录> <组前缀> page   <url> <name> [--width 700] [--hei
 barking shot <期次目录> <组前缀> blocks <name> [--find <文字>]
 barking shot <期次目录> <组前缀> block  <name> <out.png> <块号> [--pad 24] [--gap 24] [--bg auto|#rrggbb] [--url <url>]
 ```
-- `page`：无头 Chrome 经 DevTools 协议（CDP）截视口：`--remote-debugging-port=0` 起浏览器、读临时 profile 里的 `DevToolsActivePort`，自写的最小 websocket 客户端（`cdp.rs`，不加依赖，Radar 仍可 `--frozen` 构建）连本机端口。设视口与 DPR、强制 `prefers-color-scheme: light`、导航、等 `load`（≤30 秒）后再等 1.5 秒与 `document.fonts.ready`，按 `--skip` 向下滚动；之后“探测 → 截图 → 再探测”，两次探测不一致（页面还在动）就重来，最多 3 次。探测脚本只读 DOM：每个可见文字节点按词（CJK 一字一词）取 `Range.getClientRects`；视觉隐藏的文字（sr-only：1 px 裁切框、`clip`、`clip-path: inset(50%)`）不算；词的归属是最近的非 inline 祖先，`TABLE`/`FIGURE`/`PRE` 整体算一块，另收面积 ≥1024 px² 的图片、视频、canvas、svg；文字块的框是它自己的词框之并（不用元素框，免得把留白与浮层算进来）；`position: fixed/sticky` 的元素记为浮层。中间图旁写 `<name>.lines.tsv`、`.words.tsv`、`.blocks.tsv`（`id x0 y0 x1 y1 tag clipped text`，浮层 id 记 0、tag 记 `fixed:<tag>`）。`--chrome-arg` 不许改 page 自己设定的参数（调试端口、profile、headless、窗口、截图、缩放）。
+- `page`：无头 Chrome 经 DevTools 协议（CDP）截视口：`--remote-debugging-port=0` 起浏览器、读临时 profile 里的 `DevToolsActivePort`，自写的最小 websocket 客户端（`cdp.rs`，不加依赖，Radar 仍可 `--frozen` 构建）连本机端口。设视口与 DPR、强制 `prefers-color-scheme: light`、导航、等 `load`（≤30 秒）后再等 1.5 秒与 `document.fonts.ready`，按 `--skip` 向下滚动；之后“探测 → 截图 → 再探测”，两次探测不一致（页面还在动）就重来，最多 3 次。探测脚本只读 DOM：每个可见文字节点按词（CJK 一字一词）取 `Range.getClientRects`；视觉隐藏的文字不算：自身或任一祖先 `opacity: 0`（透明度不继承，逐级查），或被裁掉（sr-only：1 px 裁切框、`clip`、`clip-path: inset(50%)`）；词的归属是最近的非 inline 祖先，`TABLE`/`FIGURE`/`PRE` 整体算一块，另收面积 ≥1024 px² 的图片、视频、canvas、svg；文字块的框是它自己的词框之并（不用元素框，免得把留白与浮层算进来）；直接属于 `body` 的文字也成一块；`position: fixed/sticky` 的元素记为浮层。块的文字是它自己拥有、且在图内的全部词（表格等整块取其内全部词；没有词的图片取 alt），`blocks --find` 查的就是这段全文，终端只显示前 60 字。中间图旁写 `<name>.lines.tsv`、`.words.tsv`（首行 `# pixels <像素哈希>`，与图绑定）、`.blocks.tsv`（`id x0 y0 x1 y1 tag clipped text`，浮层 id 记 0、tag 记 `fixed:<tag>`）。`--chrome-arg` 不许改 page 自己设定的参数（调试端口、profile、headless、窗口、截图、缩放；参数名按 Chromium 的解析不分大小写）。CDP 收发每次系统调用前都按剩余时间重设超时，慢速涓流也越不过总时限；启动等端口至多 60 秒；profile 一建好就由守卫接管，任何失败路径都会删除。
 - `blocks`：列块目录（浮层不列）；`--find` 按折叠后的文字找块号。`block`：块号写 `2,7-9`，每段取所选块的并框加 `--pad`，再把落在留白里、属于相邻文字的那一侧边收回到该文字外；多段则纵向拼接（`auto` 底色取第一段留白角的像素）。裁切边缘仍切到文字、所选块被视口截断或与浮层重叠时打印提示，不拒绝（网页本来就这样显示）。日志记 `action: block` 与块号、各段框。
-- 文字层：`page` 的词与 `pdf` 的 `-bbox-layout` 词随 `crop`/`cropbox`/`block`/`stack` 换算到输出像素，写 `sources/text-layer/<输出名去 .png>.tsv`：首行 `# barking text layer 1`，次行 `pixels W H sha256`（解码后统一成 8 位 RGBA 的像素哈希，oxipng 无损重压不失效），第三行 `source <工具>`，其后每词 `left top right bottom block par line text`（拼接时段号放在 `block` 的高 8 位）。来源的词取自中间图的 `.words.tsv`，`--from images/x.png` 时取 x 的文字层（像素仍相符才用）；任一来源没有词（opencli 截图、OCR 底图）时不写，并删掉同名旧层。拼接时各段块号先重新连续编号，再标段号。文字层是文本，随批次 ② 入库。
-- `card`：批注定位 quote 时，底图有像素哈希相符的文字层就用它，缓存指纹记 `text-layer <层文件哈希>`，不跑 Tesseract；层已过期（像素变了）打印提示并退回 OCR；层文件损坏即报错。
+- 文字层：`page` 的词与 `pdf` 的 `-bbox-layout` 词随 `crop`/`cropbox`/`block`/`stack` 换算到输出像素，写 `sources/text-layer/<输出名去 .png>.tsv`：首行 `# barking text layer 1`，次行 `pixels W H sha256`（解码后统一成 8 位 RGBA 的像素哈希，oxipng 无损重压不失效），第三行 `source <工具>`，其后每词 `left top right bottom block par line text`（拼接时段号放在 `block` 的高 8 位）。来源的词：中间图只用像素哈希相符的 `.words.tsv`（中间图被重渲或换过就不写层并提示）；`--from` 一张其他图时只用它像素相符的文字层，旁边的 sidecar 一概不信。任一来源没有词（opencli 截图、OCR 底图）时不写，并删掉同名旧层。拼接时各段块号先重新连续编号，再标段号（至多 256 段）。文字层在写图之前算好；图已写出而层写入失败时撤回这张图，同一条命令可直接重跑。层文件先写临时文件再改名。`blocks` 查询也记一行日志（是否带 `--find`、命中数，不记查询原文）。文字层是文本，随批次 ② 入库。
+- `card`：批注定位 quote 时，底图有像素哈希相符的文字层就先在层里找；层里没有的 quote（裁图里有位图部分，如图表、表格图片）再交给 OCR，同一条 note 的 quote 与 underline 用同一来源；OCR 也找不到时报文字层的原因。缓存指纹记 `text-layer <层文件哈希>` 加 Tesseract 身份；渲染后再查一次层，层在渲染期间变了就不记缓存。层已过期（像素变了）打印提示并退回 OCR；层文件损坏（哈希字段不是 64 位十六进制、没有词行）即报错。
 - `fold`（锚点与 `--find` 的比较）去掉紧邻宽字符（CJK）的空白：Tesseract 中文结果的字间空格不再妨碍锚点。
-- 已知限制：调试端口只听 127.0.0.1，但在浏览器存活期间本机其他进程可连（profile 是临时目录，页面匿名、无登录态）；websocket 握手只校验 101 状态，不校验 `Sec-WebSocket-Accept`；只截视口，长页用 `--skip` 分屏或改 `--height`；探测依赖页面布局在 1.5 秒后稳定，懒加载、轮播会让两次探测不一致而重试到报错；不展开折叠区域、不处理登录墙。
+- 已知限制：中间图的像素哈希与裁切各读一次文件，两次之间被同名重渲替换的竞态不防（单人本机操作）；调试端口只听 127.0.0.1，但在浏览器存活期间本机其他进程可连（profile 是临时目录，页面匿名、无登录态）；websocket 握手只校验 101 状态，不校验 `Sec-WebSocket-Accept`；只截视口，长页用 `--skip` 分屏或改 `--height`；探测依赖页面布局在 1.5 秒后稳定，懒加载、轮播会让两次探测不一致而重试到报错；不展开折叠区域、不处理登录墙。
 - 验收（2026-12-09）：1207 期贵州、中新网、两篇腾讯新闻与 arXiv 页，每张成图约 3 步（`page` → `blocks --find` → `block`），此前平均 18 次试裁；文字层驱动的批注高亮与下划线位置与 DOM 一致。无 `barking.toml` 时 75 期 `lint` 与 `card --check` 输出与改动前逐字节相同。
 
 ### 5.2 `digest`（模块 `digest.rs`，2026-12-09 起）
@@ -261,7 +261,7 @@ barking shot <期次目录> <组前缀> block  <name> <out.png> <块号> [--pad 
 barking digest <期次目录> <组前缀> ["词;别名"]... [--width 60]
 ```
 - 把本组 `sources/<g>-fetch-log.jsonl`（同名取最后一行）与 `sources/<g>-*.txt` 汇成索引：来源表（名称、结果与原因、文本文件与大小、网址），日志以外的文本单列，`<g>-heat.json` 存在就指出；每个词（`;` 分隔的别名任一命中）在各文本里命中的行，每个文件至多 3 处，按字符逐个小写后做子串匹配，窗口取原文、空白串并成一个空格。`name<TAB>url` 清单文件不算存档、不检索。
-- 结果打印并写 `sources/<g>-digest.md`（派生文件，每次重写，随批次 ② 入库）。只是索引：没命中不等于原文没有（图里的字、脚本渲染的页、换了说法），下结论前对全文 `rg` 并打开原件。
+- 结果打印并写 `sources/<g>-digest.md`（派生文件，每次重写，随批次 ② 入库）。清单文件按 `fetch` 自己的清单语法识别（网址里可有空格），不检索，免得把清单里的原始网址参数抄进摘要；来源表的网址取自已脱敏的抓取日志。读不了的文本直接报错，不当作“无命中”。查询与原文用同一套逐字符小写。只是索引：没命中不等于原文没有（图里的字、脚本渲染的页、换了说法），下结论前对全文 `rg` 并打开原件。
 
 ## 6. `html2txt` 与 `heat`（模块 `fetch.rs`）
 

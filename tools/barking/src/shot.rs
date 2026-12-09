@@ -492,9 +492,14 @@ fn parse_render(pos: &mut Pos, a: &mut Args, page: bool) -> Result<Render, Strin
         "--force-device-scale-factor",
     ];
     if page
-        && let Some(bad) = chrome_args
-            .iter()
-            .find(|c| OWN.contains(&c.split_once('=').map_or(c.as_str(), |(n, _)| n)))
+        && let Some(bad) = chrome_args.iter().find(|c| {
+            // Chromium also takes `-x` (and `/x` on Windows) and lowercases
+            // switch names on Windows, so compare as it parses them.
+            let n = c.split_once('=').map_or(c.as_str(), |(n, _)| n);
+            let n = n.trim_start_matches(['-', '/']);
+            OWN.iter()
+                .any(|o| o.trim_start_matches('-').eq_ignore_ascii_case(n))
+        })
     {
         return Err(format!(
             "page 自己设定 {}，不能用 --chrome-arg 覆盖",
@@ -1307,23 +1312,27 @@ fn parse_bbox_words(xhtml: &str, dpi: u32) -> Vec<card::Word> {
     let (mut block, mut line) = (0u32, 0u32);
     let mut out = Vec::new();
     let mut rest = xhtml;
-    loop {
-        let next = ["<block", "<line", "<word"]
+    // One forward pass: each `<` is looked at once (searching every tag name
+    // ahead from each position was quadratic on a long last block).
+    while let Some(i) = rest.find('<') {
+        rest = &rest[i + 1..];
+        let Some(tag) = ["block", "line", "word"]
             .into_iter()
-            .filter_map(|t| rest.find(t).map(|i| (i, t)))
-            .min();
-        let Some((i, tag)) = next else { break };
-        rest = &rest[i + tag.len()..];
+            .find(|t| rest.starts_with(t))
+        else {
+            continue;
+        };
+        rest = &rest[tag.len()..];
         // `<blockquote` and the like are other tags.
         if !rest.starts_with([' ', '>']) {
             continue;
         }
         match tag {
-            "<block" => {
+            "block" => {
                 block += 1;
                 line = 0;
             }
-            "<line" => line += 1,
+            "line" => line += 1,
             _ => {
                 let (Some(open_end), Some(close)) = (rest.find('>'), rest.find("</word>")) else {
                     break;
@@ -2155,48 +2164,68 @@ impl Ctx {
         Ok(path)
     }
 
-    /// Writes the text layer of `images/<out>` from the words of every part's
-    /// source, each part being `(source image, box in it, offset in the
-    /// output)`. If any source has no words the output gets no layer (a stale
-    /// one of that name is removed): a partial layer would make `card` miss
-    /// quotes it could have found by OCR. Line keys get the part number in
-    /// their top byte, so lines of different parts never merge.
-    fn write_layer(
+    /// The text layer for an output made of `parts`, each `(source image, box
+    /// in it, offset in the output)`, computed before the image is written so
+    /// that nothing about it can fail afterwards except the write itself.
+    /// `None` if any source has no words: a partial layer would make `card`
+    /// miss quotes it could have found by OCR. Blocks are renumbered densely
+    /// per part and the part number goes in the top byte of the block key, so
+    /// lines of different parts never merge.
+    fn layer_words(
         &self,
-        out: &Path,
         parts: &[(&Path, Rect, (u32, u32))],
-        tool: &str,
-    ) -> Result<(), String> {
-        let name = out.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    ) -> Result<Option<Vec<card::Word>>, String> {
+        if parts.len() > 1 << 8 {
+            return Err(format!("最多 {} 段", 1 << 8));
+        }
         let mut all = Vec::new();
         for (k, (src, rect, off)) in parts.iter().enumerate() {
-            let Some(words) = source_words(src)? else {
-                textlayer::remove(&self.issue.dir, name);
-                return Ok(());
+            let Some(words) = source_words(&self.scratch, src)? else {
+                return Ok(None);
             };
-            // Blocks are renumbered densely per part (a source that is itself
-            // a stacked output already uses the top byte), then tagged.
             let mut ids = std::collections::BTreeMap::new();
             for mut w in textlayer::inside(&words, (rect.x0, rect.y0, rect.x1, rect.y1), *off) {
                 let next = ids.len() as u32 + 1;
                 let id = *ids.entry(w.line.0).or_insert(next);
-                if id >= 1 << 24 || k >= 1 << 8 {
-                    return Err(format!("{}: 块或段过多，无法写文字层", src.display()));
+                if id >= 1 << 24 {
+                    return Err(format!("{}: 块过多，无法写文字层", src.display()));
                 }
                 w.line.0 = id | (k as u32) << 24;
                 all.push(w);
             }
         }
-        if let Some(p) = textlayer::write(&self.issue.dir, out, &all, tool)
-            .map_err(|e| format!("图片与日志已写出，但文字层写入失败：{e}"))?
-        {
-            println!(
-                "文字层 {}（{} 个词）",
-                slash(p.strip_prefix(&self.issue.root).unwrap_or(&p)),
-                all.len()
-            );
+        Ok(Some(all))
+    }
+
+    /// Writes (or, for `None`, removes) the text layer of the image just
+    /// written at `out`. If that fails the image is withdrawn, so the same
+    /// command can simply be run again.
+    fn install_layer(
+        &self,
+        out: &Path,
+        words: Option<Vec<card::Word>>,
+        tool: &str,
+    ) -> Result<(), String> {
+        let name = out.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let Some(words) = words else {
+            textlayer::remove(&self.issue.dir, name);
+            return Ok(());
+        };
+        match textlayer::write(&self.issue.dir, out, &words, tool) {
+            Ok(Some(p)) => {
+                println!(
+                    "文字层 {}（{} 个词）",
+                    slash(p.strip_prefix(&self.issue.root).unwrap_or(&p)),
+                    words.len()
+                );
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(e) => {
+                let _ = fs::remove_file(out);
+                Err(format!("文字层写入失败，已撤回 {name}（可直接重跑）：{e}"))
+            }
         }
-        Ok(())
     }
 
     /// Appends one line to `sources/<group>-shots-log.jsonl`, stamped with the
@@ -2455,7 +2484,13 @@ fn do_page(ctx: &Ctx, p: &PageShot) -> Result<(), String> {
         .collect();
     let mut extra = vec![(SIDECAR_BLOCKS, page::blocks_tsv(&cap.blocks))];
     if !cap.words.is_empty() {
-        extra.push((SIDECAR_WORDS, textlayer::rows_tsv(&cap.words)));
+        match words_sidecar(&fresh, &cap.words) {
+            Ok(t) => extra.push((SIDECAR_WORDS, t)),
+            Err(e) => {
+                let _ = fs::remove_file(&fresh);
+                return Err(e);
+            }
+        }
     }
     let lines_opt = (!lines.is_empty()).then_some(&lines[..]);
     if let Err(e) = install_scratch(&fresh, &out, &prov, lines_opt, &extra) {
@@ -2538,11 +2573,19 @@ fn do_blocks(ctx: &Ctx, name: &str, find: Option<&str>) -> Result<(), String> {
     let n = print_blocks(&blocks, find);
     if n == 0 {
         println!(
-            "（没有匹配的块；共 {} 块）",
+            "（没有匹配的块；共 {} 块）：只查了这一屏；先换 --skip / --height 重截、对照存档，再判断页面是否改过",
             blocks.iter().filter(|b| b.id > 0).count()
         );
     }
-    Ok(())
+    // Logged (without the query text) so a zero-hit search is traceable.
+    let mut rec = vec![
+        ("action", json!("blocks")),
+        ("name", json!(r.name)),
+        ("find", json!(find.is_some())),
+        ("hits", json!(n)),
+    ];
+    rec.extend(r.source_fields());
+    ctx.log(rec)
 }
 
 /// Words cut by `rect`'s edges (partly inside), for a warning.
@@ -2590,21 +2633,50 @@ fn trim_padding(rect: Rect, core: Rect, words: &[card::Word]) -> Rect {
     r
 }
 
-/// The words of a source image: the `.words.tsv` sidecar of a scratch render,
-/// else the text layer of an issue image (`--from images/x.png`) while it
-/// still matches the pixels. `None` when the image has neither.
-fn source_words(png: &Path) -> Result<Option<Vec<card::Word>>, String> {
-    let side = png.with_extension(SIDECAR_WORDS);
-    match fs::read_to_string(&side) {
-        Ok(t) => {
-            return textlayer::parse_rows(&t)
-                .map(Some)
-                .map_err(|e| format!("{}: {e}", side.display()));
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("{}: {e}", side.display())),
+/// First line of a `.words.tsv` sidecar: the pixel digest of the scratch
+/// image it was made with.
+const WORDS_PIXELS: &str = "# pixels\t";
+
+/// The `.words.tsv` sidecar of the scratch image `png`, bound to its pixels.
+fn words_sidecar(png: &Path, words: &[card::Word]) -> Result<String, String> {
+    let (_, _, digest) = textlayer::pixel_digest(png)?;
+    Ok(format!(
+        "{WORDS_PIXELS}{digest}\n{}",
+        textlayer::rows_tsv(words)
+    ))
+}
+
+/// The words of a source image, in its pixels, or `None`:
+/// - a scratch image (in `scratch`): its `.words.tsv` sidecar, only while
+///   the sidecar's pixel digest matches the image (a re-render or a
+///   hand-swapped file makes it unusable);
+/// - any other image (`--from images/x.png`): its text layer, only while that
+///   matches the pixels. A sidecar next to such a file is never trusted.
+fn source_words(scratch: &Path, png: &Path) -> Result<Option<Vec<card::Word>>, String> {
+    if png.parent() != Some(scratch) {
+        return Ok(textlayer::for_raw(png)?.ok().map(|l| l.words));
     }
-    Ok(textlayer::for_raw(png)?.ok().map(|l| l.words))
+    let side = png.with_extension(SIDECAR_WORDS);
+    let text = match fs::read_to_string(&side) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", side.display())),
+    };
+    let want = text
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix(WORDS_PIXELS));
+    let (_, _, got) = textlayer::pixel_digest(png)?;
+    if want != Some(got.as_str()) {
+        println!(
+            "注意：{} 与它的词表不符（中间图被换过？），这次不写文字层；重跑 page / pdf 可恢复",
+            png.display()
+        );
+        return Ok(None);
+    }
+    textlayer::parse_rows(&text)
+        .map(Some)
+        .map_err(|e| format!("{}: {e}", side.display()))
 }
 
 /// Union box of blocks `a..=z`, padded and clamped to the image.
@@ -2656,7 +2728,7 @@ fn do_block(ctx: &Ctx, b: &BlockCrop) -> Result<(), String> {
     let r = ctx.resolve(&Source::Name(b.name.clone()))?;
     ctx.check_free(&b.out)?;
     let blocks = read_blocks(&r.png)?;
-    let words = source_words(&r.png)?.unwrap_or_default();
+    let words = source_words(&ctx.scratch, &r.png)?.unwrap_or_default();
     let img = Img::load(&r.png)?;
     let mut rects = Vec::new();
     let mut picked = Vec::new();
@@ -2723,7 +2795,13 @@ fn do_block(ctx: &Ctx, b: &BlockCrop) -> Result<(), String> {
         stack(crops, b.gap, bg)?
     };
     let tool = tool_label(r.tool(), "DOM block crop");
+    let parts: Vec<(&Path, Rect, (u32, u32))> = placed
+        .iter()
+        .map(|(rect, off)| (r.png.as_path(), *rect, *off))
+        .collect();
+    let layer = ctx.layer_words(&parts)?;
     let path = ctx.emit(&b.out, &canvas)?;
+    ctx.install_layer(&path, layer, &tool)?;
     println!(
         "{}  {}×{} px  来自 {}（{}×{}），块 {}",
         path.display(),
@@ -2752,12 +2830,7 @@ fn do_block(ctx: &Ctx, b: &BlockCrop) -> Result<(), String> {
         rec.push(("gap", json!(b.gap)));
     }
     rec.extend(r.source_fields());
-    ctx.log(rec)?;
-    let parts: Vec<(&Path, Rect, (u32, u32))> = placed
-        .iter()
-        .map(|(rect, off)| (r.png.as_path(), *rect, *off))
-        .collect();
-    ctx.write_layer(&path, &parts, &tool)
+    ctx.log(rec)
 }
 
 /// The one `pg-*.png` pdftoppm wrote into `dir` (its numeric suffix depends on
@@ -2854,7 +2927,7 @@ fn do_pdf(ctx: &Ctx, p: &PdfPage) -> Result<(), String> {
         let words: Vec<(&str, String)> = if page.words.is_empty() {
             Vec::new()
         } else {
-            vec![(SIDECAR_WORDS, textlayer::rows_tsv(&page.words))]
+            vec![(SIDECAR_WORDS, words_sidecar(&page.png, &page.words)?)]
         };
         install_scratch(&page.png, &out, &prov, lines, &words)?;
         Ok(page)
@@ -2961,7 +3034,9 @@ fn do_crop(ctx: &Ctx, c: &AnchorCrop) -> Result<(), String> {
         },
         LineSource::Ocr => tool_label(r.tool(), "Tesseract anchor crop"),
     };
+    let layer = ctx.layer_words(&[(&r.png, span.rect, (0, 0))])?;
     let path = ctx.emit(&c.out, &cropped)?;
+    ctx.install_layer(&path, layer, &tool)?;
 
     let (s, e) = (&lines[span.start], &lines[span.end]);
     println!(
@@ -2998,8 +3073,7 @@ fn do_crop(ctx: &Ctx, c: &AnchorCrop) -> Result<(), String> {
         ("tool", json!(tool)),
     ];
     rec.extend(r.source_fields());
-    ctx.log(rec)?;
-    ctx.write_layer(&path, &[(&r.png, span.rect, (0, 0))], &tool)
+    ctx.log(rec)
 }
 
 fn do_cropbox(ctx: &Ctx, src: &Source, out: &str, rect: Rect, url: &str) -> Result<(), String> {
@@ -3007,12 +3081,17 @@ fn do_cropbox(ctx: &Ctx, src: &Source, out: &str, rect: Rect, url: &str) -> Resu
     ctx.check_free(out)?;
     let img = Img::load(&r.png)?;
     let cropped = img.crop(rect)?;
-    let cuts = edge_cuts(&source_words(&r.png)?.unwrap_or_default(), rect);
+    let cuts = edge_cuts(
+        &source_words(&ctx.scratch, &r.png)?.unwrap_or_default(),
+        rect,
+    );
     if !cuts.is_empty() {
         println!("注意：框的边缘切到文字 {}", cuts.join("、"));
     }
     let tool = tool_label(r.tool(), "pixel-box crop");
+    let layer = ctx.layer_words(&[(&r.png, rect, (0, 0))])?;
     let path = ctx.emit(out, &cropped)?;
+    ctx.install_layer(&path, layer, &tool)?;
     println!(
         "{}  {}×{} px  来自 {}（{}×{}），框 {}",
         path.display(),
@@ -3033,8 +3112,7 @@ fn do_cropbox(ctx: &Ctx, src: &Source, out: &str, rect: Rect, url: &str) -> Resu
         ("tool", json!(tool)),
     ];
     rec.extend(r.source_fields());
-    ctx.log(rec)?;
-    ctx.write_layer(&path, &[(&r.png, rect, (0, 0))], &tool)
+    ctx.log(rec)
 }
 
 fn do_stack(
@@ -3099,7 +3177,13 @@ fn do_stack(
     } else {
         tool_label(Some(&provenance.join(" | ")), "vertical stack")
     };
+    let layer_parts: Vec<(&Path, Rect, (u32, u32))> = placed
+        .iter()
+        .map(|(p, r, o)| (p.as_path(), *r, *o))
+        .collect();
+    let layer = ctx.layer_words(&layer_parts)?;
     let path = ctx.emit(out, &canvas)?;
+    ctx.install_layer(&path, layer, &tool)?;
     println!(
         "{}  {}×{} px  {} 段，间隔 {gap} px，背景 {}{}",
         path.display(),
@@ -3122,12 +3206,7 @@ fn do_stack(
         ("bg_auto", json!(*bg == Bg::Auto)),
         ("size", json!([canvas.w, canvas.h])),
         ("tool", json!(tool)),
-    ])?;
-    let parts: Vec<(&Path, Rect, (u32, u32))> = placed
-        .iter()
-        .map(|(p, r, o)| (p.as_path(), *r, *o))
-        .collect();
-    ctx.write_layer(&path, &parts, &tool)
+    ])
 }
 
 #[cfg(test)]
@@ -4972,9 +5051,23 @@ mod tests {
             "--remote-debugging-port=9",
             "--headless=old",
             "--window-size=1,1",
+            "--User-Data-Dir=/x",
         ] {
             let e = parse_err(&["d", "g", "page", "https://e.com/", "n", "--chrome-arg", own]);
             assert!(e.contains("page 自己设定"), "{own}: {e}");
+        }
+        // Single-dash and slash switches are refused for every action.
+        for other in ["-user-data-dir=/x", "/remote-debugging-port=9"] {
+            let e = parse_err(&[
+                "d",
+                "g",
+                "page",
+                "https://e.com/",
+                "n",
+                "--chrome-arg",
+                other,
+            ]);
+            assert!(e.contains("以 -- 开头"), "{other}: {e}");
         }
         // render keeps accepting them, as before.
         parse_ok(&[
@@ -5162,9 +5255,66 @@ mod tests {
         ];
         fs::write(
             png.with_extension(SIDECAR_WORDS),
-            textlayer::rows_tsv(&words),
+            words_sidecar(&png, &words).unwrap(),
         )
         .unwrap();
+    }
+
+    /// Codex review B1: words must never be bound to pixels they were not
+    /// taken from.
+    #[test]
+    fn words_never_outlive_their_pixels() {
+        let (ctx, root) = test_ctx("bind");
+        page_scratch(&ctx);
+        let png = ctx.scratch_png("p");
+        let rect = Rect {
+            x0: 0,
+            y0: 0,
+            x1: 60,
+            y1: 40,
+        };
+        // Same size, other pixels, old words still inside the box.
+        let mut other = test_img(60, 40, ColorType::Rgb);
+        other.data.iter_mut().for_each(|v| *v = v.wrapping_add(1));
+        fs::write(&png, other.encode().unwrap()).unwrap();
+        do_cropbox(&ctx, &Source::Name("p".into()), "a.png", rect, "").unwrap();
+        assert!(!textlayer::layer_path(&ctx.issue.dir, "a.png").exists());
+        // A sidecar next to an issue image is not trusted: only a layer is.
+        let img = ctx.issue.images().join("b-src.png");
+        fs::write(&img, other.encode().unwrap()).unwrap();
+        fs::write(
+            img.with_extension(SIDECAR_WORDS),
+            words_sidecar(&img, &[lword("Fake", 1, 1, 9, 9)]).unwrap(),
+        )
+        .unwrap();
+        do_cropbox(&ctx, &Source::File(img), "b.png", rect, "").unwrap();
+        assert!(!textlayer::layer_path(&ctx.issue.dir, "b.png").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Codex review S5: a layer that cannot be written withdraws the image,
+    /// so the same command can run again.
+    #[test]
+    fn a_failed_layer_write_withdraws_the_image() {
+        let (ctx, root) = test_ctx("withdraw");
+        page_scratch(&ctx);
+        // `sources/text-layer` is a file, so the layer cannot be written.
+        fs::create_dir_all(ctx.issue.sources()).unwrap();
+        fs::write(ctx.issue.sources().join(textlayer::DIR), "").unwrap();
+        let rect = Rect {
+            x0: 0,
+            y0: 0,
+            x1: 60,
+            y1: 40,
+        };
+        let src = Source::Name("p".into());
+        let e = do_cropbox(&ctx, &src, "c.png", rect, "").unwrap_err();
+        assert!(e.contains("已撤回"), "{e}");
+        assert!(!ctx.issue.images().join("c.png").exists());
+        fs::remove_file(ctx.issue.sources().join(textlayer::DIR)).unwrap();
+        do_cropbox(&ctx, &src, "c.png", rect, "").unwrap();
+        assert!(textlayer::layer_path(&ctx.issue.dir, "c.png").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

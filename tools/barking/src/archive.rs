@@ -304,6 +304,12 @@ fn encode_url(url: &str) -> String {
     out
 }
 
+/// Whether `text` is a fetch list this command would accept (at least one
+/// item), so other tools can tell a list from an archived page.
+pub(crate) fn is_manifest(text: &str) -> bool {
+    parse_manifest(text).is_ok_and(|items| !items.is_empty())
+}
+
 /// `name<TAB>url` lines → items. Blank lines and `#` lines are skipped; any
 /// other malformed line, bad name, non-http(s) URL, URL with userinfo or
 /// repeated name fails the whole manifest (line numbers are 1-based), before
