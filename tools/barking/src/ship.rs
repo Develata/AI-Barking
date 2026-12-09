@@ -293,7 +293,10 @@ fn ship(opts: &Opts) -> Result<(), String> {
 
     // Everything the upload would refuse, before the fetch, the manifest and
     // the commits.
-    offsite::prepare(&root, &issue.dir, true)?;
+    // The account too: with --go, log in and list the remote directories
+    // now (read-only), so a missing password or a refused listing stops the
+    // run before anything is written or committed.
+    offsite::prepare(&root, &issue.dir, true)?.preflight(opts.go)?;
 
     if opts.go {
         println!("== [1/6] 同步远端与门禁（git fetch origin）");

@@ -1523,10 +1523,13 @@ gloss = "g"
         )
         .unwrap();
         let config = crate::config::for_dir(&root).unwrap();
-        let err = model_name(&config, "BARKING_CODEX_MODEL", "d").unwrap_err();
-        // The environment may carry a real setting; only the layer differs.
-        assert!(!err.contains("secret"), "{err}");
-        assert!(err.starts_with("BARKING_CODEX_MODEL（来自"), "{err}");
+        // A real setting in the process environment outranks `[machine]`, so
+        // the rejected file value is only reached without one.
+        if std::env::var_os("BARKING_CODEX_MODEL").is_none_or(|v| v.is_empty()) {
+            let err = model_name(&config, "BARKING_CODEX_MODEL", "d").unwrap_err();
+            assert!(!err.contains("secret"), "{err}");
+            assert!(err.starts_with("BARKING_CODEX_MODEL（来自"), "{err}");
+        }
         assert!(!Family::parse("sk-secret").unwrap_err().contains("secret"));
         let _ = fs::remove_dir_all(&root);
     }

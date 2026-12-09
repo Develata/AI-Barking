@@ -108,12 +108,12 @@ roundup_item = "cards/roundup-item.html"
 | `materials_only` | false | 只归档 `images/` 下的图片与 `sources/` 下的图片、文档、网页、音视频；隐藏文件与控制字符文件名跳过，符号链接拒绝 |
 
   任何仓库的 `offsite --upload`（含 `ship`）在写清单和发请求之前拒绝：凭据或会话状态类文件名、含反斜杠的文件名、旧 `offsite.tsv` 有而本地没有的条目。一次传多期时，先查完全部期次、列完全部远端目录，任何一处不过就什么都不写、不传。只列清单（不带 `--upload`）只检查旧清单能读、文件名记得下。规则与账号取期次所在仓库的配置，与启动目录无关。
-  清单严格解析：`#` 行与空行之外每行须是“路径、字节数、64 位 SHA-256”三栏，坏行报错，不会在重写时丢掉；含制表符或换行的文件名拒绝；清单先写同目录临时文件再改名替换。不加锁：同一仓库上并发运行 `offsite`、`ship`、`publish-check` 不受支持。
-  远端错误只报归类文字（HTTP 状态、接口 code、超时等），不回显服务器返回的内容与请求库的错误文本；目录按归档根下的相对路径打印。列目录要求 HTTP 成功、条目带名称、类型与大小；只有服务器明确回 `object not found` 才当作新目录，其它失败中止上传。
+  清单严格解析：`#` 行与空行之外每行须是“路径、字节数、64 位 SHA-256”三栏，坏行报错，不会在重写时丢掉；含制表符或换行的文件名拒绝；以 `#` 开头的文件名也拒绝（会被读成注释），旧清单里形如数据行的 `#` 行报错；清单先写同目录新建的独占临时文件再改名替换，不复用已存在的同名文件。不加锁：同一仓库上并发运行 `offsite`、`ship`、`publish-check` 不受支持。
+  远端错误只报归类文字（HTTP 状态、接口 code、超时等），不回显服务器返回的内容与请求库的错误文本；目录按归档根下的相对路径打印。列目录要求 HTTP 成功、条目带名称、类型与大小；只有接口 code 为 500 且明确回 `object not found` 才当作新目录（OpenList `fs/list` 的写法），同样字样配其它 code 或缺 code 都中止上传。上传前还在期次目录（或 `sources/`）试建临时文件，写不进就不传；同一期次在一次命令里给两遍只传一遍；一次传多期时先离线读完全部仓库的账号设置，再登录第一个。
   固定归档根按账号基本路径换算：基本路径是固定根的前几段时去掉这几段（`/team` + `/team/radar` → `/radar`）；本机用 `OPENLIST_ACCOUNT_BASE_PATH` 指明的其它基本路径视为固定根的上级目录；位于固定根之内的基本路径拒绝。
   `barking offsite --check-remote`（任何仓库可用）：登录并列一次归档目录，不上传、不写文件。
 
-- **`[publish]`**：`steps` 是 `publish-check` 依次执行、遇错即停的步骤，默认 `["lint", "markers", "oxipng", "offsite", "size", "identity", "secrets"]`；另有 `"outputs"`（卡片配置检查、标题不超过 `[lint] title_max`、`sources/fact-check.md` 非空、底图可读、成图 1080×1440、`images/publish/` 没有多余 PNG）。步骤里缺 `lint`、`markers`、`offsite`、`size`、`identity`、`secrets` 任一项时 `ship` 拒绝运行（它靠这些门禁提交、上传与推送）；`verified_manifest` 与 `offsite` 步骤互斥，所以那样的仓库用不了 `ship`。`publish-check` 与 `ship` 要求 `barking.toml`（若有）已提交且无改动。`outputs` 按交付清单逐张完整解码：渲染卡 1080×1440，人工竖版封面 3:4，旧期次的横版封面只解码。身份命中只报模式序号与 handle 序号，文件名里的命中部分显示为 `***`（检测与打码用同一套逐字符小写匹配）。`ship` 预演不写任何文件（仓库外的身份 handle 缓存也只读不存，过期的 handle 仍会联网查询）、不 `git fetch`。`scan_rows = "tables"`（默认，写 README 与 daily-scan 的行）或 `"print"`（只打印速览条目作去重索引）。
+- **`[publish]`**：`steps` 是 `publish-check` 依次执行、遇错即停的步骤，默认 `["lint", "markers", "oxipng", "offsite", "size", "identity", "secrets"]`；另有 `"outputs"`（卡片配置检查、标题不超过 `[lint] title_max`、`sources/fact-check.md` 非空、底图可读、成图 1080×1440、`images/publish/` 没有多余 PNG）。步骤里缺 `lint`、`markers`、`offsite`、`size`、`identity`、`secrets` 任一项时 `ship` 拒绝运行（它靠这些门禁提交、上传与推送）；`verified_manifest` 与 `offsite` 步骤互斥，所以那样的仓库用不了 `ship`。`publish-check` 与 `ship` 要求 `barking.toml`（若有）已提交且无改动。`outputs` 按交付清单逐张完整解码：渲染卡 1080×1440，人工竖版封面 3:4，旧期次的横版封面只解码。身份命中只报模式序号与 handle 序号，文件名里的命中部分显示为 `***`（检测与打码用同一套逐字符小写匹配）。`ship` 预演不写任何文件（仓库外的身份 handle 缓存也只读不存，过期的 handle 仍会联网查询）、不 `git fetch`，并把 `--go` 会写出的 `offsite.tsv` 在内存里交给身份检查；先离线读归档账号设置。`ship --go` 在 fetch 与任何写入、提交之前登录 OpenList 并列出本期的远端目录（只读）。`barking.toml` 必须是普通文件（链接拒绝、不读取）；是否改动按与 HEAD 里内容的比较判断（不受 `assume-unchanged` 影响，换行折叠后比较）。`stage` 也先过这道检查。`scan_rows = "tables"`（默认，写 README 与 daily-scan 的行）或 `"print"`（只打印速览条目作去重索引）。
 - **`[review]`**：`visual_sections` 是视觉复核提示词里引用的 EDITORIAL.md 小节，默认 `["省流卡与批注截图", "速览"]`。
 
   AI4Edu Radar 的写法：
@@ -136,6 +136,9 @@ visual_sections = ["新闻页", "速览"]
 - **已知限制**（2026-12-09 复审后接受）：
   - 程序路径（Chrome、Poppler 等）与执行方、模型名不算机密，可以打印；`doctor` 仍报每个键来自哪一层。`review` 拒绝某个执行方或模型值时只报键名与来源层。
   - 跨检出的换行：在 LF 检出上编译的引擎去处理 CRLF 检出的内容仓库，输出可能只差 CR 字节；逐字节一致只在同一检出内保证。`offsite` 的诊断改打相对路径是有意的。
+  - `html2txt`、`fetch` 这类不读编辑规则的写命令不受规则漂移检查约束：它们的输出与规则无关。
+  - `ship` 预演用 `git ls-remote` 核对远端 main，经宿主 SSH 配置；新主机若开了 `StrictHostKeyChecking=accept-new`，会写入 `known_hosts`。
+  - 威胁模型是自己人的失误，不是蓄意绕过：能改仓库文件的人本来就能改规则。
   - 暂缓：把归档目的地绑定进清单；无参数或帮助时的退出码。
 
 ## 1. `publish-check`（模块 `publish.rs`，与 `stage` 同一文件）

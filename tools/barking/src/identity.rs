@@ -164,8 +164,13 @@ pub(crate) fn allowed(
     let raw = config_of(root)?
         .and_then(|c| c.get("BARKING_IDENTITY_ALLOW"))
         .unwrap_or_default();
-    let (bad, ok): (Vec<String>, Vec<String>) =
-        split(&raw).into_iter().partition(|a| patterns.contains(a));
+    // Equal as the detector sees them (its case and sigma folding), not
+    // merely as written: otherwise a near-copy would still exempt every hit.
+    let key = |s: &str| crate::publish::fold(s).0;
+    let keys: Vec<String> = patterns.iter().map(|p| key(p)).collect();
+    let (bad, ok): (Vec<String>, Vec<String>) = split(&raw)
+        .into_iter()
+        .partition(|a| keys.contains(&key(a)));
     let mut notes = Vec::new();
     if !ok.is_empty() {
         notes.push(format!(

@@ -131,10 +131,15 @@ pub fn run(args: &[String]) -> ExitCode {
 /// them all. Returns the number of failures.
 fn upload_all(targets: &[(&String, PathBuf)], jobs: usize) -> usize {
     let refused = |d: &str, e: String| println!("== {d}\nerror: {e}");
-    let mut prepared = Vec::new();
+    let mut prepared: Vec<(&&String, Target)> = Vec::new();
     let mut failed = 0;
     for (d, root) in targets {
         match prepare(root, Path::new(d), true) {
+            // The same issue named twice (say, relative and absolute) would
+            // be planned twice from one listing and sent twice.
+            Ok(t) if prepared.iter().any(|(_, p)| p.same_issue(&t)) => {
+                println!("== {d}\nnote: 与前面的期次相同，跳过");
+            }
             Ok(t) => prepared.push((d, t)),
             Err(e) => {
                 refused(d, e);
@@ -144,6 +149,15 @@ fn upload_all(targets: &[(&String, PathBuf)], jobs: usize) -> usize {
     }
     if failed > 0 {
         return failed;
+    }
+    // Every account's settings, offline, before the first login: a second
+    // repository's missing password must not surface after the first one
+    // has already been listed.
+    for (d, target) in prepared.iter().filter(|(_, t)| !t.entries.is_empty()) {
+        if let Err(e) = Settings::load(&target.config) {
+            refused(d, e);
+            return 1;
+        }
     }
     // Logged in on first use; one account per repository.
     let mut clients: Vec<(PathBuf, OpenList)> = Vec::new();
@@ -251,8 +265,9 @@ pub(crate) fn prepare(root: &Path, dir: &Path, upload: bool) -> Result<Target, S
     let issue = root.join("docs").join(&yymm).join(&mmdd);
     if upload {
         check_upload_set(&issue, &entries)?;
-        if config.offsite().verified_manifest && !entries.is_empty() {
+        if !entries.is_empty() {
             manifest_target(&issue, MANIFEST)?;
+            check_manifest_dir(&issue)?;
         }
     } else if !entries.is_empty() {
         check_writable(&entries)?;
@@ -268,6 +283,30 @@ pub(crate) fn prepare(root: &Path, dir: &Path, upload: bool) -> Result<Target, S
         mmdd,
         entries,
     })
+}
+
+impl Target {
+    /// What `ship` must know before it fetches, writes or commits: the
+    /// account settings (offline) and, with `online`, that the account logs
+    /// in and every remote directory of this upload can be listed. Reads only.
+    pub(crate) fn preflight(&self, online: bool) -> Result<(), String> {
+        if self.entries.is_empty() {
+            return Ok(());
+        }
+        let settings = Settings::load(&self.config)?;
+        if online {
+            let ol = OpenList::connect(&settings, 1)?;
+            list_target(&ol, self)?;
+        }
+        Ok(())
+    }
+
+    fn same_issue(&self, other: &Target) -> bool {
+        let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        self.yymm == other.yymm
+            && self.mmdd == other.mmdd
+            && canon(&self.root) == canon(&other.root)
+    }
 }
 
 /// What the remote holds for one target.
@@ -691,16 +730,17 @@ pub(crate) fn missing_offsite(
 
 /// Names an `offsite.tsv` row cannot hold.
 fn check_writable(entries: &[Entry]) -> Result<(), String> {
+    // A leading `#` would be read back as a comment and the row lost.
     let bad: Vec<String> = entries
         .iter()
-        .filter(|e| e.rel.contains(['\t', '\n', '\r']))
+        .filter(|e| e.rel.contains(['\t', '\n', '\r']) || e.rel.starts_with('#'))
         .map(|e| e.rel.escape_debug().to_string())
         .collect();
     if bad.is_empty() {
         Ok(())
     } else {
         Err(format!(
-            "文件名含制表符或换行，清单记不下，先改名：{}",
+            "文件名含制表符、换行或以 # 开头，清单记不下，先改名：{}",
             bad.join("、")
         ))
     }
@@ -887,25 +927,39 @@ pub(crate) type Row = (String, u64, String);
 /// would be dropped by the next rewrite, and with it the only proof of what
 /// was archived.
 pub(crate) fn parse_manifest(text: &str) -> Result<Vec<Row>, String> {
-    text.lines()
-        .enumerate()
-        .filter(|(_, l)| !l.starts_with('#') && !l.trim().is_empty())
-        .map(|(i, l)| {
-            let row = match l.split('\t').collect::<Vec<_>>()[..] {
-                [path, size, sha]
-                    if !path.is_empty()
-                        && sha.len() == 64
-                        && sha.bytes().all(|b| b.is_ascii_hexdigit()) =>
-                {
-                    size.parse()
-                        .ok()
-                        .map(|n| (path.to_string(), n, sha.to_string()))
-                }
-                _ => None,
-            };
-            row.ok_or_else(|| format!("第 {} 行不是“路径<TAB>字节数<TAB>SHA-256”", i + 1))
-        })
-        .collect()
+    let row = |l: &str| match l.split('\t').collect::<Vec<_>>()[..] {
+        [path, size, sha]
+            if !path.is_empty()
+                && sha.len() == 64
+                && sha.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            size.parse()
+                .ok()
+                .map(|n| (path.to_string(), n, sha.to_string()))
+        }
+        _ => None,
+    };
+    let mut rows = Vec::new();
+    for (i, l) in text.lines().enumerate() {
+        if l.trim().is_empty() {
+            continue;
+        }
+        if l.starts_with('#') {
+            // A comment shaped like a row is a row an older writer let
+            // through: skipping it would drop it on the next rewrite.
+            if row(l).is_some() {
+                return Err(format!(
+                    "第 {} 行是以 # 开头的路径，会被当成注释；先改名并手动修正该行",
+                    i + 1
+                ));
+            }
+            continue;
+        }
+        rows.push(
+            row(l).ok_or_else(|| format!("第 {} 行不是“路径<TAB>字节数<TAB>SHA-256”", i + 1))?,
+        );
+    }
+    Ok(rows)
 }
 
 /// The manifest at `path`; none yet is no rows.
@@ -915,6 +969,15 @@ pub(crate) fn read_manifest(path: &Path) -> Result<Vec<Row>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
+}
+
+/// The text [`write_manifest`] would write, for checks made without writing.
+pub(crate) fn manifest_text(entries: &[Entry]) -> String {
+    let mut text = format!("{MANIFEST_HEADER}\n");
+    for e in entries {
+        text.push_str(&format!("{}\t{}\t{}\n", e.rel, e.size, e.sha256));
+    }
+    text
 }
 
 pub(crate) fn write_manifest(issue: &Path, entries: &[Entry]) -> Result<(), String> {
@@ -946,15 +1009,57 @@ fn write_rows(path: &Path, mut text: String, entries: &[Entry]) -> Result<(), St
 /// Writes next to `path` and renames over it, so a run cut short leaves the
 /// old file whole.
 fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let temp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    let written = fs::File::create(&temp)
-        .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
+    let (temp, mut file) = exclusive_temp(path)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
         .and_then(|()| fs::rename(&temp, path));
     if written.is_err() {
+        // Created by this call, so it is ours to remove.
         let _ = fs::remove_file(&temp);
     }
     written
+}
+
+/// A new file next to `path`, never one that already exists (a leftover or a
+/// link): `create_new`, trying further names on a clash.
+fn exclusive_temp(path: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let pid = std::process::id();
+    for n in 0..100 {
+        let temp = path.with_file_name(format!(".{name}.{pid}.{n}.tmp"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(f) => return Ok((temp, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "临时文件名都已被占用",
+    ))
+}
+
+/// Before any request: the manifests this upload will write can be created in
+/// their directory (a missing `sources/` is checked at the issue directory,
+/// where it would be made). Probes with a temporary file of its own.
+fn check_manifest_dir(issue: &Path) -> Result<(), String> {
+    let sources = issue.join("sources");
+    let dir = if sources.exists() {
+        sources
+    } else {
+        issue.to_path_buf()
+    };
+    exclusive_temp(&dir.join(MANIFEST))
+        .and_then(|(temp, file)| {
+            drop(file);
+            fs::remove_file(&temp)
+        })
+        .map_err(|e| format!("{} 不可写（{e}）：传完也记不下清单，未上传", dir.display()))
 }
 
 /// `(size, sha256)` per path of the last verified `offsite.tsv`; empty when it
@@ -1260,7 +1365,7 @@ fn file_sizes(dir: &str, content: &Value) -> Result<HashMap<String, u64>, Remote
             (Some(name), Some(false), Some(size)) => {
                 sizes.insert(format!("{dir}/{name}"), size);
             }
-            (Some(_), Some(true), _) => {}
+            (Some(_), Some(true), Some(_)) => {}
             _ => return Err(Remote::Malformed("里有缺少名称、类型或大小的条目")),
         }
     }
@@ -1279,11 +1384,15 @@ fn api(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Value
         .body_mut()
         .read_json()
         .map_err(|_| Remote::Malformed("不是 JSON"))?;
+    // `fs/list` of a missing path is `common.ErrorResp(c, err, 500)` with the
+    // storage's "object not found"; the same words under any other code (an
+    // auth or permission failure) or none are not a missing directory.
     match v["code"].as_i64() {
         Some(200) => Ok(v),
-        _ if v["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("object not found")) =>
+        Some(500)
+            if v["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("object not found")) =>
         {
             Err(Remote::NotFound)
         }
@@ -1890,6 +1999,18 @@ mod tests {
                 Remote::Http(404),
             ),
             ((200, json!({ "code": 403 }).to_string()), Remote::Api(403)),
+            // The words alone, under a refusal or without a code, are not it.
+            (
+                (
+                    200,
+                    json!({ "code": 403, "message": "object not found" }).to_string(),
+                ),
+                Remote::Api(403),
+            ),
+            (
+                (200, json!({ "message": "object not found" }).to_string()),
+                Remote::Malformed("缺少 code"),
+            ),
         ] {
             let sent = reply.clone();
             let (url, _) = fake(move |line| match line {
@@ -1918,13 +2039,72 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    const RADAR_TOML: &str = "[offsite]\nverified_manifest = true\nmaterials_only = true\n[publish]\nsteps = [\"outputs\"]\n";
+
     #[test]
     fn an_unwritable_verified_manifest_is_refused_before_any_request() {
-        let root = archive_repo("manifest-dir", "[offsite]\nverified_manifest = true\n");
+        let root = archive_repo("manifest-dir", RADAR_TOML);
         let dir = root.join("docs/2612/1206");
         fs::create_dir_all(dir.join("sources/offsite.tsv")).unwrap();
-        assert!(prepare(&root, &dir, true).is_err());
+        let err = prepare(&root, &dir, true).err().unwrap();
+        assert!(err.contains("offsite.tsv"), "{err}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_sources_dir_stops_the_upload_before_any_request() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = archive_repo("ro-sources", RADAR_TOML);
+        let dir = root.join("docs/2612/1206");
+        let sources = dir.join("sources");
+        fs::create_dir_all(&sources).unwrap();
+        fs::set_permissions(&sources, fs::Permissions::from_mode(0o555)).unwrap();
+        // Root ignores permissions; nothing to test then.
+        let probe = fs::write(sources.join("probe"), "");
+        if probe.is_err() {
+            let (url, log) = fake(|line| match line {
+                "POST /api/auth/login" => ok(json!({ "token": "t" })),
+                _ => ok(Value::Null),
+            });
+            let mut client = Some(OpenList::connect(&fake_settings(&url, false), 1).unwrap());
+            log.lock().unwrap().clear();
+            let err = process(&root, &dir, true, 1, &mut client).unwrap_err();
+            assert!(err.contains("不可写"), "{err}");
+            assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
+            assert_eq!(fs::read_dir(&sources).unwrap().count(), 0);
+        }
+        fs::set_permissions(&sources, fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_same_issue_twice_is_uploaded_once() {
+        let root = archive_repo("twice", "");
+        let dir = root.join("docs/2612/1206");
+        fs::create_dir_all(dir.join("sources")).unwrap();
+        let a = prepare(&root, &dir, true).unwrap();
+        let rel = root.join("docs/2612/../2612/1206");
+        let b = prepare(&root, &rel, true).unwrap();
+        assert!(a.same_issue(&b));
+        let other = root.join("docs/2612/1207");
+        fs::create_dir_all(&other).unwrap();
+        assert!(!a.same_issue(&prepare(&root, &other, true).unwrap()));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_leftover_temp_file_is_never_reused() {
+        let d = std::env::temp_dir().join(format!("barking-temp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let path = d.join("offsite.tsv");
+        let first = d.join(format!(".offsite.tsv.{}.0.tmp", std::process::id()));
+        fs::write(&first, "keep").unwrap();
+        replace_file(&path, "new\n").unwrap();
+        assert_eq!(fs::read_to_string(&first).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -1998,6 +2178,18 @@ mod tests {
             assert!(err.contains("制表符"), "{err}");
             assert!(!dir.join("sources/offsite.tsv").exists());
         }
+        // A leading `#` would be written and then read back as a comment.
+        fs::remove_file(dir.join("images/a\tb.png")).unwrap();
+        fs::create_dir_all(dir.join("#archive")).unwrap();
+        fs::write(dir.join("#archive/a.png"), b"1").unwrap();
+        for upload in [false, true] {
+            let err = process(&root, &dir, upload, 1, &mut None).unwrap_err();
+            assert!(err.contains("以 # 开头"), "{err}");
+            assert!(!dir.join("sources/offsite.tsv").exists());
+        }
+        let sha = "0".repeat(64);
+        let err = parse_manifest(&format!("# h\n#archive/a.png\t1\t{sha}\n")).unwrap_err();
+        assert!(err.contains("第 2 行"), "{err}");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2064,6 +2256,7 @@ mod tests {
             json!([{}]),
             json!([{ "name": "a", "size": 1 }]),
             json!([{ "name": "a", "is_dir": false }]),
+            json!([{ "name": "sub", "is_dir": true }]),
             json!([{ "name": "a/b", "size": 1, "is_dir": false }]),
         ] {
             assert!(file_sizes("/R/x", &bad).is_err(), "{bad}");

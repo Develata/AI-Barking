@@ -696,7 +696,7 @@ struct Hit {
 /// `text` lower-cased one character at a time and, for each byte of the
 /// result, the index of the character of `text` it came from. Detection and
 /// masking both match on this, so what one finds the other hides.
-fn fold(text: &str) -> (String, Vec<usize>) {
+pub(crate) fn fold(text: &str) -> (String, Vec<usize>) {
     let mut out = String::with_capacity(text.len());
     let mut from = Vec::with_capacity(text.len());
     for (i, c) in text.chars().enumerate() {
@@ -805,12 +805,31 @@ fn identity_step(issue: &Issue, write: bool) -> Step {
         Ok(r) => r,
         Err(e) => return Step::fail(vec![e]),
     };
-    let files = candidates(issue, &rows);
+    let mut files = candidates(issue, &rows);
+    // A rehearsal has not written the manifest `--go` would write and commit
+    // in the offsite step before this one: check that text, in memory, so
+    // the rehearsal cannot pass where `--go` then fails.
+    let pending = if write {
+        None
+    } else {
+        match pending_manifest(issue) {
+            Ok(p) => p,
+            Err(e) => return Step::fail(vec![e]),
+        }
+    };
+    if let Some((rel, _)) = &pending
+        && !files.contains(rel)
+    {
+        files.push(rel.clone());
+    }
     let mut hits = Vec::new();
     for rel in &files {
-        let content = match fs::read(issue.root.join(rel)) {
-            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-            Err(e) => return Step::fail(vec![format!("{}: {e}", mask(rel, &patterns))]),
+        let content = match &pending {
+            Some((p, text)) if p == rel => text.clone(),
+            _ => match fs::read(issue.root.join(rel)) {
+                Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+                Err(e) => return Step::fail(vec![format!("{}: {e}", mask(rel, &patterns))]),
+            },
         };
         for h in identity_hits(rel, &content, &patterns, &allow) {
             let rel = mask(rel, &patterns);
@@ -838,6 +857,25 @@ fn identity_step(issue: &Issue, write: bool) -> Step {
         notes.push(format!("…另有 {rest} 处"));
     }
     Step::fail(notes)
+}
+
+/// The committed manifest the offsite step would write (repo-relative path,
+/// text), when this repository's steps write one. Only the default
+/// (`verified_manifest = false`) manifest is written by `publish-check`.
+fn pending_manifest(issue: &Issue) -> Result<Option<(String, String)>, String> {
+    let config = crate::config::for_dir(&issue.root)?;
+    if config.offsite().verified_manifest || !config.publish().steps.contains(&PublishStep::Offsite)
+    {
+        return Ok(None);
+    }
+    let entries = offsite::ignored_files(&issue.root, &issue.yymm, &issue.mmdd)?;
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((
+        format!("{}/sources/{}", issue.rel(), offsite::MANIFEST),
+        offsite::manifest_text(&entries),
+    )))
 }
 
 /// `git check-ignore -q`: exit 0 = ignored, 1 = not ignored, else an error.
@@ -1222,6 +1260,9 @@ fn git_add(root: &Path, paths: &[String]) -> Result<(), String> {
 }
 
 fn stage(issue: &Issue, opts: &StageOpts) -> Result<(), String> {
+    // Staging follows the rules: drifted or unreadable ones stop it here,
+    // before the card spec below is allowed to fail softly.
+    crate::config::for_dir(&issue.root)?;
     let rows = repo::git_status(&issue.root)?;
     if let Some((xy, p)) = rows
         .iter()

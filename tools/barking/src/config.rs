@@ -401,6 +401,14 @@ impl Config {
     /// AI-Barking's rules); a missing one means the defaults.
     pub fn load(root: &Path) -> Result<Config, String> {
         let path = root.join(FILE);
+        // Only a plain file: a link could make the rules (and a parse error,
+        // which quotes the offending line) come from outside the repository.
+        if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+            return Err(format!(
+                "{}：{FILE} 须为普通文件，不能是链接或目录",
+                root.display()
+            ));
+        }
         let file: FileConfig = match fs::read_to_string(&path) {
             Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?,
             Err(e)
@@ -675,14 +683,22 @@ pub fn locate(dir: &Path) -> Result<Option<PathBuf>, String> {
 /// `<p>/.git` is a git directory, or a file naming one.
 fn check_git_marker(p: &Path) -> Result<(), String> {
     let marker = p.join(".git");
-    let gitdir = if marker.is_dir() {
-        Some(marker.clone())
+    let valid = if marker.is_dir() {
+        marker.join("HEAD").is_file()
     } else {
-        fs::read_to_string(&marker)
-            .ok()
-            .and_then(|t| t.trim().strip_prefix("gitdir:").map(|d| p.join(d.trim())))
+        // A gitfile (linked worktree, submodule): let git itself resolve it,
+        // so a directory that merely holds a `HEAD` file does not pass.
+        std::process::Command::new("git")
+            .arg("rev-parse")
+            .arg("--resolve-git-dir")
+            .arg(&marker)
+            .current_dir(p)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .is_ok_and(|o| o.status.success())
     };
-    if gitdir.is_some_and(|d| d.join("HEAD").is_file()) {
+    if valid {
         Ok(())
     } else {
         Err(format!("{} 不是有效的 git 工作树标记", marker.display()))
@@ -730,18 +746,23 @@ fn policy_drift(root: &Path) -> Result<Option<String>, String> {
     if tree.stdout.is_empty() {
         return Ok(None);
     }
-    let status = git(&["status", "--porcelain", "--", FILE])?;
-    if !status.status.success() {
-        return Err(failed("status"));
+    // Compare contents with the committed blob rather than ask `git status`,
+    // which an `assume-unchanged` or `skip-worktree` bit silences. Line
+    // endings are folded: a CRLF checkout of the same rules is not a change.
+    let committed = git(&["cat-file", "blob", &format!("HEAD:{FILE}")])?;
+    if !committed.status.success() {
+        return Err(failed("cat-file"));
     }
-    Ok(
-        (!status.stdout.is_empty() || !root.join(FILE).is_file()).then(|| {
-            format!(
-                "{}：已提交的 {FILE} 在工作区被删除或改动；提交或还原它之后再运行",
-                root.display()
-            )
-        }),
-    )
+    let path = root.join(FILE);
+    let fold = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");
+    let same = path.symlink_metadata().is_ok_and(|m| m.is_file())
+        && fs::read(&path).is_ok_and(|w| fold(&w) == fold(&committed.stdout));
+    Ok((!same).then(|| {
+        format!(
+            "{}：已提交的 {FILE} 在工作区被删除或改动；提交或还原它之后再运行",
+            root.display()
+        )
+    }))
 }
 
 /// Set once by `main` for commands that change nothing: they report drifted
@@ -1052,13 +1073,21 @@ mod tests {
         fs::write(nested.join(FILE), "").unwrap();
         // No git anywhere: the nearest file wins, as before.
         assert_eq!(find_root(&nested).unwrap(), nested);
-        // `.git` may be a file (linked worktree) naming a git directory.
-        fs::create_dir_all(d.join("real-gitdir")).unwrap();
-        fs::write(d.join("real-gitdir/HEAD"), "ref: refs/heads/main\n").unwrap();
-        fs::write(d.join(".git"), "gitdir: real-gitdir\n").unwrap();
+        // `.git` may be a file (linked worktree) naming a real git directory.
+        let init = std::process::Command::new("git")
+            .args(["init", "-q", "--separate-git-dir"])
+            .arg(d.join("real-gitdir"))
+            .arg(&d)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        assert!(d.join(".git").is_file());
         assert_eq!(find_root(&nested).unwrap(), d);
-        // A marker that leads nowhere is an error, not "no repository".
-        for bad in ["gitdir: nowhere\n", "garbage\n"] {
+        // A marker that leads nowhere, or to a directory that merely holds a
+        // `HEAD` file, is an error, not "no repository".
+        fs::create_dir_all(nested.join("fake-gitdir")).unwrap();
+        fs::write(nested.join("fake-gitdir/HEAD"), "ref: refs/heads/main\n").unwrap();
+        for bad in ["gitdir: nowhere\n", "garbage\n", "gitdir: fake-gitdir\n"] {
             fs::write(nested.join(".git"), bad).unwrap();
             assert!(locate(&nested).is_err(), "{bad:?}");
             assert!(get_from(&nested, "PATH").is_err(), "{bad:?}");
@@ -1127,6 +1156,25 @@ mod tests {
         assert!(drifted());
         fs::remove_file(d.join(FILE)).unwrap();
         assert!(drifted());
+        git(&["checkout", "-q", "HEAD", "--", FILE]);
+        assert!(!drifted());
+        // The same rules with CRLF are not a change.
+        fs::write(d.join(FILE), "# a\r\n").unwrap();
+        assert!(!drifted());
+        // A bit that silences `git status` does not hide an edit.
+        git(&["update-index", "--assume-unchanged", FILE]);
+        fs::write(d.join(FILE), "# c\n").unwrap();
+        assert!(drifted());
+        git(&["update-index", "--no-assume-unchanged", FILE]);
+        // A link is refused before it is read.
+        #[cfg(unix)]
+        {
+            fs::write(d.join("other.toml"), "# a\n").unwrap();
+            fs::remove_file(d.join(FILE)).unwrap();
+            std::os::unix::fs::symlink(d.join("other.toml"), d.join(FILE)).unwrap();
+            let err = Config::load(&d).err().unwrap();
+            assert!(err.contains("普通文件"), "{err}");
+        }
         let _ = fs::remove_dir_all(&d);
     }
 
