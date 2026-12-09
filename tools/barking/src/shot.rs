@@ -26,10 +26,15 @@ use png::{BitDepth, ColorType, ScaledFloat, SourceChromaticities, SrgbRenderingI
 use serde_json::{Value, json};
 
 use crate::card;
+use crate::page;
 use crate::repo::{self, Issue};
+use crate::textlayer;
 
 const USAGE: &str = "\
 用法：
+  barking shot <期次目录> <组前缀> page    <url> <name> [--width 700] [--height 1600] [--scale 2] [--skip 0] [--chrome-arg <参数>]...
+  barking shot <期次目录> <组前缀> blocks  <name> [--find <文字>]
+  barking shot <期次目录> <组前缀> block   <name> <out.png> <块号> [--pad 24] [--gap 24] [--bg auto|#rrggbb] [--url <url>]
   barking shot <期次目录> <组前缀> render  <url> <name> [--width 700] [--height 1600] [--scale 2] [--chrome-arg <参数>]...
   barking shot <期次目录> <组前缀> pdf     <pdf> <页码> <name> [--dpi 144]
   barking shot <期次目录> <组前缀> lines   (<name> | --from <png>) [--lang eng]
@@ -38,6 +43,10 @@ const USAGE: &str = "\
   barking shot <期次目录> <组前缀> stack   <out.png> --part <png>:<x0>,<y0>,<x1>,<y1> [--part ...]... [--gap 24] [--bg auto|#rrggbb] [--url <url>]
 
 说明：
+  网页先用 page：一次加载同时得到截图、每个可见文字的位置和块目录（段落、标题、列表项、表格、图），lines / crop 直接用网页文字，不跑 OCR；
+  block 按块号裁切：「3」一块，「3-5」连续几块合成一框，「2,7-9」逗号分段、各段竖向拼接。--skip 先向下滚动若干 CSS px 再截（看页面下部）。
+  page / pdf 的文字随 crop / cropbox / block / stack 写进 sources/text-layer/<输出名>.tsv（文字层，绑定像素）；barking card 定位 quote 时优先用它，不再 OCR。
+  page 截不了的（登录墙、canvas、图里的字）再用 render 或 opencli 截图后 --from 裁切。
   <组前缀>、<name> 只许小写字母、数字与 -。render 的 --no-sandbox 只许用于 file:// 页面。render / pdf 只产生中间图，放在 <临时目录>/barking-shot/<YYMM><MMDD>-<组>/<name>.png；
   先用 lines 找锚点行，再用 crop / cropbox / stack 裁成 <期次目录>/images/<out.png>（已存在则拒绝覆盖）。
   --part 的 <png> 可写文件路径，或 render / pdf 的 <name>；像素框取 [x0,x1) × [y0,y1)，单位是该图的像素。
@@ -61,6 +70,10 @@ const DEFAULT_LANG: &str = "eng";
 /// Extensions of the files written next to a scratch render.
 const SIDECAR_LINES: &str = "lines.tsv";
 const SIDECAR_TOOL: &str = "tool.txt";
+/// Word boxes of a `page` or `pdf` render (see [`crate::textlayer`]).
+const SIDECAR_WORDS: &str = "words.tsv";
+/// The block catalogue of a `page` render.
+const SIDECAR_BLOCKS: &str = "blocks.tsv";
 
 // ---------------------------------------------------------------------------
 // Command line
@@ -105,6 +118,25 @@ struct Render {
 }
 
 #[derive(Debug, PartialEq)]
+struct PageShot {
+    r: Render,
+    /// CSS px scrolled down before the capture.
+    skip: u32,
+}
+
+/// `block`: block ranges `(first, last)`, one stacked part per range.
+#[derive(Debug, PartialEq)]
+struct BlockCrop {
+    name: String,
+    out: String,
+    parts: Vec<(u32, u32)>,
+    pad: u32,
+    gap: u32,
+    bg: Bg,
+    url: String,
+}
+
+#[derive(Debug, PartialEq)]
 struct PdfPage {
     pdf: PathBuf,
     page: u32,
@@ -127,6 +159,12 @@ struct AnchorCrop {
 #[derive(Debug, PartialEq)]
 enum Action {
     Render(Render),
+    Page(PageShot),
+    Blocks {
+        name: String,
+        find: Option<String>,
+    },
+    Block(BlockCrop),
     Pdf(PdfPage),
     Lines {
         src: Source,
@@ -404,6 +442,102 @@ fn parse_hex(s: &str) -> Result<[u8; 3], String> {
     Ok([byte(0)?, byte(2)?, byte(4)?])
 }
 
+/// `render` / `page`: `<url> <name>` and the window options. `page` sets
+/// its own debugging port, profile, window and scale, so `--chrome-arg`
+/// may not override those.
+fn parse_render(pos: &mut Pos, a: &mut Args, page: bool) -> Result<Render, String> {
+    let url = pos.next("<url>")?;
+    let name = pos.next("<name>")?;
+    check_url(&url)?;
+    if url.starts_with("file://") && !local_file_url(&url) {
+        return Err(format!(
+            "file:// 只接受本机文件（主机名为空或 localhost，不含空白、控制字符与反斜杠；含空格的路径写成 %20）：{}",
+            log_url(Path::new(""), &url)
+        ));
+    }
+    check_name("name", &name)?;
+    let chrome_args = a.take_all("chrome-arg");
+    // Chrome trims each argument, so a padded one would pass the
+    // checks below and still take effect: the list that is checked
+    // here is the list that is launched, byte for byte.
+    let padded = |c: &String| {
+        let name = c.split_once('=').map_or(c.as_str(), |(name, _)| name);
+        c.trim() != c || name.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+    };
+    if let Some(bad) = chrome_args
+        .iter()
+        .find(|c| !c.starts_with("--") || padded(c))
+    {
+        return Err(format!(
+            "--chrome-arg「{}」应是以 -- 开头、首尾与参数名里没有空白的 Chrome 参数（否则 Chrome 会改写它或把它当网址）",
+            log_chrome_arg(Path::new(""), bad)
+        ));
+    }
+    // A page from the network never renders outside the sandbox; a
+    // local file may (some restricted shells cannot start it).
+    if !url.starts_with("file://") && chrome_args.iter().any(|c| disables_sandbox(c)) {
+        return Err(format!(
+            "拒绝对网络页面使用 --no-sandbox：{}（只有 file:// 本地页面可以；改在能启动沙箱的终端里运行）",
+            log_url(Path::new(""), &url)
+        ));
+    }
+    const OWN: [&str; 8] = [
+        "--remote-debugging-port",
+        "--remote-debugging-pipe",
+        "--remote-debugging-address",
+        "--user-data-dir",
+        "--headless",
+        "--window-size",
+        "--screenshot",
+        "--force-device-scale-factor",
+    ];
+    if page
+        && let Some(bad) = chrome_args
+            .iter()
+            .find(|c| OWN.contains(&c.split_once('=').map_or(c.as_str(), |(n, _)| n)))
+    {
+        return Err(format!(
+            "page 自己设定 {}，不能用 --chrome-arg 覆盖",
+            bad.split_once('=').map_or(bad.as_str(), |(n, _)| n)
+        ));
+    }
+    let width: u32 = a.number("width", 700)?;
+    let height: u32 = a.number("height", 1600)?;
+    let scale: f64 = a.number("scale", 2.0)?;
+    let scale_ok = scale.is_finite() && scale > 0.0 && scale <= 8.0;
+    if width == 0 || height == 0 || !scale_ok {
+        return Err("--width、--height 须为正整数，--scale 须在 (0, 8] 内".into());
+    }
+    Ok(Render {
+        url,
+        name,
+        width,
+        height,
+        scale,
+        chrome_args,
+    })
+}
+
+/// `3`, `3-5`, `2,7-9`: comma-separated parts, each one block or an
+/// inclusive range of blocks (1-based).
+fn parse_ids(s: &str) -> Result<Vec<(u32, u32)>, String> {
+    let bad = || format!("块号「{s}」应写成 3、3-5 或 2,7-9（从 1 起）");
+    let mut out = Vec::new();
+    for part in s.split(',') {
+        let part = part.trim();
+        let (a, z) = match part.split_once('-') {
+            Some((a, z)) => (a.trim(), z.trim()),
+            None => (part, part),
+        };
+        let (a, z): (u32, u32) = (a.parse().map_err(|_| bad())?, z.parse().map_err(|_| bad())?);
+        if a == 0 || z < a {
+            return Err(bad());
+        }
+        out.push((a, z));
+    }
+    Ok(out)
+}
+
 fn parse(args: &[String]) -> Result<Parsed, String> {
     let [dir, group, action, rest @ ..] = args else {
         return Err("参数不足".into());
@@ -412,56 +546,40 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
     let mut a = split_args(rest)?;
     let mut pos = a.positionals();
     let action = match action.as_str() {
-        "render" => {
-            let url = pos.next("<url>")?;
+        "render" => Action::Render(parse_render(&mut pos, &mut a, false)?),
+        "page" => {
+            let r = parse_render(&mut pos, &mut a, true)?;
+            Action::Page(PageShot {
+                r,
+                skip: a.number("skip", 0)?,
+            })
+        }
+        "blocks" => {
             let name = pos.next("<name>")?;
-            check_url(&url)?;
-            if url.starts_with("file://") && !local_file_url(&url) {
-                return Err(format!(
-                    "file:// 只接受本机文件（主机名为空或 localhost，不含空白、控制字符与反斜杠；含空格的路径写成 %20）：{}",
-                    log_url(Path::new(""), &url)
-                ));
-            }
             check_name("name", &name)?;
-            let chrome_args = a.take_all("chrome-arg");
-            // Chrome trims each argument, so a padded one would pass the
-            // checks below and still take effect: the list that is checked
-            // here is the list that is launched, byte for byte.
-            let padded = |c: &String| {
-                let name = c.split_once('=').map_or(c.as_str(), |(name, _)| name);
-                c.trim() != c || name.chars().any(|ch| ch.is_whitespace() || ch.is_control())
-            };
-            if let Some(bad) = chrome_args
-                .iter()
-                .find(|c| !c.starts_with("--") || padded(c))
-            {
-                return Err(format!(
-                    "--chrome-arg「{}」应是以 -- 开头、首尾与参数名里没有空白的 Chrome 参数（否则 Chrome 会改写它或把它当网址）",
-                    log_chrome_arg(Path::new(""), bad)
-                ));
-            }
-            // A page from the network never renders outside the sandbox; a
-            // local file may (some restricted shells cannot start it).
-            if !url.starts_with("file://") && chrome_args.iter().any(|c| disables_sandbox(c)) {
-                return Err(format!(
-                    "拒绝对网络页面使用 --no-sandbox：{}（只有 file:// 本地页面可以；改在能启动沙箱的终端里运行）",
-                    log_url(Path::new(""), &url)
-                ));
-            }
-            let width: u32 = a.number("width", 700)?;
-            let height: u32 = a.number("height", 1600)?;
-            let scale: f64 = a.number("scale", 2.0)?;
-            let scale_ok = scale.is_finite() && scale > 0.0 && scale <= 8.0;
-            if width == 0 || height == 0 || !scale_ok {
-                return Err("--width、--height 须为正整数，--scale 须在 (0, 8] 内".into());
-            }
-            Action::Render(Render {
-                url,
+            Action::Blocks {
                 name,
-                width,
-                height,
-                scale,
-                chrome_args,
+                find: a.take("find")?,
+            }
+        }
+        "block" => {
+            let name = pos.next("<name>")?;
+            check_name("name", &name)?;
+            let out = pos.next("<out.png>")?;
+            check_out(&out)?;
+            let parts = parse_ids(&pos.next("<块号>")?)?;
+            let bg = match a.take("bg")?.as_deref() {
+                None | Some("auto") => Bg::Auto,
+                Some(hex) => Bg::Rgb(parse_hex(hex)?),
+            };
+            Action::Block(BlockCrop {
+                name,
+                out,
+                parts,
+                pad: a.number("pad", DEFAULT_PAD)?,
+                gap: a.number("gap", DEFAULT_PAD)?,
+                bg,
+                url: take_url(&mut a)?,
             })
         }
         "pdf" => {
@@ -1182,6 +1300,68 @@ fn parse_bbox_lines(xhtml: &str, dpi: u32) -> Vec<Line> {
     out
 }
 
+/// Words of `pdftotext -bbox-layout` output with their boxes in image pixels
+/// at `dpi`, keyed `(block, 0, line)` in document order (both 1-based).
+fn parse_bbox_words(xhtml: &str, dpi: u32) -> Vec<card::Word> {
+    let scale = f64::from(dpi) / 72.0;
+    let (mut block, mut line) = (0u32, 0u32);
+    let mut out = Vec::new();
+    let mut rest = xhtml;
+    loop {
+        let next = ["<block", "<line", "<word"]
+            .into_iter()
+            .filter_map(|t| rest.find(t).map(|i| (i, t)))
+            .min();
+        let Some((i, tag)) = next else { break };
+        rest = &rest[i + tag.len()..];
+        // `<blockquote` and the like are other tags.
+        if !rest.starts_with([' ', '>']) {
+            continue;
+        }
+        match tag {
+            "<block" => {
+                block += 1;
+                line = 0;
+            }
+            "<line" => line += 1,
+            _ => {
+                let (Some(open_end), Some(close)) = (rest.find('>'), rest.find("</word>")) else {
+                    break;
+                };
+                if open_end > close {
+                    continue;
+                }
+                let attrs = &rest[..open_end];
+                let text = unescape(&rest[open_end + 1..close]);
+                rest = &rest[close + "</word>".len()..];
+                let get = |k: &str| attr_f64(attrs, k);
+                let (Some(x0), Some(y0), Some(x1), Some(y1)) =
+                    (get("xMin"), get("yMin"), get("xMax"), get("yMax"))
+                else {
+                    continue;
+                };
+                let px = |v: f64, up: bool| {
+                    let v = v * scale;
+                    (if up { v.ceil() } else { v.floor() }).max(0.0) as u32
+                };
+                let w = card::Word {
+                    text: text.trim().to_string(),
+                    left: px(x0, false),
+                    top: px(y0, false),
+                    right: px(x1, true),
+                    bottom: px(y1, true),
+                    conf: 100.0,
+                    line: (block, 0, line),
+                };
+                if !w.text.is_empty() && w.right > w.left && w.bottom > w.top {
+                    out.push(w);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Tesseract words grouped by their (block, paragraph, line) key into lines,
 /// top to bottom.
 fn lines_from_words(words: &[card::Word]) -> Vec<Line> {
@@ -1236,11 +1416,29 @@ fn parse_lines_tsv(text: &str) -> Result<Vec<Line>, String> {
 
 /// Case-insensitive with whitespace runs collapsed, so an anchor typed with
 /// one space still finds OCR text that has two.
+///
+/// A space next to a CJK character is dropped too: chi_sim OCR puts one
+/// between almost every character (「坚持 立 德」), while anchors are typed
+/// as the text reads (「坚持立德」).
 fn fold(s: &str) -> String {
-    s.split_whitespace()
+    let collapsed = s
+        .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-        .to_lowercase()
+        .to_lowercase();
+    let chars: Vec<char> = collapsed.chars().collect();
+    let mut out = String::with_capacity(collapsed.len());
+    for (i, &c) in chars.iter().enumerate() {
+        let wide_next = |k: Option<usize>| {
+            k.and_then(|k| chars.get(k))
+                .is_some_and(|&n| textlayer::wide(n))
+        };
+        if c == ' ' && (wide_next(i.checked_sub(1)) || wide_next(Some(i + 1))) {
+            continue;
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// First line at or after `from` whose text contains `anchor`.
@@ -1468,7 +1666,7 @@ pub(crate) fn jsonl(fields: &[(&str, Value)]) -> String {
 }
 
 fn clear_sidecars(png: &Path) {
-    for ext in [SIDECAR_LINES, SIDECAR_TOOL] {
+    for ext in [SIDECAR_LINES, SIDECAR_TOOL, SIDECAR_WORDS, SIDECAR_BLOCKS] {
         let _ = fs::remove_file(png.with_extension(ext));
     }
 }
@@ -1957,6 +2155,50 @@ impl Ctx {
         Ok(path)
     }
 
+    /// Writes the text layer of `images/<out>` from the words of every part's
+    /// source, each part being `(source image, box in it, offset in the
+    /// output)`. If any source has no words the output gets no layer (a stale
+    /// one of that name is removed): a partial layer would make `card` miss
+    /// quotes it could have found by OCR. Line keys get the part number in
+    /// their top byte, so lines of different parts never merge.
+    fn write_layer(
+        &self,
+        out: &Path,
+        parts: &[(&Path, Rect, (u32, u32))],
+        tool: &str,
+    ) -> Result<(), String> {
+        let name = out.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let mut all = Vec::new();
+        for (k, (src, rect, off)) in parts.iter().enumerate() {
+            let Some(words) = source_words(src)? else {
+                textlayer::remove(&self.issue.dir, name);
+                return Ok(());
+            };
+            // Blocks are renumbered densely per part (a source that is itself
+            // a stacked output already uses the top byte), then tagged.
+            let mut ids = std::collections::BTreeMap::new();
+            for mut w in textlayer::inside(&words, (rect.x0, rect.y0, rect.x1, rect.y1), *off) {
+                let next = ids.len() as u32 + 1;
+                let id = *ids.entry(w.line.0).or_insert(next);
+                if id >= 1 << 24 || k >= 1 << 8 {
+                    return Err(format!("{}: 块或段过多，无法写文字层", src.display()));
+                }
+                w.line.0 = id | (k as u32) << 24;
+                all.push(w);
+            }
+        }
+        if let Some(p) = textlayer::write(&self.issue.dir, out, &all, tool)
+            .map_err(|e| format!("图片与日志已写出，但文字层写入失败：{e}"))?
+        {
+            println!(
+                "文字层 {}（{} 个词）",
+                slash(p.strip_prefix(&self.issue.root).unwrap_or(&p)),
+                all.len()
+            );
+        }
+        Ok(())
+    }
+
     /// Appends one line to `sources/<group>-shots-log.jsonl`, stamped with the
     /// Beijing time first. Every URL and Chrome argument is cleaned here, in
     /// one place, so no action (nor a URL inherited from a scratch image) can
@@ -1999,6 +2241,9 @@ impl Ctx {
 fn execute(ctx: &Ctx, action: &Action) -> Result<(), String> {
     match action {
         Action::Render(r) => do_render(ctx, r),
+        Action::Page(p) => do_page(ctx, p),
+        Action::Blocks { name, find } => do_blocks(ctx, name, find.as_deref()),
+        Action::Block(b) => do_block(ctx, b),
         Action::Pdf(p) => do_pdf(ctx, p),
         Action::Lines { src, lang } => do_lines(ctx, src, lang),
         Action::Crop(c) => do_crop(ctx, c),
@@ -2028,6 +2273,7 @@ fn install_scratch(
     out: &Path,
     prov: &Prov,
     lines: Option<&[Line]>,
+    extra: &[(&str, String)],
 ) -> Result<(), String> {
     let _ = fs::remove_file(out);
     clear_sidecars(out);
@@ -2039,6 +2285,12 @@ fn install_scratch(
         .and_then(|()| match lines {
             Some(l) => fs::write(&side, lines_tsv(l)).map_err(io_err(&side)),
             None => Ok(()),
+        })
+        .and_then(|()| {
+            extra.iter().try_for_each(|(ext, text)| {
+                let p = out.with_extension(ext);
+                fs::write(&p, text).map_err(io_err(&p))
+            })
         });
     if done.is_err() {
         let _ = fs::remove_file(out);
@@ -2086,7 +2338,7 @@ fn do_render(ctx: &Ctx, r: &Render) -> Result<(), String> {
         url: Some(r.url.clone()),
         ..Prov::default()
     };
-    install_scratch(&fresh, &out, &prov, None)?;
+    install_scratch(&fresh, &out, &prov, None, &[])?;
 
     println!(
         "{}  {w}×{h} px（{} CSS px 宽，DPR {}）",
@@ -2118,6 +2370,396 @@ fn do_render(ctx: &Ctx, r: &Render) -> Result<(), String> {
     ])
 }
 
+fn tool_page(r: &Render, skip: u32) -> String {
+    let mut t = format!(
+        "headless Chrome {} CSS px, DPR {}, DevTools capture with DOM text layer",
+        r.width, r.scale
+    );
+    if skip > 0 {
+        t.push_str(&format!(", scrolled {skip} CSS px"));
+    }
+    t
+}
+
+fn print_blocks(blocks: &[page::Block], find: Option<&str>) -> usize {
+    let needle = find.map(fold);
+    let mut n = 0;
+    for b in blocks.iter().filter(|b| b.id > 0) {
+        if let Some(f) = &needle
+            && !fold(&b.text).contains(f.as_str())
+        {
+            continue;
+        }
+        n += 1;
+        println!(
+            "#{:<4} {:>5},{:>5}–{:>5},{:>5}  {:<10} {}{}",
+            b.id,
+            b.x0,
+            b.y0,
+            b.x1,
+            b.y1,
+            b.tag,
+            clip(&b.text, 60),
+            if b.clipped { "（截断）" } else { "" }
+        );
+    }
+    n
+}
+
+/// Blocks listed right after `page` when there are at most this many.
+const LIST_BLOCKS: usize = 60;
+
+fn do_page(ctx: &Ctx, p: &PageShot) -> Result<(), String> {
+    let r = &p.r;
+    let chrome = card::find_chrome()?;
+    fs::create_dir_all(&ctx.scratch).map_err(io_err(&ctx.scratch))?;
+    let out = ctx.scratch_png(&r.name);
+    let fresh = ctx
+        .scratch
+        .join(format!("{}.rendering-{}.png", r.name, std::process::id()));
+    let chrome_log = ctx.scratch.join(format!("{}-chrome.log", r.name));
+    let opts = page::Opts {
+        url: &r.url,
+        width: r.width,
+        height: r.height,
+        scale: r.scale,
+        skip: p.skip,
+        chrome_args: &r.chrome_args,
+    };
+    let cap = page::capture(
+        &chrome,
+        &ctx.scratch,
+        &opts,
+        &chrome_log,
+        Instant::now() + CHROME_TIMEOUT,
+    )?;
+    let written = fs::write(&fresh, &cap.png)
+        .map_err(io_err(&fresh))
+        .and_then(|()| card::png_size(&fresh));
+    let (w, h) = match written {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = fs::remove_file(&fresh);
+            return Err(e);
+        }
+    };
+    let tool = tool_page(r, p.skip);
+    let prov = Prov {
+        tool: tool.clone(),
+        url: Some(r.url.clone()),
+        ..Prov::default()
+    };
+    let lines: Vec<Line> = page::lines(&cap.words)
+        .into_iter()
+        .map(|(y0, y1, text)| Line { y0, y1, text })
+        .collect();
+    let mut extra = vec![(SIDECAR_BLOCKS, page::blocks_tsv(&cap.blocks))];
+    if !cap.words.is_empty() {
+        extra.push((SIDECAR_WORDS, textlayer::rows_tsv(&cap.words)));
+    }
+    let lines_opt = (!lines.is_empty()).then_some(&lines[..]);
+    if let Err(e) = install_scratch(&fresh, &out, &prov, lines_opt, &extra) {
+        let _ = fs::remove_file(&fresh);
+        return Err(e);
+    }
+
+    println!(
+        "{}  {w}×{h} px（{} CSS px 宽，DPR {}），{} 个词、{} 行、{} 块",
+        out.display(),
+        r.width,
+        r.scale,
+        cap.words.len(),
+        lines.len(),
+        cap.blocks.iter().filter(|b| b.id > 0).count()
+    );
+    let bottom = cap.scroll_y + f64::from(r.height);
+    println!(
+        "页面全长 {:.0} CSS px，本图是 {:.0}–{:.0}{}",
+        cap.page_height,
+        cap.scroll_y,
+        bottom,
+        if cap.page_height > bottom + 1.0 {
+            "；下面还有内容：加大 --height 或用 --skip 往下截"
+        } else {
+            ""
+        }
+    );
+    for n in &cap.notes {
+        println!("{n}");
+    }
+    if cap.words.is_empty() {
+        println!("注意：页面上没有取到文字（图片里的字或 canvas？），lines / crop 将改用 OCR");
+    }
+    if cap.blocks.iter().filter(|b| b.id > 0).count() <= LIST_BLOCKS {
+        print_blocks(&cap.blocks, None);
+    } else {
+        println!("块较多，用 blocks {} --find <文字> 按文字查块号", r.name);
+    }
+    println!(
+        "下一步：block {} <out.png> <块号> 按块裁切；或 crop --start/--end 按文字锚点裁整行",
+        r.name
+    );
+    ctx.log(vec![
+        ("action", json!("page")),
+        ("url", json!(r.url)),
+        ("name", json!(r.name)),
+        ("tool", json!(tool)),
+        ("size", json!([w, h])),
+        ("width", json!(r.width)),
+        ("height", json!(r.height)),
+        ("scale", json!(r.scale)),
+        ("skip", json!(p.skip)),
+        ("scroll_y", json!(cap.scroll_y)),
+        ("page_height", json!(cap.page_height)),
+        ("words", json!(cap.words.len())),
+        (
+            "blocks",
+            json!(cap.blocks.iter().filter(|b| b.id > 0).count()),
+        ),
+        ("extra", json!(r.chrome_args)),
+    ])
+}
+
+fn read_blocks(png: &Path) -> Result<Vec<page::Block>, String> {
+    let side = png.with_extension(SIDECAR_BLOCKS);
+    let text = fs::read_to_string(&side).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            format!("{} 没有块目录：只有 page 动作会生成", png.display())
+        } else {
+            format!("{}: {e}", side.display())
+        }
+    })?;
+    page::parse_blocks_tsv(&text).map_err(|e| format!("{}: {e}", side.display()))
+}
+
+fn do_blocks(ctx: &Ctx, name: &str, find: Option<&str>) -> Result<(), String> {
+    let r = ctx.resolve(&Source::Name(name.to_string()))?;
+    let blocks = read_blocks(&r.png)?;
+    let n = print_blocks(&blocks, find);
+    if n == 0 {
+        println!(
+            "（没有匹配的块；共 {} 块）",
+            blocks.iter().filter(|b| b.id > 0).count()
+        );
+    }
+    Ok(())
+}
+
+/// Words cut by `rect`'s edges (partly inside), for a warning.
+fn edge_cuts(words: &[card::Word], rect: Rect) -> Vec<String> {
+    words
+        .iter()
+        .filter(|w| {
+            let overlaps =
+                w.left < rect.x1 && rect.x0 < w.right && w.top < rect.y1 && rect.y0 < w.bottom;
+            let inside =
+                w.left >= rect.x0 && w.right <= rect.x1 && w.top >= rect.y0 && w.bottom <= rect.y1;
+            overlaps && !inside
+        })
+        .take(3)
+        .map(|w| {
+            format!(
+                "「{}」({},{}–{},{})",
+                w.text, w.left, w.top, w.right, w.bottom
+            )
+        })
+        .collect()
+}
+
+/// Pulls each padded edge of `rect` back from text that lies wholly in the
+/// padding (outside `core`, the blocks' own box), so padding never shows a
+/// sliver of the neighbouring line.
+fn trim_padding(rect: Rect, core: Rect, words: &[card::Word]) -> Rect {
+    let mut r = rect;
+    for w in words {
+        let x_over = w.left < r.x1 && r.x0 < w.right;
+        let y_over = w.top < r.y1 && r.y0 < w.bottom;
+        if x_over && w.bottom <= core.y0 && w.bottom > r.y0 {
+            r.y0 = w.bottom;
+        }
+        if x_over && w.top >= core.y1 && w.top < r.y1 {
+            r.y1 = w.top;
+        }
+        if y_over && w.right <= core.x0 && w.right > r.x0 {
+            r.x0 = w.right;
+        }
+        if y_over && w.left >= core.x1 && w.left < r.x1 {
+            r.x1 = w.left;
+        }
+    }
+    r
+}
+
+/// The words of a source image: the `.words.tsv` sidecar of a scratch render,
+/// else the text layer of an issue image (`--from images/x.png`) while it
+/// still matches the pixels. `None` when the image has neither.
+fn source_words(png: &Path) -> Result<Option<Vec<card::Word>>, String> {
+    let side = png.with_extension(SIDECAR_WORDS);
+    match fs::read_to_string(&side) {
+        Ok(t) => {
+            return textlayer::parse_rows(&t)
+                .map(Some)
+                .map_err(|e| format!("{}: {e}", side.display()));
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", side.display())),
+    }
+    Ok(textlayer::for_raw(png)?.ok().map(|l| l.words))
+}
+
+/// Union box of blocks `a..=z`, padded and clamped to the image.
+fn block_rect(
+    blocks: &[page::Block],
+    (a, z): (u32, u32),
+    pad: u32,
+    (w, h): (u32, u32),
+) -> Result<(Rect, Vec<&page::Block>), String> {
+    let sel: Vec<&page::Block> = blocks.iter().filter(|k| (a..=z).contains(&k.id)).collect();
+    if sel.len() as u64 != u64::from(z - a) + 1 {
+        return Err(format!(
+            "块号 {a}–{z} 超出目录（共 {} 块）",
+            blocks.iter().filter(|b| b.id > 0).count()
+        ));
+    }
+    let rect = Rect {
+        x0: sel
+            .iter()
+            .map(|k| k.x0)
+            .min()
+            .unwrap_or(0)
+            .saturating_sub(pad),
+        y0: sel
+            .iter()
+            .map(|k| k.y0)
+            .min()
+            .unwrap_or(0)
+            .saturating_sub(pad),
+        x1: sel
+            .iter()
+            .map(|k| k.x1)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(pad)
+            .min(w),
+        y1: sel
+            .iter()
+            .map(|k| k.y1)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(pad)
+            .min(h),
+    };
+    Ok((rect, sel))
+}
+
+fn do_block(ctx: &Ctx, b: &BlockCrop) -> Result<(), String> {
+    let r = ctx.resolve(&Source::Name(b.name.clone()))?;
+    ctx.check_free(&b.out)?;
+    let blocks = read_blocks(&r.png)?;
+    let words = source_words(&r.png)?.unwrap_or_default();
+    let img = Img::load(&r.png)?;
+    let mut rects = Vec::new();
+    let mut picked = Vec::new();
+    for &(a, z) in &b.parts {
+        let (padded, sel) = block_rect(&blocks, (a, z), b.pad, (img.w, img.h))?;
+        let (core, _) = block_rect(&blocks, (a, z), 0, (img.w, img.h))?;
+        let rect = trim_padding(padded, core, &words);
+        let cuts = edge_cuts(&words, rect);
+        if !cuts.is_empty() {
+            println!(
+                "注意：块 {a}–{z} 的裁切边缘切到文字 {}：多半是相邻元素叠在一起，换块号或调 --pad",
+                cuts.join("、")
+            );
+        }
+        if let Some(k) = sel.iter().find(|k| k.clipped) {
+            println!(
+                "注意：块 #{}「{}」只有一部分在截图里，加大 page 的 --height 或用 --skip 重截",
+                k.id,
+                clip(&k.text, 30)
+            );
+        }
+        for o in blocks.iter().filter(|o| o.id == 0) {
+            if o.x0 < rect.x1 && rect.x0 < o.x1 && o.y0 < rect.y1 && rect.y0 < o.y1 {
+                println!(
+                    "注意：裁切框与浮动元素 {}「{}」重叠（{},{}–{},{}），图里会带上它（网页本来就这样显示）；想避开就换 page 的 --width 重截",
+                    o.tag,
+                    clip(&o.text, 20),
+                    o.x0,
+                    o.y0,
+                    o.x1,
+                    o.y1
+                );
+            }
+        }
+        rects.push(rect);
+        picked.push(if a == z {
+            a.to_string()
+        } else {
+            format!("{a}-{z}")
+        });
+    }
+    let mut placed = Vec::new();
+    let canvas = if rects.len() == 1 {
+        placed.push((rects[0], (0, 0)));
+        img.crop(rects[0])?
+    } else {
+        let mut crops = Vec::new();
+        let mut y_off = 0u32;
+        for rect in &rects {
+            let c = img.crop(*rect)?;
+            placed.push((*rect, (0, y_off)));
+            y_off = y_off.saturating_add(c.h).saturating_add(b.gap);
+            crops.push(c);
+        }
+        // `auto`: the page colour in the first part's padding (its top-left
+        // corner), not the image's (5, 5), which on many pages is a header.
+        let bg = match b.bg {
+            Bg::Rgb([r, g, bl]) => [r, g, bl, 255],
+            Bg::Auto if b.pad > 0 => img
+                .rgba_at(rects[0].x0, rects[0].y0)
+                .map_or_else(|| auto_bg(&img), Ok)?,
+            Bg::Auto => auto_bg(&img)?,
+        };
+        stack(crops, b.gap, bg)?
+    };
+    let tool = tool_label(r.tool(), "DOM block crop");
+    let path = ctx.emit(&b.out, &canvas)?;
+    println!(
+        "{}  {}×{} px  来自 {}（{}×{}），块 {}",
+        path.display(),
+        canvas.w,
+        canvas.h,
+        r.name,
+        img.w,
+        img.h,
+        picked.join(",")
+    );
+    let mut rec = vec![
+        ("action", json!("block")),
+        ("url", json!(r.url(&b.url))),
+        ("name", json!(r.name)),
+        ("file", json!(b.out)),
+        ("blocks", json!(picked.join(","))),
+        (
+            "boxes",
+            Value::Array(rects.iter().map(|r| r.json()).collect()),
+        ),
+        ("full_size", json!([img.w, img.h])),
+        ("size", json!([canvas.w, canvas.h])),
+        ("tool", json!(tool)),
+    ];
+    if rects.len() > 1 {
+        rec.push(("gap", json!(b.gap)));
+    }
+    rec.extend(r.source_fields());
+    ctx.log(rec)?;
+    let parts: Vec<(&Path, Rect, (u32, u32))> = placed
+        .iter()
+        .map(|(rect, off)| (r.png.as_path(), *rect, *off))
+        .collect();
+    ctx.write_layer(&path, &parts, &tool)
+}
+
 /// The one `pg-*.png` pdftoppm wrote into `dir` (its numeric suffix depends on
 /// the page count of the document).
 fn find_page_png(dir: &Path) -> Result<PathBuf, String> {
@@ -2138,11 +2780,13 @@ fn find_page_png(dir: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// A rendered PDF page still in the work directory, with its text lines.
+/// A rendered PDF page still in the work directory, with its text lines
+/// and words.
 struct PageRender {
     png: PathBuf,
     size: (u32, u32),
     lines: Vec<Line>,
+    words: Vec<card::Word>,
 }
 
 /// pdftotext first (it fails fast when only xpdf's is found), then pdftoppm
@@ -2162,7 +2806,9 @@ fn render_page(p: &PdfPage, work: &Path) -> Result<PageRender, String> {
     .map_err(|e| {
         format!("{e}\n（若是不认识 -bbox-layout：需要 poppler 的 pdftotext，PATH 上的 xpdf 旧版没有这个选项，用 BARKING_POPPLER 指向 poppler 的 bin 目录）")
     })?;
-    let lines = parse_bbox_lines(&String::from_utf8_lossy(&text.stdout), p.dpi);
+    let xhtml = String::from_utf8_lossy(&text.stdout);
+    let lines = parse_bbox_lines(&xhtml, p.dpi);
+    let words = parse_bbox_words(&xhtml, p.dpi);
 
     let ppm = pick_tool(&dirs, "pdftoppm");
     run_capture(
@@ -2174,7 +2820,12 @@ fn render_page(p: &PdfPage, work: &Path) -> Result<PageRender, String> {
     )?;
     let png = find_page_png(work)?;
     let size = card::png_size(&png)?;
-    Ok(PageRender { png, size, lines })
+    Ok(PageRender {
+        png,
+        size,
+        lines,
+        words,
+    })
 }
 
 fn do_pdf(ctx: &Ctx, p: &PdfPage) -> Result<(), String> {
@@ -2200,7 +2851,12 @@ fn do_pdf(ctx: &Ctx, p: &PdfPage) -> Result<(), String> {
         // No text layer (a scanned PDF): leave no sidecar, so `lines` / `crop`
         // fall back to OCR instead of searching an empty list.
         let lines = (!page.lines.is_empty()).then_some(&page.lines[..]);
-        install_scratch(&page.png, &out, &prov, lines)?;
+        let words: Vec<(&str, String)> = if page.words.is_empty() {
+            Vec::new()
+        } else {
+            vec![(SIDECAR_WORDS, textlayer::rows_tsv(&page.words))]
+        };
+        install_scratch(&page.png, &out, &prov, lines, &words)?;
         Ok(page)
     });
     let _ = fs::remove_dir_all(&work);
@@ -2342,7 +2998,8 @@ fn do_crop(ctx: &Ctx, c: &AnchorCrop) -> Result<(), String> {
         ("tool", json!(tool)),
     ];
     rec.extend(r.source_fields());
-    ctx.log(rec)
+    ctx.log(rec)?;
+    ctx.write_layer(&path, &[(&r.png, span.rect, (0, 0))], &tool)
 }
 
 fn do_cropbox(ctx: &Ctx, src: &Source, out: &str, rect: Rect, url: &str) -> Result<(), String> {
@@ -2350,6 +3007,10 @@ fn do_cropbox(ctx: &Ctx, src: &Source, out: &str, rect: Rect, url: &str) -> Resu
     ctx.check_free(out)?;
     let img = Img::load(&r.png)?;
     let cropped = img.crop(rect)?;
+    let cuts = edge_cuts(&source_words(&r.png)?.unwrap_or_default(), rect);
+    if !cuts.is_empty() {
+        println!("注意：框的边缘切到文字 {}", cuts.join("、"));
+    }
     let tool = tool_label(r.tool(), "pixel-box crop");
     let path = ctx.emit(out, &cropped)?;
     println!(
@@ -2372,7 +3033,8 @@ fn do_cropbox(ctx: &Ctx, src: &Source, out: &str, rect: Rect, url: &str) -> Resu
         ("tool", json!(tool)),
     ];
     rec.extend(r.source_fields());
-    ctx.log(rec)
+    ctx.log(rec)?;
+    ctx.write_layer(&path, &[(&r.png, rect, (0, 0))], &tool)
 }
 
 fn do_stack(
@@ -2390,16 +3052,20 @@ fn do_stack(
     let mut records = Vec::new();
     let mut provenance: Vec<String> = Vec::new();
     let mut first_src: Option<PathBuf> = None;
+    let mut placed: Vec<(PathBuf, Rect, (u32, u32))> = Vec::new();
+    let mut y_off = 0u32;
     for (i, part) in parts.iter().enumerate() {
         let r = ctx.resolve(&part.src)?;
         if !sources.contains_key(&r.png) {
             sources.insert(r.png.clone(), Img::load(&r.png)?);
         }
         let img = &sources[&r.png];
-        crops.push(
-            img.crop(part.rect)
-                .map_err(|e| format!("--part {}（{}）：{e}", i + 1, r.png.display()))?,
-        );
+        let crop = img
+            .crop(part.rect)
+            .map_err(|e| format!("--part {}（{}）：{e}", i + 1, r.png.display()))?;
+        placed.push((r.png.clone(), part.rect, (0, y_off)));
+        y_off = y_off.saturating_add(crop.h).saturating_add(gap);
+        crops.push(crop);
         let mut rec = serde_json::Map::new();
         rec.insert("src".into(), json!(r.from.path));
         rec.insert("box".into(), part.rect.json());
@@ -2456,7 +3122,12 @@ fn do_stack(
         ("bg_auto", json!(*bg == Bg::Auto)),
         ("size", json!([canvas.w, canvas.h])),
         ("tool", json!(tool)),
-    ])
+    ])?;
+    let parts: Vec<(&Path, Rect, (u32, u32))> = placed
+        .iter()
+        .map(|(p, r, o)| (p.as_path(), *r, *o))
+        .collect();
+    ctx.write_layer(&path, &parts, &tool)
 }
 
 #[cfg(test)]
@@ -3994,7 +4665,7 @@ mod tests {
             url: Some("https://e.com".into()),
             ..Prov::default()
         };
-        install_scratch(&made, &out, &prov, None).unwrap();
+        install_scratch(&made, &out, &prov, None, &[]).unwrap();
         assert_eq!(fs::read(&out).unwrap(), b"new");
         assert!(!made.exists());
         assert!(
@@ -4006,13 +4677,13 @@ mod tests {
         let made = ctx.scratch.join("new2.png");
         fs::write(&made, b"new2").unwrap();
         let lines = [line(1, 2, "x")];
-        install_scratch(&made, &out, &Prov::default(), Some(&lines)).unwrap();
+        install_scratch(&made, &out, &Prov::default(), Some(&lines), &[]).unwrap();
         assert_eq!(
             fs::read_to_string(out.with_extension(SIDECAR_LINES)).unwrap(),
             "1\t2\tx\n"
         );
         // A failed install leaves neither a half image nor its sidecars.
-        let e = install_scratch(&ctx.scratch.join("missing.png"), &out, &prov, None);
+        let e = install_scratch(&ctx.scratch.join("missing.png"), &out, &prov, None, &[]);
         assert!(e.is_err());
         assert!(!out.exists() && !out.with_extension(SIDECAR_TOOL).exists());
         let _ = fs::remove_dir_all(&root);
@@ -4277,5 +4948,313 @@ mod tests {
             stack(vec![g.clone()], 0, [255, 0, 0, 255]).unwrap().ct,
             ColorType::Rgb
         );
+    }
+
+    #[test]
+    fn page_block_and_blocks_parse() {
+        let p = parse_ok(&[
+            "d",
+            "g",
+            "page",
+            "https://e.com/",
+            "n",
+            "--width",
+            "900",
+            "--skip",
+            "300",
+        ]);
+        let Action::Page(PageShot { r, skip }) = p.action else {
+            panic!("not a page")
+        };
+        assert_eq!((r.width, r.height, skip), (900, 1600, 300));
+        for own in [
+            "--user-data-dir=/x",
+            "--remote-debugging-port=9",
+            "--headless=old",
+            "--window-size=1,1",
+        ] {
+            let e = parse_err(&["d", "g", "page", "https://e.com/", "n", "--chrome-arg", own]);
+            assert!(e.contains("page 自己设定"), "{own}: {e}");
+        }
+        // render keeps accepting them, as before.
+        parse_ok(&[
+            "d",
+            "g",
+            "render",
+            "https://e.com/",
+            "n",
+            "--chrome-arg",
+            "--window-size=1,1",
+        ]);
+        assert!(
+            parse_err(&[
+                "d",
+                "g",
+                "page",
+                "https://e.com/",
+                "n",
+                "--chrome-arg",
+                "--no-sandbox"
+            ])
+            .contains("--no-sandbox")
+        );
+
+        let p = parse_ok(&["d", "g", "block", "n", "o.png", "2, 7-9", "--pad", "8"]);
+        let Action::Block(b) = p.action else {
+            panic!("not a block")
+        };
+        assert_eq!(b.parts, vec![(2, 2), (7, 9)]);
+        assert_eq!((b.pad, b.gap, &b.bg), (8, DEFAULT_PAD, &Bg::Auto));
+        for bad in ["0", "5-3", "a", "1,,2", ""] {
+            assert!(
+                parse_err(&["d", "g", "block", "n", "o.png", bad]).contains("块号"),
+                "{bad}"
+            );
+        }
+        assert!(parse_err(&["d", "g", "block", "n", "../o.png", "1"]).contains("输出名"));
+        let p = parse_ok(&["d", "g", "blocks", "n", "--find", "人工智能"]);
+        assert_eq!(
+            p.action,
+            Action::Blocks {
+                name: "n".into(),
+                find: Some("人工智能".into())
+            }
+        );
+    }
+
+    #[test]
+    fn fold_drops_spaces_next_to_cjk_only() {
+        assert_eq!(fold("坚持 立 德  树人"), "坚持立德树人");
+        assert_eq!(fold("AI 为翼，Hello  World"), "ai为翼，hello world");
+        let lines = [
+            line(0, 10, "坚 持 立 德 树 人 ， 塑 造"),
+            line(20, 30, "end"),
+        ];
+        assert_eq!(find_line(&lines, "坚持立德树人", 0), Some(0));
+        assert_eq!(find_line(&lines, "立德", 0), Some(0));
+    }
+
+    fn lword(text: &str, l: u32, t: u32, r: u32, b: u32) -> card::Word {
+        card::Word {
+            text: text.into(),
+            left: l,
+            top: t,
+            right: r,
+            bottom: b,
+            conf: 100.0,
+            line: (1, 0, 0),
+        }
+    }
+
+    #[test]
+    fn padding_stops_at_neighbouring_text_and_cuts_are_reported() {
+        let core = Rect {
+            x0: 100,
+            y0: 100,
+            x1: 300,
+            y1: 200,
+        };
+        let padded = Rect {
+            x0: 76,
+            y0: 76,
+            x1: 324,
+            y1: 224,
+        };
+        let words = [
+            lword("above", 120, 60, 200, 90), // its bottom is in the top padding
+            lword("below", 120, 210, 200, 240), // its top is in the bottom padding
+            lword("inside", 120, 120, 200, 140),
+            lword("far", 500, 500, 520, 520),
+        ];
+        let r = trim_padding(padded, core, &words);
+        assert_eq!(
+            r,
+            Rect {
+                x0: 76,
+                y0: 90,
+                x1: 324,
+                y1: 210
+            }
+        );
+        assert!(edge_cuts(&words, r).is_empty());
+        let cut = edge_cuts(
+            &words,
+            Rect {
+                x0: 150,
+                y0: 100,
+                x1: 300,
+                y1: 200,
+            },
+        );
+        assert_eq!(cut, ["「inside」(120,120–200,140)"]);
+    }
+
+    #[test]
+    fn pdf_words_keep_block_and_line() {
+        let x = r#"<flow><block xMin="0" yMin="0" xMax="9" yMax="9"><line xMin="0" yMin="0" xMax="9" yMax="9">
+<word xMin="72.0" yMin="72.0" xMax="108.5" yMax="80.2">Hello</word><word xMin="110" yMin="72" xMax="120" yMax="80">&amp;</word></line>
+<line xMin="0" yMin="0" xMax="9" yMax="9"><word xMin="72" yMin="90" xMax="80" yMax="98">x</word></line></block>
+<block xMin="0" yMin="0" xMax="9" yMax="9"><line xMin="0" yMin="0" xMax="9" yMax="9"><word xMin="1" yMin="1" xMax="1" yMax="2">empty</word><word xMin="1" yMin="1" xMax="2" yMax="2">y</word></line></block></flow>"#;
+        let ws = parse_bbox_words(x, 144);
+        type Row<'a> = (&'a str, (u32, u32, u32), [u32; 4]);
+        let got: Vec<Row> = ws
+            .iter()
+            .map(|w| (w.text.as_str(), w.line, [w.left, w.top, w.right, w.bottom]))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Hello", (1, 0, 1), [144, 144, 217, 161]),
+                ("&", (1, 0, 1), [220, 144, 240, 160]),
+                ("x", (1, 0, 2), [144, 180, 160, 196]),
+                ("y", (2, 0, 1), [2, 2, 4, 4]),
+            ]
+        );
+    }
+
+    /// A scratch image `p` with a block catalogue and words, as `page`
+    /// leaves it.
+    fn page_scratch(ctx: &Ctx) {
+        fs::create_dir_all(&ctx.scratch).unwrap();
+        let png = ctx.scratch_png("p");
+        fs::write(&png, test_img(60, 40, ColorType::Rgb).encode().unwrap()).unwrap();
+        let blocks = [
+            page::Block {
+                id: 1,
+                x0: 10,
+                y0: 5,
+                x1: 50,
+                y1: 12,
+                tag: "h1".into(),
+                clipped: false,
+                text: "T".into(),
+            },
+            page::Block {
+                id: 2,
+                x0: 10,
+                y0: 20,
+                x1: 40,
+                y1: 30,
+                tag: "p".into(),
+                clipped: false,
+                text: "P".into(),
+            },
+            page::Block {
+                id: 0,
+                x0: 55,
+                y0: 0,
+                x1: 60,
+                y1: 40,
+                tag: "fixed:div".into(),
+                clipped: false,
+                text: "share".into(),
+            },
+        ];
+        fs::write(
+            png.with_extension(SIDECAR_BLOCKS),
+            page::blocks_tsv(&blocks),
+        )
+        .unwrap();
+        let words = [
+            lword("T", 12, 6, 20, 11),
+            lword("P", 12, 21, 20, 29),
+            lword("Q", 22, 21, 30, 29),
+        ];
+        fs::write(
+            png.with_extension(SIDECAR_WORDS),
+            textlayer::rows_tsv(&words),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn block_stacks_parts_and_carries_the_text_layer() {
+        let (ctx, root) = test_ctx("block");
+        page_scratch(&ctx);
+        let b = BlockCrop {
+            name: "p".into(),
+            out: "o.png".into(),
+            parts: vec![(1, 1), (2, 2)],
+            pad: 2,
+            gap: 4,
+            bg: Bg::Rgb([255, 255, 255]),
+            url: String::new(),
+        };
+        do_block(&ctx, &b).unwrap();
+        let out = ctx.issue.images().join("o.png");
+        let img = Img::load(&out).unwrap();
+        // Part 1: [8,3)-(52,14) → 44×11; part 2: [8,18)-(42,32) → 34×14.
+        assert_eq!((img.w, img.h), (44, 11 + 4 + 14));
+        let Ok(layer) = textlayer::for_raw(&out).unwrap() else {
+            panic!("no layer")
+        };
+        let got: Vec<(&str, u32, [u32; 2])> = layer
+            .words
+            .iter()
+            .map(|w| (w.text.as_str(), w.line.0 >> 24, [w.left, w.top]))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("T", 0, [4, 3]),
+                ("P", 1, [4, 15 + 3]),
+                ("Q", 1, [14, 15 + 3])
+            ]
+        );
+        let log = fs::read_to_string(ctx.issue.sources().join("t-shots-log.jsonl")).unwrap();
+        assert!(
+            log.contains("\"action\":\"block\"") && log.contains("\"blocks\":\"1,2\""),
+            "{log}"
+        );
+        assert!(do_block(&ctx, &b).unwrap_err().contains("拒绝覆盖"));
+        // A crop of that output (`--from images/o.png`) inherits its layer.
+        let rect = Rect {
+            x0: 0,
+            y0: 15,
+            x1: 44,
+            y1: 29,
+        };
+        do_cropbox(&ctx, &Source::File(out.clone()), "o2.png", rect, "").unwrap();
+        let o2 = ctx.issue.images().join("o2.png");
+        let Ok(layer2) = textlayer::for_raw(&o2).unwrap() else {
+            panic!("no inherited layer")
+        };
+        let got2: Vec<(&str, [u32; 2])> = layer2
+            .words
+            .iter()
+            .map(|w| (w.text.as_str(), [w.left, w.top]))
+            .collect();
+        assert_eq!(got2, [("P", [4, 3]), ("Q", [14, 3])]);
+        let e = do_block(
+            &ctx,
+            &BlockCrop {
+                out: "x.png".into(),
+                parts: vec![(2, 3)],
+                ..b
+            },
+        )
+        .unwrap_err();
+        assert!(e.contains("超出目录（共 2 块）"), "{e}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_crop_without_words_removes_a_stale_layer() {
+        let (ctx, root) = test_ctx("stale-layer");
+        fs::create_dir_all(&ctx.scratch).unwrap();
+        let png = ctx.scratch_png("bare");
+        fs::write(&png, test_img(20, 20, ColorType::Rgb).encode().unwrap()).unwrap();
+        let stale = textlayer::layer_path(&ctx.issue.dir, "o.png");
+        fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        fs::write(&stale, "old").unwrap();
+        let rect = Rect {
+            x0: 0,
+            y0: 0,
+            x1: 10,
+            y1: 10,
+        };
+        do_cropbox(&ctx, &Source::Name("bare".into()), "o.png", rect, "").unwrap();
+        assert!(!stale.exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }

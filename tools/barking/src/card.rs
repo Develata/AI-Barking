@@ -981,6 +981,33 @@ impl Spec {
     }
 }
 
+/// How an annotated screenshot's quotes are located, for its fingerprint.
+enum LayerId {
+    /// A text layer that matches the base image: identified by its hash.
+    Use(String),
+    /// A layer file that cannot be read: the render will say why.
+    Broken,
+    Ocr,
+}
+
+fn layer_id(spec: &Spec, a: &Annot, images: &Path) -> LayerId {
+    let Some(raw) = spec.raw_path(a, images) else {
+        return LayerId::Ocr;
+    };
+    match crate::textlayer::for_raw(&raw) {
+        Ok(Ok(l)) => LayerId::Use(format!("text-layer {}", l.file_hash)),
+        Ok(Err(crate::textlayer::Unused::Stale)) => {
+            println!(
+                "（{} 的文字层与图片像素不符（图换过？），改用 OCR）",
+                raw.file_name().and_then(|n| n.to_str()).unwrap_or_default()
+            );
+            LayerId::Ocr
+        }
+        Ok(Err(crate::textlayer::Unused::Absent)) => LayerId::Ocr,
+        Err(_) => LayerId::Broken,
+    }
+}
+
 /// An output name without its `publish/` directory.
 pub fn leaf_name(name: &str) -> &str {
     name.strip_prefix(PUBLISH_DIR)
@@ -1236,32 +1263,37 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
         if !only.is_empty() && !only.contains(&out.as_str()) {
             continue;
         }
-        let ocr = match job {
+        let ocr: Option<String> = match job {
             // A page whose notes are all gloss-only never runs OCR.
             Job::Annot(a)
                 if a.note
                     .iter()
                     .any(|n| n.quote.is_some() || n.rects.is_some()) =>
             {
-                ocr_ids
-                    .entry(a.lang.as_str())
-                    .or_insert_with(|| {
-                        let id = ocr_identity(&a.lang);
-                        if id.is_none() {
-                            println!(
-                                "（认不出 Tesseract 或语言包 {}，用它的批注图不记缓存、每次重渲）",
-                                a.lang
-                            );
-                        }
-                        id
-                    })
-                    .as_deref()
+                match layer_id(&spec, a, &images) {
+                    LayerId::Use(id) => Some(id),
+                    // Rendering reports it; never cached meanwhile.
+                    LayerId::Broken => None,
+                    LayerId::Ocr => ocr_ids
+                        .entry(a.lang.as_str())
+                        .or_insert_with(|| {
+                            let id = ocr_identity(&a.lang);
+                            if id.is_none() {
+                                println!(
+                                    "（认不出 Tesseract 或语言包 {}，用它的批注图不记缓存、每次重渲）",
+                                    a.lang
+                                );
+                            }
+                            id
+                        })
+                        .clone(),
+                }
             }
-            _ => Some(""),
+            _ => Some(String::new()),
         };
         // No fingerprint, no caching: the card always renders.
         let fp = (tool.as_deref())
-            .zip(ocr)
+            .zip(ocr.as_deref())
             .map(|(t, ocr)| spec.fingerprint(&job, &images, avatar.as_deref(), t, ocr))
             .transpose()?;
         let png = images.join(&out);
@@ -2041,8 +2073,24 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
     }
     let raw = spec.raw_path(a, images).ok_or("out 须为 .png 文件名")?;
     let (w, h) = png_size(&raw)?;
-    // OCR runs at most once per image, on first need.
+    // OCR runs at most once per image, on first need; a text layer that
+    // matches the image replaces it.
     let mut ocr: Option<Vec<Word>> = None;
+    let mut from_layer = false;
+    if a.note.iter().any(|n| n.quote.is_some())
+        && let Ok(layer) = crate::textlayer::for_raw(&raw)?
+    {
+        ocr = Some(layer.words);
+        from_layer = true;
+    }
+    let said = |e: String| {
+        if from_layer {
+            e.replace("OCR 结果", "文字层")
+                .replace("OCR 词", "文字层的词")
+        } else {
+            e
+        }
+    };
 
     // Pass 1: highlight and underline boxes per note, in raw-image pixels.
     // Every note is tried, so one round shows all quotes that fail to match.
@@ -2063,7 +2111,7 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
                     Some(found.words),
                 ),
                 Err(e) => {
-                    errs.push(format!("第 {c} 条 quote：{e}"));
+                    errs.push(format!("第 {c} 条 quote：{}", said(e)));
                     continue;
                 }
             },
@@ -2077,7 +2125,7 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
                     uls.extend(found.lines);
                 }
                 Ok(_) => errs.push(format!("第 {c} 条 underline「{u}」不在本条 quote 范围内")),
-                Err(e) => errs.push(format!("第 {c} 条 underline：{e}")),
+                Err(e) => errs.push(format!("第 {c} 条 underline：{}", said(e))),
             }
         }
     }
@@ -2343,7 +2391,9 @@ fn layout_state(dom: &str) -> Option<&str> {
     Some(&dom[start..start + len])
 }
 
-/// A Tesseract word with its box in raw-image pixels.
+/// A Tesseract word with its box in raw-image pixels (or one from a text
+/// layer, see [`crate::textlayer`]).
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Word {
     pub(crate) text: String,
     pub(crate) left: u32,
@@ -4605,5 +4655,73 @@ note = []
                 .iter()
                 .any(|e| e.contains("[[event]]"))
         );
+    }
+
+    /// A text layer that matches the base image replaces OCR: the quote is
+    /// found in it with a language Tesseract does not have, and the cache key
+    /// names the layer. Once the image changes the layer is stale and unused.
+    #[test]
+    fn a_matching_text_layer_locates_quotes_without_ocr() {
+        let dir = scratch("layer");
+        let images = dir.join("images");
+        fs::create_dir_all(&images).unwrap();
+        let spec: Spec = toml::from_str(
+            r#"
+date = "12月9日"
+[[annot]]
+out = "01-x.png"
+title = "t"
+source = "s"
+lang = "no-such-tesseract-language"
+[[annot.note]]
+quote = "人工智能"
+underline = "智能"
+gloss = "g"
+"#,
+        )
+        .unwrap();
+        let raw = images.join("01-x-raw.png");
+        let write_raw = |v: u8| {
+            let file = fs::File::create(&raw).unwrap();
+            let mut enc = png::Encoder::new(file, 200, 60);
+            enc.set_color(png::ColorType::Rgb);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&vec![v; 200 * 60 * 3])
+                .unwrap();
+        };
+        write_raw(250);
+        let w = |t: &str, l: u32| Word {
+            text: t.into(),
+            left: l,
+            top: 10,
+            right: l + 20,
+            bottom: 30,
+            conf: 100.0,
+            line: (1, 0, 0),
+        };
+        let words = ["发", "展", "人", "工", "智", "能"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| w(t, 10 + 20 * i as u32))
+            .collect::<Vec<_>>();
+        crate::textlayer::write(&dir, &raw, &words, "test").unwrap();
+        let a = &spec.annot[0];
+        assert!(matches!(layer_id(&spec, a, &images), LayerId::Use(_)));
+        let work = dir.join("work");
+        fs::create_dir_all(&work).unwrap();
+        let html = annot_html(&spec, a, &images, &work).unwrap();
+        // 人 starts at x 50, 能 ends at x 130 (the card pads by 2 px); the
+        // underline runs under 智能 (x 90-130).
+        assert!(
+            html.contains(r#"class="hl c1" style="left:48px; top:9px; width:84px; height:22px""#)
+                && html.contains(r#"class="ul" style="left:88px; top:31px; width:44px""#),
+            "{html}"
+        );
+        // Other pixels: the layer is stale, so OCR is needed and fails here.
+        write_raw(10);
+        assert!(matches!(layer_id(&spec, a, &images), LayerId::Ocr));
+        assert!(annot_html(&spec, a, &images, &work).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,5 +1,6 @@
 mod archive;
 mod card;
+mod cdp;
 mod config;
 mod cover;
 mod coverkit;
@@ -10,6 +11,7 @@ mod handoff;
 mod identity;
 mod lint;
 mod offsite;
+mod page;
 mod publish;
 mod repo;
 mod review;
@@ -18,6 +20,7 @@ mod sheet;
 mod ship;
 mod shot;
 mod status;
+mod textlayer;
 
 use std::io;
 use std::path::{Path, PathBuf};
