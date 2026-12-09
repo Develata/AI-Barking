@@ -13,7 +13,7 @@
 1. `AGENTS.md`：交付格式。
 2. `EDITORIAL.md`：重点读“事实分级”（L1–L7，含平台名一条）与“速览”两节。额度重置不进速览，也不要取证。
 3. `templates/codex-evidence.md`：取证要求（2 倍像素比截图、官方图表截全、evidence 表格格式与状态用词、不暴露抓取者信息）。路径里的 `{{YYMM}}/{{MMDD}}` 即 `{YYMM}/{MMDD}`。
-4. 存档、截图、热度统计用仓库自带的 `barking` 子命令，不要为同一件事另写脚本：`barking fetch <期次目录> <组前缀> <清单文件|->`（按 `name<TAB>url` 清单批量存档网页与 PDF：正文、`.headers`、`.txt` 一次写好，限时并发，结果记入 `sources/<组>-fetch-log.jsonl`；blocked/failed 条目改用 opencli 取；curl 只用于个别一次性请求）、`barking html2txt <in.html> <out.txt>`（HTML 存档转文本）、`barking shot <期次目录> <组前缀> render|pdf|lines|crop|cropbox|stack`（headless Chrome 截图、PDF 渲页、按锚点或像素框裁切与拼接，每次动作自动追加到 `sources/<组>-shots-log.jsonl`）、`barking heat <期次目录> <组前缀>`（Hacker News 与 Reddit 热度）。调用形式 `cargo run --release --manifest-path tools/barking/Cargo.toml -- <子命令> …`，用法见不带参数运行的输出。上期的存档与截图记录可参考（只读，不改原文件）：{PREV_ISSUES}。本期自写的脚本放到 `docs/{YYMM}/{MMDD}/sources/`，文件名以组号开头（{PREFIXES}）。踩过的坑：HTTP 200 不等于拿到正文（可能是 challenge 页或付费墙）；WebFetch 对 businessinsider.com、theverge.com、arstechnica.com 被拒，改用 curl 或 opencli；不用 firecrawl（2026-10-19 起 Develata 决定，取网页默认 curl 与 opencli）；X 帖子与 X 长文可用 `https://api.fxtwitter.com/status/<id>` 取公开 JSON（不含抓取者信息），或 X 官方嵌入 `https://platform.twitter.com/embed/Tweet.html?id=<id>` 在匿名 headless Chrome 渲染后截帖子卡片；PDF 渲页截图用 `barking shot pdf`（内部调用 poppler：Windows 为 Scoop 版，Linux 为 apt 的 poppler-utils），转文本存档用同一 poppler 的 `pdftotext -enc UTF-8 -layout`；headless Chrome：`--headless=new --user-data-dir=<临时目录> --force-device-scale-factor=2 --window-size=700,H --timeout=30000`，输出用本机绝对路径（Windows 写 `E:\…` 形式，见 `docs/workflow/hosts.md`），重页面别用 `--virtual-time-budget`；需要审批而被拒的操作如实记录，不要硬绕。
+4. 存档、截图、热度统计用仓库自带的 `barking` 子命令，不要为同一件事另写脚本：`barking fetch <期次目录> <组前缀> <清单文件|->`（按 `name<TAB>url` 清单批量存档网页与 PDF：正文、`.headers`、`.txt` 一次写好，限时并发，结果记入 `sources/<组>-fetch-log.jsonl`；blocked/failed 条目改用 opencli 取；curl 只用于个别一次性请求）、`barking html2txt <in.html> <out.txt>`（HTML 存档转文本）、`barking shot <期次目录> <组前缀> page|blocks|block|render|pdf|lines|crop|cropbox|stack`（公开网页默认 `page` → `blocks --find` → `block` 按块裁，不猜像素框；另有 PDF 渲页、按锚点或像素框裁切与拼接，每次动作自动追加到 `sources/<组>-shots-log.jsonl`）、`barking heat <期次目录> <组前缀>`（Hacker News 与 Reddit 热度）。调用形式 `cargo run --release --manifest-path tools/barking/Cargo.toml -- <子命令> …`，用法见不带参数运行的输出。上期的存档与截图记录可参考（只读，不改原文件）：{PREV_ISSUES}。本期自写的脚本放到 `docs/{YYMM}/{MMDD}/sources/`，文件名以组号开头（{PREFIXES}）。踩过的坑：HTTP 200 不等于拿到正文（可能是 challenge 页或付费墙）；WebFetch 对 businessinsider.com、theverge.com、arstechnica.com 被拒，改用 curl 或 opencli；不用 firecrawl（2026-10-19 起 Develata 决定，取网页默认 curl 与 opencli）；X 帖子与 X 长文可用 `https://api.fxtwitter.com/status/<id>` 取公开 JSON（不含抓取者信息），或 X 官方嵌入 `https://platform.twitter.com/embed/Tweet.html?id=<id>` 在匿名 headless Chrome 渲染后截帖子卡片；PDF 渲页截图用 `barking shot pdf`（内部调用 poppler：Windows 为 Scoop 版，Linux 为 apt 的 poppler-utils），转文本存档用同一 poppler 的 `pdftotext -enc UTF-8 -layout`；headless Chrome：`--headless=new --user-data-dir=<临时目录> --force-device-scale-factor=2 --window-size=700,H --timeout=30000`，输出用本机绝对路径（Windows 写 `E:\…` 形式，见 `docs/workflow/hosts.md`），重页面别用 `--virtual-time-budget`；需要审批而被拒的操作如实记录，不要硬绕。
 5. 本期要避免与之重复的已发内容：`daily-scan.md` 文末“已发过”与“近 3 天速览已收”{UNPUBLISHED}。
 
 ## 通用规则
@@ -22,7 +22,7 @@
 - 下面的“已知情况”来自两份扫描回贴（ChatGPT、WorkBuddy）与主执行方的初步核对，**可能有错**。你必须独立复核；与你存档不符的，以原文为准，并写进“扫描说法勘误”。
 - 每条说法按 `templates/codex-evidence.md` 第 4 条格式记一行，状态只用：已找到 / 部分支持 / 与说法不符 / 未找到一手来源。逐字摘句用原语言原文。
 - 同一指标不同来源数值不一致时，全部记录，不要自行取舍。
-- 图片（仅 {SHOT_GROUPS} 组）：每组在自己的编号区间内用 `NN-简短英文名.png`（{IMAGE_RANGES}），2 倍像素比，宽度不超过 1400 px，保留完整背景与上下文（标题、前后文、图表标题与图例），不要只截一行；裁切边界落在文字行之间。不重绘、不改数字、不用转载图。深色底页面也可以截，但在日志里注明。{ROUNDUP_SHOT_NOTE}
+- 图片（仅 {SHOT_GROUPS} 组）：截图分两拨（2026-12-09 起）：本组只截社交平台帖子与可能删改的页面、只有登录态或 opencli 能打开的页面、官方 benchmark 表格与评测图；其余页面只存档，在 evidence 表逐字记下要配图的摘句、截图列写“后补”，正文定稿后由主执行方统一出图。本组截的图在自己的编号区间内用 `NN-简短英文名.png`（{IMAGE_RANGES}），2 倍像素比，宽度不超过 1400 px，保留完整背景与上下文（标题、前后文、图表标题与图例），不要只截一行；裁切边界落在文字行之间。不重绘、不改数字、不用转载图。深色底页面也可以截，但在日志里注明。{ROUNDUP_SHOT_NOTE}
 - 平台名：X 等大陆无法访问的平台上的帖子，只截帖子卡片本身；存档写盘前把抓取者的头像链接、昵称与 handle 替换为占位符；只在登录态可见的页面不存档。交付前对 `docs/{YYMM}/{MMDD}/` grep 一遍确认无泄露。
 - 私人个体：只记录其公开的职业身份与公开发言，不收集住址、家庭等个人信息。
 - 浏览器已登录会话可以使用，但不要自行登录、输入凭据或接受非必要 Cookie；不发帖、不点赞、不评论、不关注。**付费墙不绕过**，打不开就记失败并继续；不用镜像/转载站或代理域名（web.archive.org 快照只可用于查看“某页面以前写了什么”，须注明）。不要运行会读取本机浏览器 Cookie 的工具。
@@ -39,7 +39,7 @@
 ## 验收
 
 - 本组清单每条在 `evidence-<组>.md` 有一行，状态为四种之一。
-- 所有被引截图在 `docs/{YYMM}/{MMDD}/images/` 本组区间内实际存在，并已逐张打开目视确认文字清楚、范围正确。
+- 本组当场截的截图在 `docs/{YYMM}/{MMDD}/images/` 本组区间内实际存在，并已用 `barking sheet` 联系表目视确认文字清楚、范围正确；“后补”行的原文摘句逐字取自存档 `.txt`（出图时按它找块）。
 - 另附本组的“可能的吠点”（原文里有、但线索摘要没提或说反的条件与限制，每条一句注明出处；再扫该事件在 Hacker News、Reddit 等社区的高赞评论，摘出有理有据的质疑，注评论链接与得分，仅作线索 L6）、“夸大说法实例”（把事件写歪的中英文标题或文章：原站 URL、原句逐字、发布时间、发布方；找不到就写找不到）、“扫描说法勘误”、“对读者”四节。“可能的吠点”尽量写成“说法 vs 证据”：说法原句与证据两边各自的数字、单位、基线与出处，不只给相对变化（2026-11-18 起，`EDITORIAL.md`“对比”）。“对读者”列读者能做什么、受不受影响的已核实事实——开关或设置在哪、价格、开放范围与时间、哪些人不受影响——每条注出处；没有就写“无”。{ROUNDUP_ACCEPT_NOTE}
 - `git status --short` 中只新增 `docs/{YYMM}/{MMDD}/` 下本组文件（及本派工单）{KEEP_CHANGES}。
 
@@ -65,7 +65,7 @@
 |---|---|---|
 | {GROUP}1 | （待填） | （待填） |
 
-卡片清单：至少一张事实批注图，每条吠点尽量配一张依据截图；取证截图照常按本组编号区间放在 `images/`（不放 `images/publish/`）。正式配图（`images/publish/` 里按上传顺序编号的那一套，含本主帖的事件卡、吠点卡）由主执行方按正文渲染和编排，不占本组编号；批注底图将由主执行方从取证截图裁出为 `images/<名>-raw.png`。
+卡片清单：至少一张事实批注图，每条吠点尽量配一张依据截图；本组当场截的图按本组编号区间放在 `images/`（不放 `images/publish/`），其余写“后补”并逐字记摘句，由主执行方定稿后出图。正式配图（`images/publish/` 里按上传顺序编号的那一套，含本主帖的事件卡、吠点卡）由主执行方按正文渲染和编排，不占本组编号；批注底图将由主执行方从取证截图裁出为 `images/<名>-raw.png`。
 
 对读者：本组交卷时附“对读者”一节（见“验收”）。主执行方起草本主帖的“对你”句只用这一节里已核实的事实（2026-11-18 起，`EDITORIAL.md`“正文结构”）。
 

@@ -91,13 +91,14 @@
 默认读完 `AGENTS.md` 后，制作并交付一期 AI 资讯的标准命令流：
 
 1. **定新期号与选题**：查 `docs/` 下最新一期目录 `+1` 定本期 `<YYMM>/<MMDD>`（不问 Develata、不按系统时钟推算）；对照 `daily-scan.md`“已发过”与“近 3 天速览已收”去重后列候选及吠点，由 Develata 拍板。 期号与去重用 `barking dedup "候选1关键词;别名" "候选2关键词" …`：先打印新期号与目录，再按候选列出已发过、近 3 天速览已收与各期标题里的命中行；只读命中行，不通读 `daily-scan.md`。
-2. **取证派工**：`opencli doctor` → `barking handoff docs/<YYMM>/<MMDD> --groups "..."` → 填好各组“已知情况”后 `barking handoff docs/<YYMM>/<MMDD> --slices`（按组切出精简派工单，附事实分级、取证要求等规范摘录）→ 每个子代理只给本组切片路径，并行/串行取证（内部使用 `barking fetch`、`barking shot`、`barking html2txt`、`barking heat` 与 `opencli`）。
+2. **取证派工**：`opencli doctor` → `barking handoff docs/<YYMM>/<MMDD> --groups "..."` → 填好各组“已知情况”后 `barking handoff docs/<YYMM>/<MMDD> --slices`（按组切出精简派工单，附事实分级、取证要求等规范摘录）→ 每个子代理只给本组切片路径，并行/串行取证（内部使用 `barking fetch`、`barking shot`、`barking html2txt`、`barking heat` 与 `opencli`）。取证阶段只截必须当场截的图（社交平台帖子与可能删改的页面、只有登录态或 opencli 能打开的页面、官方表格与评测图），其余只存档并逐字记下要配图的摘句（2026-12-09 起）。
 3. **抽查与起草**：先到先审先写（核对一批截图时用 `barking sheet <输出.png> <图…>` 拼成带编号的联系表，一次读图），产出 `sources/titles.md`、`doc_<MMDD>_publish.txt`、`sources/fact-check.md`、`sources/README.md`、`images/README.md`。
 4. **并行初审**：
    - 读者稿检查：`barking review docs/<YYMM>/<MMDD> --style --reviewer <异家族> --executor <本家族> --run`（提示词见 `templates/style-review.md`），结果自动存 `sources/style-review.md`，补“采纳”节。
    - 第一轮反向核验：`barking review docs/<YYMM>/<MMDD> --reverse --reviewer <异家族> --executor <本家族> [--run]`。`--run` 必须声明主执行方家族（`--executor` 或环境变量 `BARKING_EXECUTOR`），与复核方同家族时工具拒绝运行。
 5. **封面与卡片**（可与第 4 步并行）：
    - 封面：`barking cover-draw docs/<YYMM>/<MMDD>` → 写 A/B 提示词 → 等读者稿检查与第一轮反向核验回来、标题冻结（见 `EDITORIAL.md`“封面”的时机一条）→ 生图 A/B 候选 → 逐字与前 3 期对比验收 → 复制至 `images/publish/00-cover.png`（速览专帖跳过生图，由 `barking card` 渲模板封面）。
+   - 后补截图（2026-12-09 起）：标题与正文冻结后，主执行方把要配的图写成 `sources/shot-list.md`（每行：输出名、URL、`--find` 用的摘句、备注），派一个廉价子代理（Haiku）逐行 `barking shot page` → `blocks --find` → `block`，交回一张 `barking sheet` 联系表，主执行方读联系表验收。按摘句找不到块说明页面已改：当作核验信号回存档对照、记入 `sources/fact-check.md`，不拿邻近段落凑图；`fetch` 存档仍是证据本身。批注底图也用 `block` 直接出成 `images/<名>-raw.png`，带文字层，`barking card` 定位引文时不再 OCR。
    - 卡片：填 `images/cards.toml` → `barking card docs/<YYMM>/<MMDD>` → 打开成图逐张自查。
 6. **二轮复核**：卡片渲染且一轮 BLOCKER 改完后，跑 `barking review docs/<YYMM>/<MMDD> --visual --reviewer <异家族> --executor <本家族> [--run]`，并视改动情况补一轮 `--reverse` 短审（可与视觉复核同时跑）；结论记入 `sources/fact-check.md`。再往后的轮次按 `EDITORIAL.md` 核验流程第 5 步的“收敛”一条：只为事实性 BLOCKER 开，反向累计最多四轮、视觉最多两轮，到上限的争议写进交付回报，不再循环。
 7. **机械校验**：`barking lint docs/<YYMM>/<MMDD>`，必须 `0 个错误`。
