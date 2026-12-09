@@ -295,21 +295,25 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
     }
     // Every text is read here, once: one that cannot be read is an error,
     // never a silent "no hit".
+    let logged: Vec<&str> = log.iter().filter_map(|(_, f)| f.txt.as_deref()).collect();
+    let is_logged = |p: &PathBuf| logged.iter().any(|t| issue.root.join(t) == *p);
     let mut texts: Vec<(PathBuf, String)> = Vec::new();
     let mut lists: Vec<&PathBuf> = Vec::new();
     for p in &txts {
         let bytes = fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
         let text = String::from_utf8_lossy(&bytes).into_owned();
-        if is_fetch_list(&text) {
+        // What `fetch` logged as a page's text is page text, whatever it
+        // looks like (a TSV of names and links); only other files are
+        // judged by shape.
+        if !is_logged(p) && is_fetch_list(&text) {
             lists.push(p);
         } else if !o.terms.is_empty() {
             texts.push((p.clone(), text));
         }
     }
-    let logged: Vec<&str> = log.iter().filter_map(|(_, f)| f.txt.as_deref()).collect();
     let extra: Vec<&PathBuf> = txts
         .iter()
-        .filter(|p| !logged.iter().any(|t| issue.root.join(t) == **p))
+        .filter(|p| !is_logged(p))
         .filter(|p| !lists.contains(p))
         .collect();
     if !extra.is_empty() {

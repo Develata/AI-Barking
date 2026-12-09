@@ -159,6 +159,14 @@ impl Ws {
                 // timeout is set again before every read call.
                 loop {
                     let wait = wait_until.min(hard_until);
+                    // Past the wait, no new message is begun, even if
+                    // control frames keep arriving.
+                    if remaining(wait).is_err() {
+                        if Instant::now() >= hard_until {
+                            return Err("等待 Chrome 超时".into());
+                        }
+                        return Ok(None);
+                    }
                     if self
                         .reader
                         .get_ref()

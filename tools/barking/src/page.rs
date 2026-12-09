@@ -61,9 +61,10 @@ const PROBE: &str = r#"(() => {
     return v;
   };
   // The box an element's content is clipped to by its ancestors' overflow
-  // (per axis), as [l, t, r, b]. A fixed element escapes its ancestors'
-  // clips. Approximate: an absolutely positioned descendant may escape a
-  // clip this still applies (its words are dropped).
+  // (per axis), as [l, t, r, b]: each clipping ancestor's padding box (the
+  // edge `overflow` clips at). Conservative: every ancestor's clip applies,
+  // even to fixed or absolutely positioned content that may escape it; that
+  // can drop shown words, never keep hidden ones.
   const INF = [-Infinity, -Infinity, Infinity, Infinity];
   const clipMemo = new Map();
   const clipBox = el => {
@@ -71,28 +72,33 @@ const PROBE: &str = r#"(() => {
     let c = clipMemo.get(el);
     if (c) return c;
     const st = cs(el);
-    c = st.position === 'fixed' ? INF : clipBox(el.parentElement);
+    c = clipBox(el.parentElement);
+    // `overflow` does not apply to inline boxes.
     const cx = st.overflowX !== 'visible', cy = st.overflowY !== 'visible';
-    if (cx || cy) {
+    if ((cx || cy) && st.display !== 'inline') {
       const r = el.getBoundingClientRect();
-      c = [cx ? Math.max(c[0], r.left) : c[0], cy ? Math.max(c[1], r.top) : c[1],
-           cx ? Math.min(c[2], r.right) : c[2], cy ? Math.min(c[3], r.bottom) : c[3]];
+      const l = r.left + el.clientLeft, t = r.top + el.clientTop;
+      const b = [l, t, l + el.clientWidth, t + el.clientHeight];
+      c = [cx ? Math.max(c[0], b[0]) : c[0], cy ? Math.max(c[1], b[1]) : c[1],
+           cx ? Math.min(c[2], b[2]) : c[2], cy ? Math.min(c[3], b[3]) : c[3]];
     }
     clipMemo.set(el, c);
     return c;
   };
-  // A word counts as shown if its centre is inside the clip: an inline box
-  // is often taller than a tight line, so requiring the whole box would drop
-  // visible headings and clamped lines.
+  // A box counts as shown if it lies inside the clip across (whole width:
+  // a word cut at the side keeps only its visible characters, see below)
+  // and its vertical centre is inside: an inline box is often taller than a
+  // tight line, so requiring its whole height would drop visible headings.
   const inClip = (r, c) => {
-    const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
-    return x >= c[0] && x <= c[2] && y >= c[1] && y <= c[3];
+    const y = (r.top + r.bottom) / 2;
+    return r.left >= c[0] - 1 && r.right <= c[2] + 1 && y >= c[1] && y <= c[3];
   };
   const range = document.createRange();
   const visible = r => r.width > 0 && r.height > 0;
-  // Whether whitespace separates a word from the one before it in the
-  // source text (field 6): search text is rebuilt from words, and a gap in
-  // pixels says nothing about a space.
+  // How a word joins the one before it (field 6), for rebuilding search
+  // text: 1 whitespace before it in the source, 0 none, 2 a later piece of
+  // the same token (never a space). A gap in pixels says nothing about a
+  // space; text that yields no words (display: none) passes its whitespace on.
   let prevWs = true;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -107,14 +113,19 @@ const PROBE: &str = r#"(() => {
     let oi = ownerIdx.get(own);
     if (oi === undefined) { oi = owners.length; ownerIdx.set(own, oi); owners.push(own); }
     TOK.lastIndex = 0;
+    const before = words.length;
     for (let m; (m = TOK.exec(t)); ) {
       const gap = m.index > 0 ? /\s/.test(t[m.index - 1]) : prevWs;
       range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length);
-      const rs = Array.from(range.getClientRects()).filter(r => visible(r) && inClip(r, clip));
+      // Decided on all of the token's boxes, before clipping: a token whose
+      // boxes are not one whole, shown box is split character by character,
+      // so a clipped piece never lends its text to a shown one.
+      const rs = Array.from(range.getClientRects()).filter(visible);
       if (rs.length === 0) continue;
-      if (rs.length === 1) { const r = rs[0]; words.push([m[0], r.left, r.top, r.right, r.bottom, oi, gap ? 1 : 0]); continue; }
-      // A token the line wraps (or a ligature split): one word per piece.
-      let cur = null;
+      if (rs.length === 1 && inClip(rs[0], clip)) { const r = rs[0]; words.push([m[0], r.left, r.top, r.right, r.bottom, oi, gap ? 1 : 0]); continue; }
+      // A token the line wraps, cut by a clip, or split by a ligature: one
+      // word per shown piece.
+      let cur = null, first = true;
       for (let i = 0; i < m[0].length; ) {
         const len = m[0].codePointAt(i) > 0xFFFF ? 2 : 1;
         range.setStart(n, m.index + i); range.setEnd(n, m.index + i + len);
@@ -127,12 +138,13 @@ const PROBE: &str = r#"(() => {
           cur[2] = Math.min(cur[2], r.top); cur[4] = Math.max(cur[4], r.bottom);
         } else {
           if (cur) words.push(cur);
-          cur = [ch, r.left, r.top, r.right, r.bottom, oi, cur ? 0 : (gap ? 1 : 0)];
+          cur = [ch, r.left, r.top, r.right, r.bottom, oi, first ? (gap ? 1 : 0) : 2];
+          first = false;
         }
       }
       if (cur) words.push(cur);
     }
-    prevWs = /\s$/.test(t);
+    prevWs = words.length > before ? /\s$/.test(t) : prevWs || /\s/.test(t);
     if (words.length > 400000) throw new Error('页面文字过多（超过 40 万个词）');
   }
   const atomOf = el => {
@@ -377,14 +389,15 @@ fn convert(
     // Words cut by the screenshot's edge are left out: their glyphs are not
     // all in the image.
     let mut raw: Vec<(String, [u32; 4], u32)> = Vec::new();
-    let mut gap: Vec<bool> = Vec::new();
+    // How each kept word joins the previous one (probe field 6).
+    let mut join: Vec<u64> = Vec::new();
     for w in probe["words"].as_array().ok_or("探针没有给出文字")? {
         let (Some(text), Some(r), Some(owner)) = (w[0].as_str(), rect_of(w), w[5].as_u64()) else {
             return Err("探针的文字记录格式不对".into());
         };
         if let Some((b, false)) = to_px(r, scale, size) {
             raw.push((text.to_string(), b, owner as u32));
-            gap.push(w[6].as_u64() != Some(0));
+            join.push(w[6].as_u64().unwrap_or(1));
         }
     }
     let words = assign_lines(raw);
@@ -418,11 +431,14 @@ fn convert(
             idx.sort_unstable();
             // A space where the source had whitespace, and between words
             // of different elements or lines (table cells, `<br>`, list
-            // items), where the source often has none.
+            // items), where the source often has none; never inside a
+            // token the line wrapped.
             let mut text = String::new();
             let mut prev: Option<usize> = None;
             for &k in &idx {
-                let split = prev.is_some_and(|p| gap[k] || words[p].line != words[k].line);
+                let split = prev.is_some_and(|p| {
+                    join[k] == 1 || (join[k] != 2 && words[p].line != words[k].line)
+                });
                 if split {
                     text.push(' ');
                 }

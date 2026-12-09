@@ -990,15 +990,6 @@ enum LayerId {
     Ocr,
 }
 
-/// The hash of the text layer a render of `a` would use now, if any.
-fn layer_in_use(spec: &Spec, a: &Annot, images: &Path) -> Option<String> {
-    let raw = spec.raw_path(a, images)?;
-    match crate::textlayer::for_raw(&raw) {
-        Ok(Ok(l)) => Some(l.file_hash),
-        _ => None,
-    }
-}
-
 fn layer_id(spec: &Spec, a: &Annot, images: &Path) -> LayerId {
     let Some(raw) = spec.raw_path(a, images) else {
         return LayerId::Ocr;
@@ -1301,7 +1292,8 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
                     // unknown, the card is not cached, as for OCR alone.
                     LayerId::Use(h) => {
                         let id = ocr.map(|o| format!("text-layer {h}; {o}"));
-                        planned = Some(h);
+                        // Only quotes are located in the layer.
+                        planned = a.note.iter().any(|n| n.quote.is_some()).then_some(h);
                         id
                     }
                     // Rendering reports it; never cached meanwhile.
@@ -1359,16 +1351,14 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
     let mut rendered = 0;
     for (out, job, fp, planned) in todo {
         let result = render_one(&mut cache, cache_file.as_deref(), &out, fp, || {
-            let (html, size) = job_html(&spec, job, &images, &work, avatar.as_deref())?;
-            render(&chrome, &work, &html, size, &images.join(&out))?;
-            // The fingerprint names the layer seen when planning; if the
-            // layer the render could have used is another one now, the
-            // result must not be cached under it.
-            if let Job::Annot(a) = job
-                && layer_in_use(&spec, a, &images) != planned
-            {
+            let (html, size, used) = job_html(&spec, job, &images, &work, avatar.as_deref())?;
+            // The fingerprint names the layer seen when planning; a page
+            // built from another one (changed in between, even if changed
+            // back since) must not be cached under it.
+            if used != planned {
                 return Err("渲染期间底图的文字层变了：这张不记缓存，重跑一次".into());
             }
+            render(&chrome, &work, &html, size, &images.join(&out))?;
             Ok(())
         });
         match result {
@@ -1502,25 +1492,33 @@ pub(crate) fn check_issue(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// The page for one output and its viewport size.
+/// A card page: its HTML, its size, and the text layer its quotes came from.
+type JobPage = (String, (u32, u32), Option<String>);
+
+/// The page for one output, its viewport size and, for an annotated page, the
+/// hash of the text layer its quotes were located in.
 fn job_html(
     spec: &Spec,
     job: Job,
     images: &Path,
     work: &Path,
     avatar: Option<&Path>,
-) -> Result<(String, (u32, u32)), String> {
+) -> Result<JobPage, String> {
+    let plain = |html: String| Ok((html, CARD_SIZE, None));
     match job {
         Job::Picked => Err("主帖封面由生图得来，不由 barking card 渲染".into()),
         Job::Cover(size) => {
             let avatar = file_url(avatar.ok_or("速览专帖封面缺少看板娘路径")?)?;
-            Ok((cover_html(spec, size, &avatar)?, size))
+            Ok((cover_html(spec, size, &avatar)?, size, None))
         }
-        Job::Tldr => Ok((tldr_html(spec)?, CARD_SIZE)),
-        Job::Roundup => Ok((roundup_html(spec)?, CARD_SIZE)),
-        Job::Event(i) => Ok((event_html(spec, i)?, CARD_SIZE)),
-        Job::Bark(i) => Ok((bark_html(spec, i)?, CARD_SIZE)),
-        Job::Annot(a) => Ok((annot_html(spec, a, images, work)?, CARD_SIZE)),
+        Job::Tldr => plain(tldr_html(spec)?),
+        Job::Roundup => plain(roundup_html(spec)?),
+        Job::Event(i) => plain(event_html(spec, i)?),
+        Job::Bark(i) => plain(bark_html(spec, i)?),
+        Job::Annot(a) => {
+            let (html, used) = annot_page(spec, a, images, work)?;
+            Ok((html, CARD_SIZE, used))
+        }
     }
 }
 
@@ -2094,7 +2092,19 @@ pub(crate) fn repo_root(dir: &Path) -> Result<PathBuf, String> {
     crate::config::find_root(dir)
 }
 
+#[cfg(test)]
 fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<String, String> {
+    annot_page(spec, a, images, work).map(|(html, _)| html)
+}
+
+/// The annotated page and the hash of the text layer its quotes were
+/// located in, if any.
+fn annot_page(
+    spec: &Spec,
+    a: &Annot,
+    images: &Path,
+    work: &Path,
+) -> Result<(String, Option<String>), String> {
     // Normally already reported by `precheck`; repeated so this function
     // never relies on a caller for its own invariants.
     if let Some(e) = annot_problems(spec, a, images, true).into_iter().next() {
@@ -2105,11 +2115,14 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
     // A text layer that matches the image is searched first; OCR runs at
     // most once per image, only for a quote the layer does not have (a crop
     // that is partly a bitmap: a chart, a table image).
-    let layer: Option<Vec<Word>> = if a.note.iter().any(|n| n.quote.is_some()) {
-        crate::textlayer::for_raw(&raw)?.ok().map(|l| l.words)
-    } else {
-        None
-    };
+    let (layer, used): (Option<Vec<Word>>, Option<String>) =
+        match a.note.iter().any(|n| n.quote.is_some()) {
+            true => match crate::textlayer::for_raw(&raw)? {
+                Ok(l) => (Some(l.words), Some(l.file_hash)),
+                Err(_) => (None, None),
+            },
+            false => (None, None),
+        };
     let mut ocr: Option<Vec<Word>> = None;
     let said = |e: String| {
         e.replace("OCR 结果", "文字层")
@@ -2240,14 +2253,15 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
             .replace("{{CATEGORY}}", &esc(tag))
             .replace("{{INDEX}}", &esc(&index));
     }
-    Ok(page
+    let html = page
         .replace("{{TITLE}}", &esc(&a.title))
         .replace("{{IMG}}", &file_url(&raw)?)
         .replace("{{W}}", &w.to_string())
         .replace("{{H}}", &h.to_string())
         .replace("{{OVERLAYS}}", &overlays)
         .replace("{{NOTES}}", &notes)
-        .replace("{{SOURCE}}", &esc(&a.source)))
+        .replace("{{SOURCE}}", &esc(&a.source));
+    Ok((html, used))
 }
 
 /// Class list for a text block; a leading full-width quote gets the hanging class.
@@ -2787,6 +2801,17 @@ fn locate(words: &[Word], quote: &str) -> Result<Located, String> {
     let s = match hits.as_slice() {
         [s] => *s,
         [] => {
+            // A full match that starts inside a word (e.g. "10" in "2010")
+            // is a cut word, not a missing quote.
+            let inside = inside.or_else(|| {
+                (0..o.len()).filter(|&s| !o[s].tok_start).find(|&s| {
+                    q.iter()
+                        .zip(&o[s..])
+                        .take_while(|(qc, g)| same(qc, g))
+                        .count()
+                        == n
+                })
+            });
             if let Some(e) = inside {
                 return Err(format!(
                     "原句的起止落在 OCR 词「{}」中间，高亮会多盖字；把 quote 写到整词，或改用 rects",
@@ -3612,6 +3637,9 @@ mod tests {
         assert!(not_found(&locate(&w, "gamma").err().unwrap()));
         assert!(not_found(&locate(&w, "alpha gamma").err().unwrap()));
         assert!(!not_found(&locate(&w, "alph").err().unwrap()));
+        // From inside a word: cut, not missing (OCR must not get a say).
+        let y = line_words(&[("2010", 97)]);
+        assert!(!not_found(&locate(&y, "10").err().unwrap()));
     }
 
     #[test]

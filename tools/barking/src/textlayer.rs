@@ -183,7 +183,7 @@ pub(crate) fn write(
         .ok_or("输出文件名不是 UTF-8")?;
     let path = layer_path(issue_dir, name);
     if words.is_empty() {
-        remove(issue_dir, name)?;
+        remove(issue_dir, name, false)?;
         return Ok(None);
     }
     let (w, h, digest) = pixel_digest(image)?;
@@ -207,9 +207,17 @@ pub(crate) fn write(
 
 /// Removes the layer of `images/<image_name>`, if any: a new image of that
 /// name made without words must not inherit an old one's.
-pub(crate) fn remove(issue_dir: &Path, image_name: &str) -> Result<(), String> {
+///
+/// A layer folder that is not a folder is an error (`card` would report the
+/// layer as broken), except when `lenient`: withdrawing an image, where no
+/// layer can be there anyway.
+pub(crate) fn remove(issue_dir: &Path, image_name: &str, lenient: bool) -> Result<(), String> {
     let p = layer_path(issue_dir, image_name);
     match fs::remove_file(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotADirectory && !lenient => Err(format!(
+            "{}: {e}（sources/text-layer 不是文件夹）",
+            p.display()
+        )),
         // Not there, or its folder is not a folder: there is no layer.
         Err(e)
             if !matches!(

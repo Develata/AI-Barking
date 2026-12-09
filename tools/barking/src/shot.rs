@@ -45,7 +45,7 @@ const USAGE: &str = "\
 说明：
   网页先用 page：一次加载同时得到截图、每个可见文字的位置和块目录（段落、标题、列表项、表格、图），lines / crop 直接用网页文字，不跑 OCR；
   block 按块号裁切：「3」一块，「3-5」连续几块合成一框，「2,7-9」逗号分段、各段竖向拼接。--skip 先向下滚动若干 CSS px 再截（看页面下部）。
-  page / pdf 的文字随 crop / cropbox / block / stack 写进 sources/text-layer/<输出名>.tsv（文字层，绑定像素）；barking card 定位 quote 时优先用它，不再 OCR。
+  page / pdf 的文字随 crop / cropbox / block / stack 写进 sources/text-layer/<输出名>.tsv（文字层，绑定像素）；barking card 定位 quote 时先查它，层里没有的 quote 才 OCR。
   page 截不了的（登录墙、canvas、图里的字）再用 render 或 opencli 截图后 --from 裁切。
   <组前缀>、<name> 只许小写字母、数字与 -。render 的 --no-sandbox 只许用于 file:// 页面。render / pdf 只产生中间图，放在 <临时目录>/barking-shot/<YYMM><MMDD>-<组>/<name>.png；
   先用 lines 找锚点行，再用 crop / cropbox / stack 裁成 <期次目录>/images/<out.png>（已存在则拒绝覆盖）。
@@ -2208,7 +2208,7 @@ impl Ctx {
     ) -> Result<(), String> {
         let name = out.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         let Some(words) = words else {
-            return textlayer::remove(&self.issue.dir, name)
+            return textlayer::remove(&self.issue.dir, name, false)
                 .map_err(|e| self.withdraw(out, format!("旧文字层删不掉：{e}")));
         };
         match textlayer::write(&self.issue.dir, out, &words, tool) {
@@ -2230,7 +2230,7 @@ impl Ctx {
     /// if that did not work either.
     fn withdraw(&self, out: &Path, why: String) -> String {
         let name = out.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        let layer = textlayer::remove(&self.issue.dir, name);
+        let layer = textlayer::remove(&self.issue.dir, name, true);
         match (fs::remove_file(out), layer) {
             (Ok(()), Ok(())) => format!("{why}；已撤回 {name} 及其文字层，可直接重跑"),
             (img, layer) => {
@@ -2274,10 +2274,8 @@ impl Ctx {
             .open(&path)
             .and_then(|mut f| f.write_all(line.as_bytes()))
             .map_err(|e| {
-                format!(
-                    "{}: {e}（图片已写出，请手工补记这一条日志）",
-                    path.display()
-                )
+                // The action says what became of its output.
+                format!("日志写入失败 {}: {e}", path.display())
             })
     }
 }
