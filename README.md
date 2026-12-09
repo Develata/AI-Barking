@@ -87,6 +87,7 @@ AI 吠点是由 **[Develata](https://github.com/Develata)** 主理的独立内�
 | 2026 / 1205 | [两家AI公司称找到加密弱点，没说哪种](docs/2612/1205/doc_1205_publish.txt) | [配图说明](docs/2612/1205/images/README.md) | [来源入口](docs/2612/1205/sources/README.md) |
 | 2026 / 1206 | [竞品称Claude改指令，各模型每题1次](docs/2612/1206/doc_1206_publish.txt) | [配图说明](docs/2612/1206/images/README.md) | [来源入口](docs/2612/1206/sources/README.md) |
 | 2026 / 1207 | [AI自己开实验室，464次只达标5次](docs/2612/1207/doc_1207_publish.txt) | [配图说明](docs/2612/1207/images/README.md) | [来源入口](docs/2612/1207/sources/README.md) |
+| 2026 / 1208 | [读者用AI挑书错，Knuth读不过来](docs/2612/1208/doc_1208_publish.txt) | [配图说明](docs/2612/1208/images/README.md) | [来源入口](docs/2612/1208/sources/README.md) |
 
 正文采用可直接复制的纯文本，图片单独保存。阅读或发布时不需要依赖 Markdown 插图。
 

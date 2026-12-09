@@ -2,6 +2,7 @@
 
 本目录随仓库保存，供回看制作过程。文件中的任务要求、路径、模型安排与“未完成”状态属于当时的工作上下文，不自动代表当前状态。
 
+- [取证任务：1208 期（A Knuth 暂停审新勘误｜B Nano Banana 3 模型卡｜C OpenRouter State of AI 2026 年度报告｜D 速览）](2026-12-08-1208-evidence.md)
 - [取证任务：1207 期（A Meta Mini-Frontier-Lab｜B Anthropic 社科RCT｜C Vidu S3｜D 速览）](2026-12-07-1207-evidence.md)
 - [取证任务：1206 期（A Writer论文Claude静默改写企业指令｜B OpenRouter真实会话成本DeepSeek对Claude｜C 速览）](2026-12-06-1206-evidence.md)
 - [取证任务：1205 期（A AI实验室密码学联合声明与P-256传闻｜B Doomers付费刷屏发布｜C 速览）](2026-12-06-1205-evidence.md)
