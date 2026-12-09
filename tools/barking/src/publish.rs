@@ -868,10 +868,8 @@ fn pending_manifest(issue: &Issue) -> Result<Option<(String, String)>, String> {
     {
         return Ok(None);
     }
+    // Even with no originals `--go` writes the header, so check it too.
     let entries = offsite::ignored_files(&issue.root, &issue.yymm, &issue.mmdd)?;
-    if entries.is_empty() {
-        return Ok(None);
-    }
     Ok(Some((
         format!("{}/sources/{}", issue.rel(), offsite::MANIFEST),
         offsite::manifest_text(&entries),

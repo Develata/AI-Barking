@@ -154,7 +154,10 @@ fn upload_all(targets: &[(&String, PathBuf)], jobs: usize) -> usize {
     // repository's missing password must not surface after the first one
     // has already been listed.
     for (d, target) in prepared.iter().filter(|(_, t)| !t.entries.is_empty()) {
-        if let Err(e) = Settings::load(&target.config) {
+        if let Err(e) = target
+            .probe()
+            .and_then(|()| Settings::load(&target.config).map(drop))
+        {
             refused(d, e);
             return 1;
         }
@@ -267,7 +270,6 @@ pub(crate) fn prepare(root: &Path, dir: &Path, upload: bool) -> Result<Target, S
         check_upload_set(&issue, &entries)?;
         if !entries.is_empty() {
             manifest_target(&issue, MANIFEST)?;
-            check_manifest_dir(&issue)?;
         }
     } else if !entries.is_empty() {
         check_writable(&entries)?;
@@ -287,18 +289,29 @@ pub(crate) fn prepare(root: &Path, dir: &Path, upload: bool) -> Result<Target, S
 
 impl Target {
     /// What `ship` must know before it fetches, writes or commits: the
-    /// account settings (offline) and, with `online`, that the account logs
-    /// in and every remote directory of this upload can be listed. Reads only.
+    /// account settings (offline) and, with `online` (a real run, not a
+    /// rehearsal), that the manifest directory takes a file and that the
+    /// account logs in and lists every remote directory of this upload.
     pub(crate) fn preflight(&self, online: bool) -> Result<(), String> {
         if self.entries.is_empty() {
             return Ok(());
         }
         let settings = Settings::load(&self.config)?;
         if online {
+            self.probe()?;
             let ol = OpenList::connect(&settings, 1)?;
             list_target(&ol, self)?;
         }
         Ok(())
+    }
+
+    /// Before any request of a real upload: the manifest can be written.
+    fn probe(&self) -> Result<(), String> {
+        if self.entries.is_empty() {
+            Ok(())
+        } else {
+            check_manifest_dir(&self.issue)
+        }
     }
 
     fn same_issue(&self, other: &Target) -> bool {
@@ -350,6 +363,9 @@ pub(crate) fn process(
     client: &mut Option<OpenList>,
 ) -> Result<usize, String> {
     let target = prepare(root, dir, upload)?;
+    if upload {
+        target.probe()?;
+    }
     if target.entries.is_empty() {
         println!("没有不入库的原件");
         return Ok(0);
