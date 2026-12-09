@@ -63,7 +63,7 @@ const PROBE: &str = r#"(() => {
   // The box an element's content is clipped to by its ancestors' overflow
   // (per axis), as [l, t, r, b]. A fixed element escapes its ancestors'
   // clips. Approximate: an absolutely positioned descendant may escape a
-  // clip this still applies; that only drops words, never adds hidden ones.
+  // clip this still applies (its words are dropped).
   const INF = [-Infinity, -Infinity, Infinity, Infinity];
   const clipMemo = new Map();
   const clipBox = el => {
@@ -81,7 +81,13 @@ const PROBE: &str = r#"(() => {
     clipMemo.set(el, c);
     return c;
   };
-  const inClip = (r, c) => r.left >= c[0] - 1 && r.top >= c[1] - 1 && r.right <= c[2] + 1 && r.bottom <= c[3] + 1;
+  // A word counts as shown if its centre is inside the clip: an inline box
+  // is often taller than a tight line, so requiring the whole box would drop
+  // visible headings and clamped lines.
+  const inClip = (r, c) => {
+    const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
+    return x >= c[0] && x <= c[2] && y >= c[1] && y <= c[3];
+  };
   const range = document.createRange();
   const visible = r => r.width > 0 && r.height > 0;
   // Whether whitespace separates a word from the one before it in the
@@ -410,12 +416,18 @@ fn convert(
                 .copied()
                 .collect();
             idx.sort_unstable();
+            // A space where the source had whitespace, and between words
+            // of different elements or lines (table cells, `<br>`, list
+            // items), where the source often has none.
             let mut text = String::new();
+            let mut prev: Option<usize> = None;
             for &k in &idx {
-                if !text.is_empty() && gap[k] {
+                let split = prev.is_some_and(|p| gap[k] || words[p].line != words[k].line);
+                if split {
                     text.push(' ');
                 }
                 text.push_str(&words[k].text);
+                prev = Some(k);
             }
             let text = if text.is_empty() {
                 label.to_string()
