@@ -6,7 +6,7 @@
 barking review docs/<YYMM>/<MMDD> --style --reviewer <codex|claude> --executor <主执行方家族> --run
 ```
 
-工具从 `sources/titles.md` 的候选表取标题、从发布正文去掉标题行取正文，填进下面 `---` 之间的提示词；在空目录里以无工具方式运行（Claude 后端 `--tools ""`，Codex 后端只读沙箱），同家族或未声明 `--executor` 时拒绝 `--run`。成功后报告自动存为 `sources/style-review.md`（已存在则不覆盖），末尾补“采纳”一节：逐条写采纳与否及理由。Gemini / DeepSeek 复核用 `--reviewer print-only` 取提示词，交对应无工具会话。
+工具从 `sources/titles.md` 的候选表取标题、从发布正文去掉标题行取正文，填进下面 `---` 之间的提示词；在空目录里运行（Claude 后端 `--tools ""` 无工具；Codex 后端只读沙箱、不加 `--search`，仍有只读工具），同家族或未声明 `--executor` 时拒绝 `--run`。成功后报告自动存为 `sources/style-review.md`（已存在则不覆盖），末尾补“采纳”一节：逐条写采纳与否及理由。Gemini / DeepSeek 复核用 `--reviewer print-only` 取提示词，交对应无工具会话。
 
 ## prompt.md
 

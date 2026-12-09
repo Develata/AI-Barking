@@ -1,6 +1,6 @@
 # 反向核验提示词
 
-`barking review <期次目录> --reverse --reviewer <codex|claude|print-only>` 填好占位符后交给与主执行方不同模型家族的独立复核方（只读 + 联网；角色与四家模型家族互斥表见 `EDITORIAL.md`“核验流程”与 `docs/workflow/harness.md`，各系统差异见 `docs/workflow/hosts.md`）。视觉复核另用 `templates/cards/visual-review.md`。下面 `---` 以下是提示词，占位符由 barking 填：`{期次目录}`（`docs/<YYMM>/<MMDD>`）、`{MMDD}`、`{范围说明}`（文件清单前的一段：默认只列正文、卡片、事实清单、两份 README 与清单点名的 `sources/` 存档，并要求其余存档只按需 grep；加 `--full` 改为列出全部入库文本文件）、`{文件清单}`（期次目录下入库文本文件的相对路径，范围同上）。开头三段为固定 adversarial charter（仓库内以本文件为准，说明见 `docs/workflow/harness.md` 第 2 节）。提示词里不写期望结论，也不写作者对稿件的自评。
+`barking review <期次目录> --reverse --reviewer <codex|claude|print-only>` 填好占位符后交给与主执行方不同模型家族的独立复核方（只读 + 联网；角色与模型家族互斥表见 `docs/workflow/harness.md` 第 1 节，各系统差异见 `docs/workflow/hosts.md`）。视觉复核另用 `templates/cards/visual-review.md`。下面 `---` 以下是提示词，占位符由 barking 填：`{期次目录}`（`docs/<YYMM>/<MMDD>`）、`{MMDD}`、`{范围说明}`（文件清单前的一段：默认只列正文、卡片、事实清单、两份 README 与清单点名的 `sources/` 存档，并要求其余存档只按需 grep；加 `--full` 改为列出全部入库文本文件）、`{文件清单}`（期次目录下入库文本文件的相对路径，范围同上）。开头三段为固定 adversarial charter（仓库内以本文件为准，说明见 `docs/workflow/harness.md` 第 2 节）。提示词里不写期望结论，也不写作者对稿件的自评。
 
 三类后端用法：
 - `--reviewer codex`（默认，GPT 家族，默认最新 Sol：`gpt-6.2-sol`；主执行方为 Claude/Gemini/DeepSeek 时使用）：Windows 经 WSL、Linux/macOS 直接原生调用 `codex`，加 `--run` 同步执行。

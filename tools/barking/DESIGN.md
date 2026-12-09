@@ -261,7 +261,7 @@ barking shot <期次目录> <组前缀> block  <name> <out.png> <块号> [--pad 
 barking digest <期次目录> <组前缀> ["词;别名"]... [--width 60]
 ```
 - 把本组 `sources/<g>-fetch-log.jsonl`（同名取最后一行）与 `sources/<g>-*.txt` 汇成索引：来源表（名称、结果与原因、文本文件与大小、网址），日志以外的文本单列，`<g>-heat.json` 存在就指出；每个词（`;` 分隔的别名任一命中）在各文本里命中的行，每个文件至多 3 处，按字符逐个小写后做子串匹配，窗口取原文、空白串并成一个空格。`name<TAB>url` 清单文件不算存档、不检索。
-- 结果打印并写 `sources/<g>-digest.md`（派生文件，每次重写，随批次 ② 入库）。清单文件按 `fetch` 自己的清单语法识别（网址里可有空格），`fetch` 会拒收的清单（重名、坏网址）只要每行都是“名字<TAB>http(s) 网址”也算清单，都不检索（抓取日志记为某页正文的文件不按形状判断，免得把名字加链接的数据表当成清单），免得把清单里的原始网址参数抄进摘要；来源表的网址取自已脱敏的抓取日志。读不了的文本、列不出的目录项、查不了元数据的 `<g>-*.txt`（如悬空链接）都直接报错，不当作“无命中”；不给检索词时只读文件识别清单，不常驻全文。查询与原文用同一套逐字符小写。只是索引：没命中不等于原文没有（图里的字、脚本渲染的页、换了说法），下结论前对全文 `rg` 并打开原件。
+- 结果打印并写 `sources/<g>-digest.md`（派生文件，每次重写，随批次 ② 入库）。清单文件按 `fetch` 自己的清单语法识别（网址里可有空格），`fetch` 会拒收的清单（重名、坏网址）只要每行都是“名字<TAB>http(s) 网址”也算清单，都不检索（抓取日志记为某页正文的文件不按形状判断，免得把名字加链接的数据表当成清单），免得把清单里的原始网址参数抄进摘要；来源表的网址取自已脱敏的抓取日志。读不了的文本、列不出的目录项、查不了元数据的 `<g>-*.txt`（如悬空链接）都直接报错，不当作“无命中”；不给检索词时只读文件识别清单，不常驻全文。本组既没有抓取日志也没有 `<g>-*.txt` 时（如全部“未找到一手来源”）不报错，只写一份说明这一点的索引并警告，免得合法交卷卡在建不出的文件上。查询与原文用同一套逐字符小写。只是索引：没命中不等于原文没有（图里的字、脚本渲染的页、换了说法），下结论前对全文 `rg` 并打开原件。
 
 ## 6. `html2txt` 与 `heat`（模块 `fetch.rs`）
 
@@ -278,7 +278,7 @@ barking heat <期次目录> <组前缀> [--hn "<查询>"]... [--reddit "<查询>
 ```
 barking review <期次目录> (--visual | --reverse [--full]) [--effort medium|high|xhigh|max] [--run]
 ```
-拼出跨模型复核的 WSL Codex 命令（规则：`templates/cards/README.md` 第 5 步、`EDITORIAL.md`“核验流程”第 5 条、`~/.claude/agents/codex-reviewer.md`——后者在主工作树外：`C:\Users\QQ\.claude\agents\codex-reviewer.md`，只读）。
+拼出跨模型复核的 WSL Codex 命令（规则：`templates/cards/README.md` 第 5 步、`EDITORIAL.md`“核验流程”第 5 步、`~/.claude/agents/codex-reviewer.md`——后者在主工作树外：`C:\Users\QQ\.claude\agents\codex-reviewer.md`，只读）。
 
 - 提示词文件写到 `std::env::temp_dir()/barking-review/<MMDD>/<visual|reverse>-prompt.md`，报告路径 `…/<visual|reverse>-report.md`（运行前若已存在则改名加序号）。
 - `--visual`：附图清单 = 1028 及以前：`Spec::outputs()` 中实际存在的文件 + 每张批注图的 `<stem>-raw.png` + 存在的 `00-cover.png`、`00-cover-wide.png`；1029 期起：`Spec::items()`（`images/publish/` 的完整上传顺序，封面在最前；1205 期起只有 3:4 封面，`card::WIDE_COVER_UNTIL`）中实际存在的文件，每张批注图后跟 `images/<out>-raw.png`；用 `templates/cards/visual-review.md`（`---` 之后的正文）填占位符：`{期次目录}` → `docs/<YYMM>/<MMDD>`；`{附图清单…}` → `images/00-tldr.png（省流卡）；images/00-roundup.png（速览聚合图）；images/00-cover.png（封面）；images/41-x.png（批注图）；images/41-x-raw.png（该批注图的原始底图）…`；末尾附上 `EDITORIAL.md` 的“## 省流卡与批注截图”与“## 速览”两节原文。命令形如（`-C` 为期次目录，`--image=` 每图一个，相对期次目录）：

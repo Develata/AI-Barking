@@ -14,7 +14,7 @@
 | 系统临时目录（`barking` 的 review、card、shot 中间文件） | `%TEMP%` | `$TMPDIR`，未设则 `/tmp` | `$TMPDIR`（系统默认 `/var/folders/…`） |
 | 跨模型复核：`barking review --reviewer codex` | WSL（Debian）里的 Codex，`-s read-only`；Windows 原生 Codex 沙箱不可靠，不用。环境变量 `BARKING_WSL_DISTRO`（默认 `Debian`）、`BARKING_WSL_CODEX`（默认 `/home/deve/.bun/bin/codex`） | 本机 Codex，`-s read-only`，`bash -c`。环境变量 `BARKING_CODEX`（默认 PATH 上的 `codex`）。2026-11-01 验证：只读沙箱能读仓库、写文件被拒 | 本机 Codex，`-s read-only`（Seatbelt 沙箱，2026-11-18 验证可读仓库、写文件报 `Operation not permitted`）。限时命令优先找 `timeout`，否则找 `gtimeout`（`brew install coreutils`）；未安装时 `--effort medium` 会提示不限时运行 |
 | 跨模型复核：`barking review --reviewer claude` / `print-only` | 本机 `claude -p`（Git Bash）或 `print-only` 仅生成提示词 | 本机 `claude -p` 或 `print-only` | 本机 `claude -p` 或 `print-only`（限时同上，自动识别 `timeout`/`gtimeout`） |
-| 读者稿检查（`templates/style-review.md`） | Codex 走 `-s danger-full-access`；Claude 走本机 `claude -p` | Codex 走 `-s read-only`；Claude 走本机 `claude -p` | 同 Linux |
+| 读者稿检查（`templates/style-review.md`） | Codex 走 WSL 里的 `-s read-only`（同上）；Claude 走本机 `claude -p` | Codex 走 `-s read-only`；Claude 走本机 `claude -p` | 同 Linux |
 | 封面生成（`templates/codex-cover.md`） | `-s danger-full-access -C <仓库根>`；被拦时 `-s workspace-write -C {OUT}`（1024 期如此） | `-s workspace-write -C {OUT}`（尚未在 Linux 实跑过；失败时退回 `danger-full-access` 并在 `images/README.md` 记一笔） | 同 Linux（也可按 `docs/workflow/harness.md` 第 5 节改用支持参考图的其他生图工具并如实记录） |
 | Codex 当取证执行方 | `danger-full-access`（要联网、跑 cargo 与 opencli） | 同左 | 同左 |
 | 包管理 | Scoop | apt（系统库）、`cargo binstall`（Rust CLI）、Bun（JS CLI） | Homebrew（系统库与原生依赖）、`cargo binstall`（Rust CLI）、Bun（JS CLI） |

@@ -1,123 +1,102 @@
-# 多 Agent 编排与复核 Harness 指南
+# 制作流程与多 Agent 编排
 
-本文件把仓库原本散落在外部用户级配置中的编排、派工、封面生图与跨模型复核细节收进仓库，保证任何支持本地 shell 与文件读写的 agent（Claude Code、Codex、Antigravity、Qoder、WorkBuddy 等）在读完根目录 `AGENTS.md` 与 `EDITORIAL.md` 后，都能独立跑通整套制作与发布流程。
+本文件是制作流程、角色分工与跨家族复核的唯一出处，适用于任何能跑本地 shell、读写文件的 agent（Claude Code、Codex、Antigravity、Qoder、WorkBuddy 等）。内容规则见 `EDITORIAL.md`，交付格式见 `AGENTS.md`，三批提交与上传见 `docs/workflow/publish.md`，主机差异见 `docs/workflow/hosts.md`。
 
-主机与系统依赖差异见 `docs/workflow/hosts.md`；内容规范见 `EDITORIAL.md`；提交、上传与推送见 `docs/workflow/publish.md`。
+下文 `barking` 即 `cargo run --release --manifest-path tools/barking/Cargo.toml --`，`<期次>` 即 `docs/<YYMM>/<MMDD>`。各子命令的参数以不带参数运行 `barking` 或 `tools/barking/DESIGN.md` 为准，本文件不抄参数表。
 
-## 1. 角色与模型家族互斥表
+## 1. 角色与模型家族
 
-流程只按**角色**划分，不绑定某一款 agent 工具；历史期次记录与旧派工单中出现的“Claude”，均指当时默认的主执行方。
+流程只按角色划分，不绑定某一款 agent；历史记录里的“Claude”指当时的主执行方。Develata 只与主执行方交流，负责拍板选题、终审与手动发布。
 
-| 角色 | 职责 | 对模型/环境的要求 |
+| 角色 | 职责 | 要求 |
 |---|---|---|
-| **主执行方（Executor）** | 与 Develata 对接、定新期号与选题、生成并派发取证任务、盯进度与验收、抽查一手材料、起草正文与标题候选、抽签并验收封面、填 `cards.toml` 并渲染卡片、发起复核并逐条判断采纳、执行 `lint` / `scan-rows` / `publish-check` / `stage` / `offsite` / `git push` | 具备本机读写文件、运行 shell 命令与看图能力；记住自己的实际模型家族 |
-| **取证子代理（Evidence Worker）** | 按派工单分组回溯一手来源、批量存档、截图、采样热度、交 `evidence-<组>.md` 与 `capture-log-<组>.md`；不写正文、不下结论 | 可由主执行方派生子代理、后台会话或独立 CLI 执行；是否与主执行方同家族不限 |
-| **独立复核方（Reviewer）** | 读者稿检查（无工具纯文本）、反向核验（只读 + 联网）、视觉复核（只读 + 看图） | **必须与主执行方分属不同模型家族，且不带本期上下文（全新只读会话）** |
+| 主执行方 | 定期号与选题、派工与验收、抽查一手材料、起草、封面与卡片、判读复核意见、lint、发布标记、提交、上传与推送 | 能读写本机文件、跑 shell、看图；记住自己的模型家族 |
+| 取证子代理 | 按派工切片回溯一手来源、存档、截图、采样热度，交 `evidence-<组>.md`、`capture-log-<组>.md`；不写正文、不下结论 | 子代理、后台会话或独立 CLI 均可，家族不限 |
+| 独立复核方 | 读者稿检查（只给正文与标题候选；Claude 后端无工具，Codex 后端空目录只读）、反向核验（只读 + 联网）、视觉复核（只读 + 看图） | **与主执行方不同模型家族，且不带本期上下文（全新只读会话）** |
 
-### 四家模型家族互斥矩阵（GPT / Claude / Gemini / DeepSeek）
+核心约束：**主执行方家族 ≠ 复核方家族**。
 
-核心约束：**主执行方家族 ≠ 复核方家族**。此外，若取证子代理与复核方分属不同家族，反向核验同时承担取证环节的跨模型逐行核对（见 `templates/reverse-review.md` 第 2 条）。
-
-| 主执行方模型家族 | 首选复核方与 `barking review` 后端 | 备选跨家族复核方 | 读者稿检查（`templates/style-review.md`） |
+| 主执行方 | 首选复核方（`barking review --reviewer`） | 备选 | 读者稿检查 |
 |---|---|---|---|
-| **Claude**（Anthropic） | **GPT**（`--reviewer codex`，默认最新 Sol：`gpt-6.2-sol`） | **Gemini** / **DeepSeek**（`--reviewer print-only`） | `codex exec -m gpt-6.2-sol`（或 Gemini / DeepSeek 独立无工具会话） |
-| **GPT**（OpenAI / Codex） | **Claude**（`--reviewer claude`，默认最新 Opus：`opus`） | **Gemini** / **DeepSeek**（`--reviewer print-only`） | `claude -p --model opus`（或 Gemini / DeepSeek 独立无工具会话） |
-| **Gemini**（Google / Antigravity 等） | **GPT**（`--reviewer codex`）或 **Claude**（`--reviewer claude`） | 另一方或 **DeepSeek**（`--reviewer print-only`） | `codex exec -m gpt-6.2-sol` 或 `claude -p --model opus` |
-| **DeepSeek** | **GPT**（`--reviewer codex`）或 **Claude**（`--reviewer claude`） | 另一方或 **Gemini**（`--reviewer print-only`） | `codex exec -m gpt-6.2-sol` 或 `claude -p --model opus` |
+| Claude | GPT：`codex`（默认最新 Sol，当前 `gpt-6.2-sol`） | Gemini / DeepSeek：`print-only` | `--style --reviewer codex` |
+| GPT | Claude：`claude`（默认最新 Opus：`opus`） | Gemini / DeepSeek：`print-only` | `--style --reviewer claude` |
+| Gemini | `codex` 或 `claude` | 另一方或 DeepSeek：`print-only` | `codex` 或 `claude` |
+| DeepSeek | `codex` 或 `claude` | 另一方或 Gemini：`print-only` | `codex` 或 `claude` |
 
-- **多模型自动路由型 agent**（如 Qoder、WorkBuddy 等自动选模型的环境）：动工前先确认主执行方实际使用的模型家族，再按上表选不同家族的复核方；若无法确认当前会话底层模型家族，不得假定跨家族成立，应显式切换固定模型或按降级处理并告知 Develata。
-- **降级规则**：首选跨家族 CLI 不可用或超限时，先尝试表内另一跨家族复核方（如另一 CLI 或 `--reviewer print-only` 交其他家族独立只读会话）；若所有跨家族渠道均不可用且时间来不及等待恢复，才允许用同一份提示词另开一个**不带本期上下文的同家族独立会话**复核，在 `sources/fact-check.md` 写明“复核方：<家族>（同家族，降级）”，并在交付终审时明确告诉 Develata 本期未做跨模型复核，由 Develata 决定是否发布。不得跳过复核，也不得把降级复核记成跨模型复核。
+- 取证子代理与复核方不同家族（或派工记录没写清家族）时，反向核验同时逐行核对事实清单与 `sources/` 存档，补上取证环节的跨模型核对（`templates/reverse-review.md` 第 2 条）。
+- 自动选模型的 agent（Qoder、WorkBuddy 等）：开工前确认主执行方实际家族；确认不了就不得假定跨家族成立，改用固定模型或按降级处理并告知 Develata。
+- 降级：首选不可用或超限时先换表内另一跨家族复核方；全部跨家族渠道不可用且等不及时，才用同一份提示词另开**不带本期上下文的同家族独立会话**，在 `sources/fact-check.md` 写“复核方：<家族>（同家族，降级）”，交付时告诉 Develata 本期没有跨模型复核，由 Develata 决定是否发布。不得跳过复核，也不得记成跨模型复核。
 
-## 2. 独立复核信使纪律（Courier Protocol）
+## 2. 复核纪律
 
-无论由哪个工具发起复核，都遵守同一套隔离与验收规则：
+1. **中性输入**：提示词只给规则、文件路径或图片与审查清单，不写作者自评、预期结论或怀疑的错点。反向核验的固定 charter 在 `templates/reverse-review.md` 开头。
+2. **只读、不删旧件**：复核方只读不改；提示词与报告由 `barking review` 按序号新建在本机临时目录 `barking-review/<MMDD>/`，不覆盖已有报告，也不 `rm` 旧件。
+3. **原样保留、逐条核实**：报告原样保留，不软化、不替复核方筛意见；主执行方逐条对照原文与工作区文件判断采纳与否，结论和理由记入 `sources/fact-check.md`。
+4. **失败判定**：复核 CLI 不存在、WSL 不可用（Windows）、非零退出、超时（退出码 `124`）或报告为空，都记为“未完成独立复核”，不得静默放行，不得拿自查充当复核。超时或格式异常时，最多用更精简的中性提示词重试一次。
 
-1. **中性输入**：提示词只给规则、文件路径/图片与审查清单，**不写作者对稿件的自评、预期结论或怀疑的错点**。反向核验的固定 adversarial charter 维护在 `templates/reverse-review.md` 正文开头。
-2. **只读隔离与不删旧件**：复核方只读不改文件；提示词与报告由 `barking review` 自动按序号新建在系统临时目录 `barking-review/<MMDD>/`，从不覆盖已完成报告，也**不调用 `rm` 删除旧提示词或旧报告**。
-3. **原样保留与逐条核实**：复核报告必须原样保留（不软化、不替复核方筛除意见）；主执行方逐条对照原文与工作区文件判断采纳与否，结论和理由记入 `sources/fact-check.md` 对应一节。
-4. **失败判定**：复核 CLI 不存在、WSL 不可用（Windows）、非零退出、超时（退出码 `124`）或输出报告为空，均记为**“未完成独立复核”**，不得静默放行，不得把主执行方自查当成独立复核。超时或格式异常时，最多用更精简的中性提示词重试一次。
+## 3. 复核运行时
 
-## 3. 三类复核运行时（`barking review --reviewer`）
+`barking review <期次> --style|--reverse|--visual --reviewer codex|claude|print-only --executor <本家族> [--run]` 拼提示词并（加 `--run` 时）执行；`--run` 必须声明主执行方家族（`--executor` 或 `BARKING_EXECUTOR`），与复核方同家族时工具拒绝运行。
 
-`barking` 简写均指 `cargo run --release --manifest-path tools/barking/Cargo.toml --`。
+- `codex`（GPT）：Linux、macOS 本机原生调用（只读沙箱已验证）；Windows 经 WSL（Debian）调用 WSL 内的 `codex`，Windows 原生 Codex 沙箱不可靠，复核一律不用。反向核验带联网搜索，视觉复核逐张附图，读者稿检查在空目录里只读运行。
+- `claude`（Claude）：三个系统都本机调用 `claude -p`，只开只读工具与 `--strict-mcp-config`，读者稿检查关闭全部工具；默认 `--effort high`（`barking` 接受 `medium` / `high` / `max`，不接受 `xhigh`）。
+- 限时：两个后端在 `--effort medium` 时限时 1200 秒：在本机运行的（Linux、macOS 两个后端，Windows 的 `claude` 后端）找得到 `timeout` 或 `gtimeout` 才限时，找不到则不限时；Windows 的 `codex` 后端经 WSL 固定用 WSL 里的 `timeout`。`high` 及以上不限时。
+- `print-only`（Gemini、DeepSeek 或其他独立只读会话）：只写出提示词、建议报告路径与附图清单，不能与 `--run` 同用；主执行方把提示词（`--visual` 时连同列出的图片路径）交给异家族、无本期上下文的全新只读会话，输出原样存到报告路径再逐条核实。读者稿检查走这条路时，报告不会自动复制，主执行方手工存为 `sources/style-review.md`。
+- 环境变量（也可写进仓库根 `.env`，shell 里 export 的优先；见 `tools/barking/DESIGN.md` 第 0 节）：`BARKING_CODEX`、`BARKING_CODEX_MODEL`、`BARKING_WSL_DISTRO`、`BARKING_WSL_CODEX`、`BARKING_CLAUDE`、`BARKING_CLAUDE_MODEL`。
 
-### 3.1 `--reviewer codex`（GPT 家族，默认）
+## 4. 取证派工
 
-- **适用**：主执行方为 Claude、Gemini 或 DeepSeek 时。
-- **宿主路由**（详见 `docs/workflow/hosts.md`）：
-  - **Linux / macOS**：直接在本机原生调用 `codex`（Linux 只读沙箱与 macOS Seatbelt 只读沙箱均已验证可读仓库、拒绝写入）；路径直接传本机绝对路径。
-  - **Windows**：经 WSL（Debian）调用 WSL 内的 `codex`，路径经 `wslpath -a` 转换并设 `MSYS_NO_PATHCONV=1`；Windows 原生 Codex 沙箱不可靠，**复核一律不用**。
-- **关键参数**：
-  - 反向核验：`--search`（顶层参数，允许联网核查一手来源）+ `exec -m <model> -c 'model_reasoning_effort="<effort>"' -s read-only --skip-git-repo-check --ephemeral -C <仓库根> -o <报告> - < <提示词>`。
-  - 视觉复核：不加 `--search`，`-C <期次目录>`，每张图附一个 `--image=<相对路径>`。
-  - 限时：`--effort medium` 默认限时 1200 秒（Linux 用 `timeout`，macOS 用 `gtimeout`，见 `docs/workflow/hosts.md`）；`high` / `xhigh` / `max` 不限时；退出码 `124` 表示超时。
-- **环境变量**（也可写进仓库根 `.env`，shell 里 export 的优先；见 `tools/barking/DESIGN.md` 第 0 节）：`BARKING_CODEX`（Linux/macOS 可执行文件名或路径，默认 `codex`）、`BARKING_CODEX_MODEL`（默认最新 Sol，当前 `gpt-6.2-sol`）、`BARKING_WSL_DISTRO`（Windows 默认 `Debian`）、`BARKING_WSL_CODEX`（Windows 默认 `/home/deve/.bun/bin/codex`）。
+1. **派工单**：派工前先跑 `opencli doctor`；浏览器扩展没连上，就在派工单写明截图只走 `barking shot`，免得各组各等一次超时。`barking handoff <期次> --groups "A=主题1,B=主题2,C=速览"` 生成 `.handoff/<日期>-<MMDD>-evidence.md`；填好各组“已知情况”后 `barking handoff <期次> --slices` 按组切片（附事实分级、速览与取证要求原文）。生成后直接派出，不问 Develata。
+2. **派发**：每个子代理只给本组切片路径，只写 `<期次>/` 下带本组前缀的文件，不改其他组文件，不 commit、不 push。支持子代理的 agent 按组并行；由 Codex CLI 取证时按 `templates/codex-evidence.md`，机械采集用 `gpt-6-luna`（`max`），要判断与回溯一手来源用 `gpt-6-astra`（`medium` 或 `max`），需要联网和跑 `cargo` / `opencli`，按需开 `-s danger-full-access`，由派工单限定范围；不支持并行的环境按组串行。
+3. **截图分两拨**：取证阶段只当场截社交平台帖子与可能删改的页面、只有登录态或 opencli 能打开的页面、官方 benchmark 表格与评测图；其余只存档，截图组在 evidence 表逐字记下要配图的摘句、截图列写“后补”，正文与标题冻结后在 6.3 统一出图（速览组不截图；未找到一手来源的行截图列写“—”）。当场截的图在 evidence 表“截图文件”列注明属于哪一类（帖子 / 易删改 / 登录态 / 官方图表），每组一般不超过 6 张，超过的在回报里逐张说明理由；主执行方验收时查这一列（2026-12-10 起：1208 期三个截图组当场截了 9–11 张，其中一组 evidence 表一条“后补”都没有）。
+4. **纪律**：子代理不调用 `rm`，废弃文件在回报里列“待删除文件”，主执行方收尾统一清理。目标 60 分钟交回，90 分钟硬截断：超过 60 分钟未交的组，主执行方经子代理通信或后台任务机制催交已完成部分并列出未完成项（子代理不会自己按时交卷）。交卷前各组跑 `barking digest <期次> <组前缀> "关键词;别名" …` 生成本组索引。
+5. **验收**：自述回报不算验收。每组交回后，主执行方查 `git status`、打开关键存档与截图，对高风险事实（价格、跑分、对比结论、标题所涉说法）回一手原文逐字核对。
 
-### 3.2 `--reviewer claude`（Claude 家族）
+## 5. 封面生图
 
-- **适用**：主执行方为 GPT、Gemini 或 DeepSeek 时。
-- **宿主路由**：Linux、macOS、Windows（Git Bash）均直接本机调用 `claude -p`，无需 WSL 路径转换。
-- **关键参数**：
-  - 反向核验（工作目录为仓库根）：`claude -p --model <model> --effort <effort> --tools "Read,Grep,Glob,WebSearch,WebFetch" --allowedTools "Read,Grep,Glob,WebSearch,WebFetch" --strict-mcp-config --no-session-persistence < <提示词> > <报告>`。
-  - 视觉复核（工作目录为期次目录，由复核方用 `Read` 逐张看图）：`--tools "Read,Grep,Glob" --allowedTools "Read,Grep,Glob"`，其余同上。
-  - 读者稿检查（见 `templates/style-review.md`）：`--model opus --effort high --tools "" --strict-mcp-config --no-session-persistence`。
-  - 默认 `--effort` 为 `high`（支持 `medium` / `high` / `max`，不接受 `xhigh`）；`medium` 时若本机有 `timeout`/`gtimeout` 同样限时 1200 秒。
-- **环境变量**：`BARKING_CLAUDE`（默认 `claude`）、`BARKING_CLAUDE_MODEL`（默认最新 Opus：`opus`）。
+默认按 `templates/codex-cover.md`：`barking cover-draw <期次>` 抽 A、B 两组画风，调用 Codex CLI 内置 `image_generation` 出 3:4 竖版候选；看板娘出镜时附 `-i common_images/mascot-reference.png`，抽到“角标”时不附，选定后用 `barking cover-badge` 叠 `common_images/profile_picture.png`。主执行方自带支持参考图的生图工具（如 Antigravity 的 `image-generator`）或本机没有 Codex 生图权限时，可用同一份提示词与硬性要求出图，照样逐字核对、查比例、与前 3 期对比（`barking cover-compare`），并在 `images/README.md` 封面节写明实际工具与模型。
 
-### 3.3 `--reviewer print-only`（Gemini / DeepSeek / 任意其他独立只读会话）
+## 6. 四个阶段，一阶段一个会话
 
-- 运行 `barking review <期次目录> --reverse|--visual --reviewer print-only`：只填充并写出提示词文件、打印建议报告路径、审查文件范围或附图清单，不要求本机装有 `codex`、`claude` 或 WSL，也不能与 `--run` 同用。
-- 主执行方将提示词文件内容（以及 `--visual` 列出的图片路径）交给任意**不同模型家族、无本期上下文、只读**的独立会话或子代理执行，将完整输出原样保存至报告路径后再逐条核实。
+一期的 token 成本约等于“调用次数 × 每次调用带的上下文”，后者随会话变长而涨（1208 期一个会话从选题跑到推送，2026-12-10 复盘）。所以一期分四个阶段，**每个阶段开一个新会话**：
 
-## 4. 取证派工、沙箱与盯进度协议
-
-1. **生成派工单**：`barking handoff <期次目录> --groups "A=主题1,B=主题2,C=速览"` 生成 `.handoff/YYYY-MM-DD-<MMDD>-evidence.md` 并更新 `.handoff/README.md`。派工前先跑 `opencli doctor`：浏览器扩展未连接就在派工单写明截图直接走 `barking shot`，避免各组重复等超时。
-2. **按当前 Agent 能力派发**：
-   - **支持原生子代理的 agent**（Claude Code、Antigravity、Qoder 等）：按组并行派发，明确只做本组、只写 `docs/<YYMM>/<MMDD>/` 下带本组前缀的文件；不改动其他组文件，不 commit、不 push。
-   - **由 Codex CLI 执行取证**：按 `templates/codex-evidence.md`，机械采集可用 `gpt-6-luna`（`max`），需要判断与回溯一手来源用 `gpt-6-astra`（`medium` 或 `max`）；取证需要联网和跑 `cargo` / `opencli`，在 Windows、Linux、macOS 均按需要开 `-s danger-full-access`，由派工单严格限定工作范围与禁令。
-   - **不支持并行的环境**：按组串行执行，同样遵守分组文件前缀与单组超时线。
-3. **通用执行纪律**：
-   - 取证子代理不调用 `rm`（部分 harness 会拦截删除命令卡住流程），废弃文件留在原地并在回报里列“待删除文件”清单，由主执行方收尾统一清理。
-   - 目标 60 分钟内交回，超过 90 分钟硬截断：哪组超过 60 分钟未交，主执行方通过当前 agent 的子代理通信或后台任务机制催交已完成部分并列出未完成项。
-   - **自述回报不算验收**：每组交回后，主执行方必须检查 `git status`、打开关键存档与截图，对高风险事实（价格、跑分、对比结论、标题所涉说法）亲自回一手原文逐字核对。
-
-## 5. 封面生图运行时
-
-- **默认路径**：按 `templates/codex-cover.md`，先跑 `barking cover-draw <期次目录>` 抽 A、B 两组画风轴，再调用 Codex CLI 内置 `image_generation` 生成 3:4 竖版候选（1205 期起不再出 2.35:1 横版，公众号已注销）（看板娘出镜时附 `-i common_images/mascot-reference.png`；抽到“角标”时不附参考图，选定后用 `ffmpeg` 叠 `common_images/profile_picture.png`）。
-- **其他生图工具替代**：当主执行方自带支持参考图输入的生图工具（例如 Antigravity 的 `image-generator` 子代理）或本机无 Codex 生图权限时，可直接用该工具按同一份提示词与硬性要求出图，并严格执行 `templates/codex-cover.md` 第 4 步逐字核对、比例检查与前 3 期对比验收；在 `images/README.md` 封面节写明实际使用的生图工具与模型。
-
-## 6. 端到端跑通清单（给任意 Agent 的快速索引）
-
-默认读完 `AGENTS.md` 后，制作并交付一期 AI 资讯的标准命令流：
-
-1. **定新期号与选题**：查 `docs/` 下最新一期目录 `+1` 定本期 `<YYMM>/<MMDD>`（不问 Develata、不按系统时钟推算）；对照 `daily-scan.md`“已发过”与“近 3 天速览已收”去重后列候选及吠点，由 Develata 拍板。 期号与去重用 `barking dedup "候选1关键词;别名" "候选2关键词" …`：先打印新期号与目录，再按候选列出已发过、近 3 天速览已收与各期标题里的命中行；只读命中行，不通读 `daily-scan.md`。
-2. **取证派工**：`opencli doctor` → `barking handoff docs/<YYMM>/<MMDD> --groups "..."` → 填好各组“已知情况”后 `barking handoff docs/<YYMM>/<MMDD> --slices`（按组切出精简派工单，附事实分级、取证要求等规范摘录）→ 每个子代理只给本组切片路径，并行/串行取证（内部使用 `barking fetch`、`barking shot`、`barking html2txt`、`barking heat` 与 `opencli`）。取证阶段只截必须当场截的图（社交平台帖子与可能删改的页面、只有登录态或 opencli 能打开的页面、官方表格与评测图），其余只存档并逐字记下要配图的摘句（2026-12-09 起）。
-3. **抽查与起草**：先到先审先写；每组交回先跑 `barking digest docs/<YYMM>/<MMDD> <组前缀> "词;别名" …`（各来源结果与网址、每个词在存档文本里的命中行，写 `sources/<组前缀>-digest.md`），只打开命中的存档核对原文，不通读全部存档；索引没命中不等于原文没有，写“原文没有”或“与说法不符”前对全文 `rg` 并打开原件（核对一批截图时用 `barking sheet <输出.png> <图…>` 拼成带编号的联系表，一次读图），产出 `sources/titles.md`、`doc_<MMDD>_publish.txt`、`sources/fact-check.md`、`sources/README.md`、`images/README.md`。
-4. **并行初审**：
-   - 读者稿检查：`barking review docs/<YYMM>/<MMDD> --style --reviewer <异家族> --executor <本家族> --run`（提示词见 `templates/style-review.md`），结果自动存 `sources/style-review.md`，补“采纳”节。
-   - 第一轮反向核验：`barking review docs/<YYMM>/<MMDD> --reverse --reviewer <异家族> --executor <本家族> [--run]`。`--run` 必须声明主执行方家族（`--executor` 或环境变量 `BARKING_EXECUTOR`），与复核方同家族时工具拒绝运行。
-5. **封面与卡片**（可与第 4 步并行）：
-   - 封面：`barking cover-draw docs/<YYMM>/<MMDD>` → 写 A/B 提示词 → 等读者稿检查与第一轮反向核验回来、标题冻结（见 `EDITORIAL.md`“封面”的时机一条）→ 生图 A/B 候选 → 逐字与前 3 期对比验收 → 复制至 `images/publish/00-cover.png`（速览专帖跳过生图，由 `barking card` 渲模板封面）。
-   - 后补截图（2026-12-09 起）：标题与正文冻结后，主执行方把要配的图写成 `sources/shot-list.md`（每行：输出名、URL、`--find` 用的摘句、备注），派一个廉价子代理（Haiku）逐行 `barking shot page` → `blocks --find` → `block`，交回一张 `barking sheet` 联系表，主执行方读联系表验收。按摘句找不到块时先换 `--skip` / `--height` 重截（`blocks` 只查当前这一屏），仍找不到再对照存档：存档有而现页没有，说明页面已改，当作核验信号记入 `sources/fact-check.md`；不拿邻近段落凑图；`fetch` 存档仍是证据本身。批注底图也用 `block` 直接出成 `images/<名>-raw.png`，带文字层，`barking card` 定位引文时先查文字层，层里没有的引文（图中的位图部分）才用 OCR，所以 Tesseract 与语言包仍要装。
-   - 卡片：填 `images/cards.toml` → `barking card docs/<YYMM>/<MMDD>` → 打开成图逐张自查。
-6. **二轮复核**：卡片渲染且一轮 BLOCKER 改完后，跑 `barking review docs/<YYMM>/<MMDD> --visual --reviewer <异家族> --executor <本家族> [--run]`，并视改动情况补一轮 `--reverse` 短审（可与视觉复核同时跑）；结论记入 `sources/fact-check.md`。再往后的轮次按 `EDITORIAL.md` 核验流程第 5 步的“收敛”一条：只为事实性 BLOCKER 开，反向累计最多四轮、视觉最多两轮，到上限的争议写进交付回报，不再循环。
-7. **机械校验**：`barking lint docs/<YYMM>/<MMDD>`，必须 `0 个错误`。
-8. **发布标记与七步检查**：`barking scan-rows docs/<YYMM>/<MMDD>` → 手填 `daily-scan.md`“已发过”摘要替换 `待填` → `barking publish-check docs/<YYMM>/<MMDD>` 全部通过。
-9. **三批提交**（第 8 步的摘要手写完后，9–10 两步可由 `barking ship docs/<YYMM>/<MMDD>` 一条命令完成：先预演，再加 `--go`，见 `docs/workflow/publish.md`）：`barking stage docs/<YYMM>/<MMDD>` 查看批次 → 依序 `--batch 1 --add` + `git commit`、`--batch 2 --add` + `git commit`（无新增取证存档可省）、`--batch 3 --add` + `git commit`。
-10. **上传与推送**：`barking offsite docs/<YYMM>/<MMDD> --upload` → 检查 `git log --oneline origin/main..HEAD`（有当期以外的提交先问 Develata）→ `git push origin main` → `git fetch` 核对远端一致并向 Develata 回报终审。
-
-### 6.1 按阶段切短会话（2026-12-09 起）
-
-一期的 token 成本约等于“调用次数 × 每次调用携带的上下文”，后者随会话变长而涨。主执行方按下面的边界开新会话，不在一个会话里从选题做到推送：
-
-| 会话 | 覆盖步骤 | 交接物（都在仓库或本机临时目录里） |
-|---|---|---|
-| ① 选题与派工 | 1–2 | `.handoff/<日期>-<MMDD>-evidence.md` 与各组切片 |
-| ② 起草 | 3（各组取证交付后） | 正文、`sources/titles.md`、`sources/fact-check.md`、`sources/README.md`、`images/README.md` |
-| ③ 复核与成图 | 4–7 | `sources/style-review.md`、复核报告、封面、卡片、lint 0 错误 |
-| ④ 收尾 | 8–10 | `barking ship` 的预演与 `--go` |
-
-- 新会话开头先跑 `barking status docs/<YYMM>/<MMDD>`：它按文件、lint 结果与 git 状态列出各步完成情况和下一步命令。之后只读本阶段要用的文件（如起草只读本期 `sources/evidence-*.md` 与 `EDITORIAL.md` 的相关节），不回看上一个会话。
+- 新会话第一条命令：① 是 `barking dedup`（期次目录还不存在），其余阶段是 `barking status <期次>`。`status` 按文件、lint 结果与 git 状态列出各步完成情况、当前阶段与下一步命令；还在等别人交的步骤（取证未交齐的组）单列“等待中”，不当下一步；上一阶段的步骤做完时提示开新会话；还没人工确认的复核（`?` 项）一直列出，确认后才算上一阶段做完。
+- 只读本阶段那一张卡片和它点名的文件，不回看上一个会话，不通读 `EDITORIAL.md`。
 - 下个阶段要用的判断（选题拍板理由、待核实点、复核意见采纳与否）写进 `sources/README.md` 或 `sources/fact-check.md`，不只留在对话里。
-- `barking status` 只看文件在不在，不判断复核意见是否已采纳；复核报告在本机 `$TMPDIR/barking-review/<MMDD>/`，换机器接手时以 `sources/README.md` 与 `fact-check.md` 的复核记录为准。
-- 取证子代理本来就是独立短会话，照第 2 步用切片派工。
+- 谁开下一个会话：由编排会话开工的（例如 Develata 在另一个会话里说“跑今天的 AI 吠点”），编排方每个阶段开一个新会话，用下面的开场指令，等它回报、自己跑一遍 `barking status` 核对后再开下一个；不让一个会话从选题跑到推送。唯一的重叠是 ① 与 ②：① 派完工后留在原会话收卷与催交，第一组交回时编排方就开 ②，不等 ① 结束。没有编排方时，主执行方做完本阶段就停（① 派完工后照样留着收卷），回报里写“下一阶段：<阶段名>，新会话里说‘接着做 <MMDD> 期’”。
+- 开场指令（编排方原样发，只换期号与阶段）：
+
+  > 做 AI 吠点 <MMDD> 期的 <阶段名>。先跑 `barking status docs/<YYMM>/<MMDD>`（① 改跑 `barking dedup`），只读 `docs/workflow/harness.md` <卡片号> 与它点名的文件；做到本阶段出口就停。回报：出口条件逐条核对结果、写进 `sources/` 的待办、需要 Develata 定的事、下一阶段名。不做下一阶段的事。
+
+- `barking status` 只看文件在不在，不判断复核意见是否已采纳（`?` 项要人工确认）；复核报告在本机 `$TMPDIR/barking-review/<MMDD>/`，换机器接手时以 `sources/README.md` 与 `fact-check.md` 的复核记录为准。
+
+### 6.1 ① 选题与派工
+
+- 读：`EDITORIAL.md`“选题”与“核验流程”第 1–2 步，本文件第 4 节。
+- 做：`barking dedup "候选关键词;别名" …` 打印新期号（最新一期 + 1，不问 Develata、不按系统时钟），只列“已发过”“近 3 天速览已收”与往期标题里的命中行，不通读 `daily-scan.md`；这只是初筛，每个候选再用几个专名或数字 `rg` 往期 `sources/fact-check.md`，看是不是已经写过（“核验流程”第 1 步）。去重后列候选及各自吠点，Develata 拍板，拍板理由写进 `sources/README.md`；`opencli doctor` → `barking handoff` → 填“已知情况” → `--slices` → 按第 4 节派工。
+- 出口：每组都有 `evidence-<组>.md`。派完工后本会话只负责收卷与催交（第 4 节第 4 条），不起草，也不等 ② 开始。到 90 分钟硬截断：交了部分的组照常交已完成部分；一点没交的组，由本会话写一份 `evidence-<组>.md` 说明未交付及本期打算（并入别组、移出本期或改成速览），记入 `sources/README.md`。全部组都没有可用证据时，停下来报告 Develata 重新选题，不开 ②。
+
+### 6.2 ② 起草
+
+- 开始时机：第一组交回就开（先到先写），不等最慢的组；其余组照常交到 ① 的会话，`status` 的“取证”这时仍是 ✗，照常起草已交回的组。
+- 读：本期 `sources/evidence-*.md` 与 `sources/*-digest.md`；`EDITORIAL.md` 的“正文结构”“标题”“对比”“文风”“事实分级”与“核验流程”第 3–4 步。
+- 做：每组交回，先按第 4 节第 5 条验收（这一步在本会话做）；组里没有 `*-digest.md` 的由本会话补跑 `barking digest`（组前缀小写）。只打开索引命中的存档核对原文，不通读全部存档；evidence 表里依据没被索引覆盖的行（索引无命中、索引只是一句说明、依据只有截图或 opencli JSON），打开该行所指原件核对；索引没命中不等于原文没有，写“原文没有”或“与说法不符”前对全文 `rg` 并打开原件。核对一批截图用 `barking sheet <输出.png> <图…>` 拼联系表一次读。产出 `sources/titles.md`、`doc_<MMDD>_publish.txt`、`sources/fact-check.md`、`sources/README.md`、`images/README.md`；送审前按“核验流程”第 4 步自查四类易错点。
+- 出口：各组都已交回并验收（含 ① 在截断时写的未交付说明），`barking status` 的“取证”“存档索引”“起草”都为 ✓（草稿齐了而还有组没交时，`status` 会停在“取证”，不进 ③；验收是否做完工具判断不了，由本会话自己核对）。
+
+### 6.3 ③ 复核与成图
+
+- 读：本文件第 1–3 节；`EDITORIAL.md` 的“封面”“省流卡与批注截图”“速览”与“核验流程”第 4 步（读者稿检查）、第 5–6 步；`templates/cards/README.md`，`templates/codex-cover.md`。
+- 做：
+  1. **第一轮（正文定稿即开，并行）**：读者稿检查（`--style`；`--run` 成功时结果自动存 `sources/style-review.md`，补“采纳”节）与第一轮反向核验（`--reverse`，重点审正文与事实清单；默认范围里已起草的 `cards.toml` 一并在内）。同时可做：抽封面签、写 A/B 提示词、起草 `images/cards.toml`。
+  2. **冻结**：两份都回来、BLOCKER 改完，标题与正文冻结。之后标题只为 BLOCKER 改（“封面”一节）；正文冻结是出图的基线，此后的修订按“核验流程”第 5 步处理。
+  3. **冻结后出图**：生成封面候选，验收后复制到 `images/publish/00-cover.png`（速览专帖跳过生图，由 `barking card` 渲模板封面）。后补截图：把要配的图写成 `sources/shot-list.md`（每行：输出名、URL、`--find` 用的摘句、备注），派一个廉价子代理（Haiku）逐行 `barking shot page` → `blocks --find` → `block`，交回一张 `barking sheet` 联系表，主执行方读联系表验收。按摘句找不到块时先换 `--skip` / `--height` 重截（`blocks` 只查当前这一屏）；仍找不到再对照存档：存档有而现页没有，说明页面已改，当作核验信号记入 `fact-check.md`，不拿邻近段落凑图；`fetch` 存档仍是证据本身，截图只是配图。批注底图也用 `block` 直接出成 `images/<名>-raw.png`，带文字层；`barking card` 先查文字层，层里没有的引文（位图部分）才 OCR，所以 Tesseract 与语言包仍要装。
+  4. `barking card <期次>` → 打开成图逐张自查。
+  5. **第二轮（卡片渲染后）**：视觉复核（`--visual`）与一轮 `--reverse` 短审同时跑，短审重点是省流卡、速览与译注里的事实逐条对事实清单；也可以合并成一轮，此时复核提示词末尾须要求逐条对照事实清单核对这些卡片文字，报告分“事实核对”“视觉检查”两部分。只看版式的视觉复核不算这一轮事实核对。再往后的轮次按“核验流程”第 5 步的收敛规则。
+  6. `barking lint <期次>`，0 个错误。
+- 出口：lint 0 个错误；各轮复核的采纳结论都记进 `fact-check.md`，BLOCKER 改完（`status` 里的复核 `?` 项由主执行方确认）。
+
+### 6.4 ④ 收尾
+
+- 读：`docs/workflow/publish.md`。
+- 做：先核对上一阶段的复核结论都已记入 `fact-check.md`（`status` 会列出未确认项）。`barking scan-rows <期次>` → 有主帖时手写 `daily-scan.md`“已发过”摘要替换 `待填`（速览专帖没有这一行）→ `barking ship <期次>` 预演 → `barking ship <期次> --go`（publish-check、三批提交、上传、推送并核对）→ 按 publish.md 第 6 步回报。
+- 出口：`ship --go` 回执显示提交、上传与推送都成功；`barking status` 显示“没有未做的步骤”（复核仍显示 `?` 属正常，结论以 `fact-check.md` 为准）。

@@ -251,11 +251,23 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
         }
     }
     txts.sort();
+    // A group may legitimately deliver nothing indexable (every claim “未找到
+    // 一手来源”, or only screenshots and opencli JSON). The index then says
+    // so, so the hand-in is not blocked on a file that cannot be built.
     if log.is_empty() && txts.is_empty() {
-        return Err(format!(
-            "{} 下没有本组的抓取日志或 {g}-*.txt：先跑 barking fetch",
+        let out = sources.join(format!("{g}-digest.md"));
+        let md = format!(
+            "# {g} 组取证索引（barking digest，{}）\n\n本组没有抓取日志，也没有 {g}-*.txt 文本存档（例如全部“未找到一手来源”，或只有截图与 opencli JSON）。起草时直接读 evidence 表与原件；漏跑 barking fetch 的，先补抓再重跑本命令。\n",
+            repo::beijing_now()
+        );
+        fs::write(&out, &md).map_err(|e| format!("{}: {e}", out.display()))?;
+        eprintln!(
+            "警告：{} 下没有本组的抓取日志或 {g}-*.txt，只写了说明",
             repo_rel(issue, &sources)
-        ));
+        );
+        print!("{md}");
+        println!("\n（已写 {}）", repo_rel(issue, &out));
+        return Ok(());
     }
     let mut md = format!(
         "# {g} 组取证索引（barking digest，{}）\n\n\
