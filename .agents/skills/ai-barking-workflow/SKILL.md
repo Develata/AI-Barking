@@ -27,7 +27,7 @@ description: >-
 |---|---|---|
 | 0. 接手与选题 | 新会话先 `$BARKING status $ISSUE`（各步完成情况与下一步命令）；选题去重 `$BARKING dedup "关键词;别名" …`（打印新期号，只列命中行） | 按阶段切会话见 [harness.md](../../../docs/workflow/harness.md) 6.1 |
 | 1. 生成取证派工单 | `$BARKING handoff $ISSUE --groups "A=主题1,B=速览"`，填好“已知情况”后 `--slices` 按组切片，子代理只读本组切片 | 先跑 `opencli doctor`；模板 [handoff-evidence.md](../../../templates/handoff-evidence.md) |
-| 2. 批量取证与截图 | `$BARKING fetch` / `shot` / `html2txt` / `heat`；取证只当场截帖子、易删改页、登录态页与官方图表，其余记摘句、定稿后 `shot page` → `blocks --find` → `block` 后补；核对一批图用 `$BARKING sheet <输出.png> <图…>` 拼联系表一次读 | 细则见 [codex-evidence.md](../../../templates/codex-evidence.md) |
+| 2. 批量取证与截图 | `$BARKING fetch` / `shot` / `html2txt` / `heat`；取证只当场截帖子、易删改页、登录态页与官方图表，其余记摘句、定稿后 `shot page` → `blocks --find` → `block` 后补；核对一批图用 `$BARKING sheet <输出.png> <图…>` 拼联系表一次读；每组交回先 `$BARKING digest $ISSUE <组前缀> "词;别名" …` 看索引，只开命中的存档 | 细则见 [codex-evidence.md](../../../templates/codex-evidence.md) |
 | 3. 读者稿检查（异家族） | `$BARKING review $ISSUE --style --reviewer <异家族> --executor <本家族> --run` | 提示词 [style-review.md](../../../templates/style-review.md)，结果自动存 `sources/style-review.md`，补“采纳”节 |
 | 4. 封面抽签与生图 | `$BARKING cover-draw $ISSUE` → 生图 → `$BARKING cover-compare $ISSUE <候选…>`（与前 3 期拼图比对）→ 抽中角标时 `$BARKING cover-badge <候选> <输出>` | 模板 [codex-cover.md](../../../templates/codex-cover.md) |
 | 5. 渲染配图卡片 | `$BARKING card $ISSUE`（预检加 `--check`） | 说明 [templates/cards/README.md](../../../templates/cards/README.md) |

@@ -92,7 +92,7 @@
 
 1. **定新期号与选题**：查 `docs/` 下最新一期目录 `+1` 定本期 `<YYMM>/<MMDD>`（不问 Develata、不按系统时钟推算）；对照 `daily-scan.md`“已发过”与“近 3 天速览已收”去重后列候选及吠点，由 Develata 拍板。 期号与去重用 `barking dedup "候选1关键词;别名" "候选2关键词" …`：先打印新期号与目录，再按候选列出已发过、近 3 天速览已收与各期标题里的命中行；只读命中行，不通读 `daily-scan.md`。
 2. **取证派工**：`opencli doctor` → `barking handoff docs/<YYMM>/<MMDD> --groups "..."` → 填好各组“已知情况”后 `barking handoff docs/<YYMM>/<MMDD> --slices`（按组切出精简派工单，附事实分级、取证要求等规范摘录）→ 每个子代理只给本组切片路径，并行/串行取证（内部使用 `barking fetch`、`barking shot`、`barking html2txt`、`barking heat` 与 `opencli`）。取证阶段只截必须当场截的图（社交平台帖子与可能删改的页面、只有登录态或 opencli 能打开的页面、官方表格与评测图），其余只存档并逐字记下要配图的摘句（2026-12-09 起）。
-3. **抽查与起草**：先到先审先写（核对一批截图时用 `barking sheet <输出.png> <图…>` 拼成带编号的联系表，一次读图），产出 `sources/titles.md`、`doc_<MMDD>_publish.txt`、`sources/fact-check.md`、`sources/README.md`、`images/README.md`。
+3. **抽查与起草**：先到先审先写；每组交回先跑 `barking digest docs/<YYMM>/<MMDD> <组前缀> "词;别名" …`（各来源结果与网址、每个词在存档文本里的命中行，写 `sources/<组前缀>-digest.md`），只打开命中的存档核对原文，不通读全部存档；索引没命中不等于原文没有，写“原文没有”或“与说法不符”前对全文 `rg` 并打开原件（核对一批截图时用 `barking sheet <输出.png> <图…>` 拼成带编号的联系表，一次读图），产出 `sources/titles.md`、`doc_<MMDD>_publish.txt`、`sources/fact-check.md`、`sources/README.md`、`images/README.md`。
 4. **并行初审**：
    - 读者稿检查：`barking review docs/<YYMM>/<MMDD> --style --reviewer <异家族> --executor <本家族> --run`（提示词见 `templates/style-review.md`），结果自动存 `sources/style-review.md`，补“采纳”节。
    - 第一轮反向核验：`barking review docs/<YYMM>/<MMDD> --reverse --reviewer <异家族> --executor <本家族> [--run]`。`--run` 必须声明主执行方家族（`--executor` 或环境变量 `BARKING_EXECUTOR`），与复核方同家族时工具拒绝运行。

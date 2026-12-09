@@ -1,0 +1,468 @@
+//! `barking digest`: one group's evidence as a short index, so the main
+//! executor reads where things are instead of whole archives.
+//!
+//! It joins `sources/<g>-fetch-log.jsonl` (the latest entry per name) with
+//! the group's text archives `sources/<g>-*.txt`, and for each search term
+//! lists the lines that contain it (at most [`PER_FILE`] per file, cut to a
+//! window around the hit). The result goes to stdout and to
+//! `sources/<g>-digest.md`, which is derived and rewritten on every run.
+//!
+//! It is an index, not evidence: a term with no hit may still be in the
+//! original (a PDF figure, a script-rendered page, other wording). Before
+//! writing "原文没有", search the full text and open the original.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use serde_json::Value;
+
+use crate::repo::{self, Issue};
+
+const USAGE: &str = "\
+用法：barking digest <期次目录> <组前缀> [\"词;别名\"]... [--width 60]
+  把本组 sources/<组前缀>-fetch-log.jsonl 与 sources/<组前缀>-*.txt 汇成索引：各来源的结果与网址，
+  每个词（; 分隔的别名任一命中即算）在各文本里命中的行（每个文件至多 3 处，命中处前后各 --width 个字）。
+  结果打印出来并写 sources/<组前缀>-digest.md（每次重写）。没命中不等于原文没有：下结论前对全文 rg 并打开原件。";
+
+/// Hits listed per file and term.
+const PER_FILE: usize = 3;
+
+#[derive(Debug, PartialEq)]
+struct Opts {
+    issue: PathBuf,
+    group: String,
+    terms: Vec<Vec<String>>,
+    width: usize,
+}
+
+fn parse(args: &[String]) -> Result<Opts, String> {
+    let mut pos = Vec::new();
+    let mut width = 60;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--width" => {
+                width = it
+                    .next()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .filter(|w| (10..=400).contains(w))
+                    .ok_or("--width 须为 10–400 的整数")?;
+            }
+            s if s.starts_with("--") => return Err(format!("未知选项 {s}")),
+            _ => pos.push(a.clone()),
+        }
+    }
+    if pos.len() < 2 {
+        return Err("缺少期次目录或组前缀".into());
+    }
+    let group = pos[1].clone();
+    if group.is_empty()
+        || !group
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err(format!("组前缀只允许小写字母、数字与 -，收到「{group}」"));
+    }
+    let mut terms = Vec::new();
+    for raw in &pos[2..] {
+        let alts: Vec<String> = raw
+            .split(';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
+        if alts.is_empty() {
+            return Err(format!("空的检索词「{raw}」"));
+        }
+        terms.push(alts);
+    }
+    Ok(Opts {
+        issue: PathBuf::from(&pos[0]),
+        group,
+        terms,
+        width,
+    })
+}
+
+pub fn run(args: &[String]) -> ExitCode {
+    let opts = match parse(args) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("error: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match Issue::resolve(&opts.issue).and_then(|issue| digest(&issue, &opts)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// One fetched source, as its last fetch-log line records it.
+#[derive(Debug, Default, PartialEq)]
+struct Fetched {
+    url: String,
+    result: String,
+    reason: String,
+    txt: Option<String>,
+}
+
+/// The latest log entry per name, in first-seen order.
+fn read_log(text: &str) -> Result<Vec<(String, Fetched)>, String> {
+    let mut order: Vec<String> = Vec::new();
+    let mut by_name: BTreeMap<String, Fetched> = BTreeMap::new();
+    for (i, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let v: Value =
+            serde_json::from_str(line).map_err(|e| format!("第 {} 行不是 JSON：{e}", i + 1))?;
+        let s = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let name = s("name");
+        if name.is_empty() {
+            continue;
+        }
+        let txt = v
+            .get("outputs")
+            .and_then(Value::as_array)
+            .and_then(|o| {
+                o.iter()
+                    .filter_map(Value::as_str)
+                    .find(|p| p.ends_with(".txt"))
+            })
+            .map(String::from);
+        if !by_name.contains_key(&name) {
+            order.push(name.clone());
+        }
+        by_name.insert(
+            name,
+            Fetched {
+                url: s("url"),
+                result: s("result"),
+                reason: s("reason"),
+                txt,
+            },
+        );
+    }
+    Ok(order
+        .into_iter()
+        .map(|n| {
+            let f = by_name.remove(&n).unwrap_or_default();
+            (n, f)
+        })
+        .collect())
+}
+
+/// The window of `line` around the first case-insensitive occurrence of any
+/// of `alts`, or `None`. Lowercasing is done per character (first char of
+/// its lowercase form), so indices match the original line.
+fn hit(line: &str, alts: &[Vec<char>], width: usize) -> Option<String> {
+    let orig: Vec<char> = line.chars().collect();
+    let low: Vec<char> = orig
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    let at = alts.iter().filter(|a| !a.is_empty()).find_map(|a| {
+        low.windows(a.len())
+            .position(|w| w == a.as_slice())
+            .map(|p| (p, a.len()))
+    })?;
+    let (p, n) = at;
+    let lo = p.saturating_sub(width);
+    let hi = (p + n + width).min(orig.len());
+    let mut s = String::new();
+    if lo > 0 {
+        s.push('…');
+    }
+    // Runs of whitespace (pdftotext -layout columns) become one space.
+    for &c in &orig[lo..hi] {
+        if !c.is_whitespace() {
+            s.push(c);
+        } else if !s.ends_with(' ') {
+            s.push(' ');
+        }
+    }
+    if hi < orig.len() {
+        s.push('…');
+    }
+    Some(s.trim().to_string())
+}
+
+/// `(line number, window)` of the first [`PER_FILE`] hits in `text`, and
+/// the total hit count.
+fn hits(text: &str, alts: &[String], width: usize) -> (Vec<(usize, String)>, usize) {
+    let alts: Vec<Vec<char>> = alts
+        .iter()
+        .map(|a| a.chars().flat_map(char::to_lowercase).collect())
+        .collect();
+    let mut shown = Vec::new();
+    let mut total = 0;
+    for (i, line) in text.lines().enumerate() {
+        if let Some(w) = hit(line, &alts, width) {
+            total += 1;
+            if shown.len() < PER_FILE {
+                shown.push((i + 1, w));
+            }
+        }
+    }
+    (shown, total)
+}
+
+fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
+    let sources = issue.sources();
+    let g = &o.group;
+    let log_path = sources.join(format!("{g}-fetch-log.jsonl"));
+    let log = match fs::read_to_string(&log_path) {
+        Ok(t) => read_log(&t).map_err(|e| format!("{}: {e}", log_path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{}: {e}", log_path.display())),
+    };
+    // Every text archive of the group, logged or not (opencli, hand-made).
+    let mut txts: Vec<PathBuf> = fs::read_dir(&sources)
+        .map_err(|e| format!("{}: {e}", sources.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.is_file()
+                && p.extension().is_some_and(|x| x == "txt")
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&format!("{g}-")))
+        })
+        .collect();
+    txts.sort();
+    if log.is_empty() && txts.is_empty() {
+        return Err(format!(
+            "{} 下没有本组的抓取日志或 {g}-*.txt：先跑 barking fetch",
+            repo_rel(issue, &sources)
+        ));
+    }
+    let mut md = format!(
+        "# {g} 组取证索引（barking digest，{}）\n\n\
+         > 只是索引：每个词在各文本里命中的行，每个文件至多 {PER_FILE} 处，大小写不敏感的子串匹配。\
+         没命中不等于原文没有（图里的字、脚本渲染的页、换了说法）：写“原文没有”前对全文 rg 并打开原件核对。\n\n",
+        repo::beijing_now()
+    );
+    md.push_str("## 来源\n\n| 名称 | 结果 | 文本 | 网址 |\n|---|---|---|---|\n");
+    let cell = |s: &str| s.replace('|', "\\|").replace('\n', " ");
+    for (name, f) in &log {
+        let result = if f.reason.is_empty() {
+            f.result.clone()
+        } else {
+            format!("{}：{}", f.result, f.reason)
+        };
+        let txt = match &f.txt {
+            Some(t) => {
+                let p = issue.root.join(t);
+                match fs::metadata(&p) {
+                    Ok(m) => format!(
+                        "`{}`（{}）",
+                        p.file_name().and_then(|n| n.to_str()).unwrap_or(t),
+                        repo::human_size(m.len())
+                    ),
+                    Err(_) => "（文件不在）".into(),
+                }
+            }
+            None => "—".into(),
+        };
+        md.push_str(&format!(
+            "| {} | {} | {} | {} |\n",
+            cell(name),
+            cell(&result),
+            txt,
+            cell(&f.url)
+        ));
+    }
+    let logged: Vec<&str> = log.iter().filter_map(|(_, f)| f.txt.as_deref()).collect();
+    let extra: Vec<&PathBuf> = txts
+        .iter()
+        .filter(|p| !logged.iter().any(|t| issue.root.join(t) == **p))
+        .filter(|p| !fs::read_to_string(p).is_ok_and(|t| is_fetch_list(&t)))
+        .collect();
+    if !extra.is_empty() {
+        md.push_str("\n抓取日志以外的文本：");
+        let names: Vec<String> = extra
+            .iter()
+            .map(|p| format!("`{}`", p.file_name().and_then(|n| n.to_str()).unwrap_or("")))
+            .collect();
+        md.push_str(&names.join("、"));
+        md.push('\n');
+    }
+    let heat = sources.join(format!("{g}-heat.json"));
+    if heat.is_file() {
+        md.push_str(&format!("\n热度：`{}`\n", repo_rel(issue, &heat)));
+    }
+    if !o.terms.is_empty() {
+        md.push_str("\n## 命中\n");
+        let texts: Vec<(String, String)> = txts
+            .iter()
+            .filter_map(|p| {
+                let t = fs::read(p).ok()?;
+                if is_fetch_list(&String::from_utf8_lossy(&t)) {
+                    return None;
+                }
+                Some((
+                    p.file_name()?.to_str()?.to_string(),
+                    String::from_utf8_lossy(&t).into_owned(),
+                ))
+            })
+            .collect();
+        for alts in &o.terms {
+            let label = if alts.len() > 1 {
+                format!("「{}」（别名：{}）", alts[0], alts[1..].join("、"))
+            } else {
+                format!("「{}」", alts[0])
+            };
+            let mut body = String::new();
+            for (name, text) in &texts {
+                let (shown, total) = hits(text, alts, o.width);
+                if total == 0 {
+                    continue;
+                }
+                let more = if total > shown.len() {
+                    format!("，列前 {}", shown.len())
+                } else {
+                    String::new()
+                };
+                body.push_str(&format!("- `{name}`（{total} 处{more}）\n"));
+                for (n, w) in shown {
+                    body.push_str(&format!("  - {n}：{w}\n"));
+                }
+            }
+            if body.is_empty() {
+                md.push_str(&format!("\n### {label}：各文本均无命中\n"));
+            } else {
+                md.push_str(&format!("\n### {label}\n\n{body}"));
+            }
+        }
+    }
+    let out = sources.join(format!("{g}-digest.md"));
+    fs::write(&out, &md).map_err(|e| format!("{}: {e}", out.display()))?;
+    print!("{md}");
+    println!("\n（已写 {}）", repo_rel(issue, &out));
+    Ok(())
+}
+
+/// A `barking fetch` list (`name<TAB>url` lines), not an archive.
+fn is_fetch_list(text: &str) -> bool {
+    let mut rows = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .peekable();
+    rows.peek().is_some()
+        && rows.all(|l| {
+            l.split_once('\t').is_some_and(|(n, u)| {
+                let u = u.trim();
+                !n.trim().is_empty()
+                    && !n.contains(' ')
+                    && (u.starts_with("http://") || u.starts_with("https://"))
+                    && !u.contains(' ')
+            })
+        })
+}
+
+fn repo_rel(issue: &Issue, p: &Path) -> String {
+    p.strip_prefix(&issue.root)
+        .unwrap_or(p)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn parses_terms_and_rejects_bad_input() {
+        let o = parse(&s(&[
+            "docs/2612/1209",
+            "a",
+            "GPT-6;gpt6",
+            "价格",
+            "--width",
+            "30",
+        ]))
+        .unwrap();
+        assert_eq!(o.group, "a");
+        assert_eq!(o.terms, vec![s(&["GPT-6", "gpt6"]), s(&["价格"])]);
+        assert_eq!(o.width, 30);
+        assert!(parse(&s(&["d"])).unwrap_err().contains("缺少"));
+        assert!(parse(&s(&["d", "A"])).unwrap_err().contains("组前缀"));
+        assert!(
+            parse(&s(&["d", "a", " ; "]))
+                .unwrap_err()
+                .contains("空的检索词")
+        );
+        assert!(
+            parse(&s(&["d", "a", "--width", "5"]))
+                .unwrap_err()
+                .contains("--width")
+        );
+        assert!(
+            parse(&s(&["d", "a", "--x"]))
+                .unwrap_err()
+                .contains("未知选项")
+        );
+    }
+
+    #[test]
+    fn the_last_log_line_per_name_wins() {
+        let log = r#"{"name":"x","url":"u1","result":"blocked","reason":"403","outputs":["a.headers"]}
+{"name":"y","url":"u2","result":"ok","reason":"","outputs":["s/a-y.html","s/a-y.txt"]}
+
+{"name":"x","url":"u1","result":"ok","reason":"","outputs":["s/a-x.txt"]}"#;
+        let got = read_log(log).unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].0, "x");
+        assert_eq!(got[0].1.result, "ok");
+        assert_eq!(got[0].1.txt.as_deref(), Some("s/a-x.txt"));
+        assert_eq!(got[1].1.txt.as_deref(), Some("s/a-y.txt"));
+        assert!(read_log("{oops").unwrap_err().contains("第 1 行"));
+    }
+
+    #[test]
+    fn hits_are_windows_of_the_original_text() {
+        let text =
+            "前言\n本模型的 API 价格为每百万词元 2 美元，较上一代下降 40%。\n价格未含税\nnothing";
+        let (shown, total) = hits(text, &s(&["价格"]), 4);
+        assert_eq!(total, 2);
+        assert_eq!(
+            shown,
+            vec![
+                (2, "…API 价格为每百万…".to_string()),
+                (3, "价格未含税".to_string())
+            ]
+        );
+        // Case-insensitive, any alias, original case kept.
+        let (shown, _) = hits("Released GPT-6 Today", &s(&["gpt6", "gpt-6"]), 3);
+        assert_eq!(shown, vec![(1, "…ed GPT-6 To…".to_string())]);
+        let (shown, total) = hits("a\nb\na\na\na", &s(&["a"]), 3);
+        assert_eq!((shown.len(), total), (3, 4));
+        assert_eq!(hits("abc", &s(&["x"]), 3).1, 0);
+        let (shown, _) = hits("   Vidu      S3 model", &s(&["s3"]), 30);
+        assert_eq!(shown, vec![(1, "Vidu S3 model".to_string())]);
+    }
+
+    #[test]
+    fn fetch_lists_are_not_archives() {
+        assert!(is_fetch_list(
+            "# list\nx\thttps://e.com/a\n\ny\thttp://e.com/b\n"
+        ));
+        assert!(!is_fetch_list("x\thttps://e.com/a\nSome prose here.\n"));
+        assert!(!is_fetch_list("\n# only a comment\n"));
+    }
+}

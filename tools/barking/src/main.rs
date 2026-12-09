@@ -5,6 +5,7 @@ mod config;
 mod cover;
 mod coverkit;
 mod dedup;
+mod digest;
 mod doctor;
 mod fetch;
 mod handoff;
@@ -47,6 +48,7 @@ const USAGE: &str = "\
   barking handoff <期次目录> --groups \"A=主题,B=速览\" [--note 要点]... [--force] [--out 文件] | --index | --slices  生成取证派工单（.handoff/）并重写其索引；--slices 把填好的派工单按组切成精简切片
   barking shot <期次目录> <组前缀> <动作>   网页或 PDF 截图，按块、锚点或像素框裁切、拼接（page|blocks|block|render|pdf|lines|crop|cropbox|stack；不带动作看用法）
   barking fetch <期次目录> <组前缀> <清单|-> [--jobs 6] [--force]  按 name<TAB>url 清单批量存档网页与 PDF（.html/.pdf、.headers、.txt），限时、并发，日志记入 sources/<组前缀>-fetch-log.jsonl
+  barking digest <期次目录> <组前缀> [\"词;别名\"]... [--width 60]  本组取证索引：各来源结果与网址、每个词在 .txt 里的命中行，写 sources/<组前缀>-digest.md；没命中不等于原文没有
   barking html2txt <in> <out> [--force]     把保存的网页转成纯文本：去 script/style，保留链接目标
   barking heat <期次目录> <组前缀> [选项]   取 HN / Reddit 热度存入 sources/<组前缀>-heat.json（--hn --reddit --item --since）
   barking review <期次目录> --visual|--reverse [--full]|--style [--reviewer codex|claude|print-only] [--executor 家族] [--effort 档位] [--run]  拼出跨模型复核的提示词与命令（默认 codex；--reviewer claude 调本机 claude -p；print-only 仅生成提示词）；--reverse 默认只审正文、卡片、清单及清单点名的存档，--full 全量；--style 读者稿检查（无工具）；--run 同步执行，须声明 --executor（或 BARKING_EXECUTOR）且与复核方不同家族
@@ -85,6 +87,7 @@ fn main() -> ExitCode {
         Some((cmd, rest)) if cmd == "handoff" => handoff::run(rest),
         Some((cmd, rest)) if cmd == "shot" => shot::run(rest),
         Some((cmd, rest)) if cmd == "fetch" => archive::run(rest),
+        Some((cmd, rest)) if cmd == "digest" => digest::run(rest),
         Some((cmd, _)) if cmd == "html2txt" || cmd == "heat" => fetch::run(&args),
         Some((cmd, rest)) if cmd == "review" => review::run(rest),
         _ => {
