@@ -1,0 +1,2012 @@
+The Rise of Benchmark Gag Clauses: An Empirical and Legal Analysis of Terms
+of Service that Chill Evaluation
+ALESSIA WELCH, Stanford University, USA
+DANIELLE SUTTON, Stanford University, USA
+EVELYN SMITH, American Bar Foundation, USA
+ANDREW LEAHEY, Drexel University, USA
+JACOB GOLDIN, University of Chicago, USA
+DANIEL E. HO, Stanford University, USA
+The practice of benchmarking has been a central measure and driver of AI progress. While much debate around AI auditing has
+surrounded access, we document a pernicious, lesser-known trend: the use of contractual terms that explicitly bar benchmarking, or
+disclosure of benchmark results, as a condition of access. First, we provide the history of such clauses, which originate from database
+provisions where they were known as DeWitt clauses. Second, to catalog the prevalence of such terms, we release and document a novel,
+large-scale micro-dataset of almost 100k terms of service and related documents (TermTrove). Third, we validate a pipeline to detect anti-
+benchmarking clauses and to track the evolution of such clauses over time. We surface over 1,500 documents with benchmark gag clauses
+and show that these have increased in prevalence, proliferating far beyond databases into web services, AI, data, and even consumer
+goods. For instance, OpenAI’s terms of service can be read to prohibit benchmarking of platform (not API) performance. One vendor of
+data to academic institutions prohibits researchers from benchmarking the “accuracy” of the data. We collect a range of alarming inci-
+dents of providers invoking such clauses to chill speech and research going far beyond databases. Fourth, we discuss the legal considera-
+tions, since such clauses may violate the Consumer Review Fairness Act, state consumer protection analogues, and public procurement
+law. Last, we derive implications for government and research institutions on how to maintain research integrity in light of these clauses,
+offering a model state statute which ensures terms of service are not used to choke off benchmarking and evaluation in technology.
+
+CCS Concepts: • General and reference → Evaluation; Empirical studies; • Social and professional topics → Computing /
+technology policy; • Applied computing → Law.
+
+Additional Key Words and Phrases: Benchmarking, evaluation, audit, transparency, law
+
+
+1   Introduction
+Benchmarking has long been the measure and driver of progress in AI. Policymakers, developers, and researchers
+cannot address or manage capabilities and risks without measuring them. Much recent work has focused on access
+problems by auditors to proprietary tools. Here, we document a pernicious, lesser-known phenomenon: the use of
+contractual terms to explicitly bar benchmarking, even when access is provided.
+    Consider three examples from within the past year: (1) A university contracted with a legal AI provider with a
+multi-billion dollar valuation, to grant law students, staff, and faculty access to the platform. The contract banned any
+“test or review of this product.” Faculty expressed serious concerns: in what academic research capacity would one not
+engage in some form of testing or review? After significant deliberation, the dean negotiated removal of the term. (2)
+Academic researchers accessed a collection of brokered administrative records through a university-negotiated data
+
+Authors’ Contact Information: Alessia Welch, alessiaw@stanford.edu, Stanford University, Stanford, California, USA; Danielle Sutton, dlsut-
+ton@stanford.edu, Stanford University, Stanford, California, USA; Evelyn Smith, esmith@abfn.org, American Bar Foundation, Chicago, Illinois, USA;
+Andrew Leahey, andrew.leahey@drexel.edu, Drexel University, Philadelphia, Pennsylvania, USA; Jacob Goldin, jsgoldin@uchicago.edu, University of
+Chicago, Chicago, Illinois, USA; Daniel E. Ho, dho@law.stanford.edu, Stanford University, Stanford, California, USA.
+                                                                                                                                               1
+2                                                                                                                                      Welch et al.
+
+
+platform. Researchers discovered that this data contained acute inaccuracies relative to actual, ground-truth admin-
+istrative records, contaminating basic economic measures relied upon widely in research and policy [95]. The paper
+was accepted for publication at a peer-reviewed AI and ethics conference, but the CEO of the data platform demanded
+via email that it be taken down, citing the terms of service, which provide that researchers “shall not publish or share
+results of using third party data to evaluate, compare, benchmark or verify the accuracy or completeness of the Licensed
+Data.” (3) Recent work has shown that chatbot interfaces can yield sharply different answers when compared to APIs
+[107, 108], raising serious questions about the ecological validity of predominant API-based benchmarks. Yet in order
+to conduct these studies, researchers faced OpenAI terms of service that prohibit“[a]utomatically or programmatically
+extract[ing] data or Output” on the platform. Such terms deviate from API access, required extensive consultation with
+legal counsel, and could chill attempts to benchmark platforms.
+    In this paper, we document the prevalence, rise, and threat of what we call benchmark gag clauses. The origins of
+such clauses lie in databases. After University of Wisconsin Professor David DeWitt developed a database performance
+benchmark, which documented slow performance of Oracle’s database in 1982, Oracle CEO Larry Ellison demanded that
+DeWitt be fired from the university [88]. After the university refused, Oracle inserted a clause into its terms of service
+barring any user from benchmarking database performance as a condition of use [88]. Such terms were dominant
+particularly for database licenses, where they became known as “DeWitt clauses.”1 We show here, consistent with
+the motivating examples, that this contractual provision has proliferated far beyond the narrow world of database
+benchmarking to affect web services, data, and AI.
+    Figure 1 provides an overview and our paper proceeds as follows. Section 2 discusses how our work contributes to exist-
+ing work on benchmarking, auditor access, independent evaluation, information disclosure, and DeWitt clauses. Section
+3 describes how we systematically document the existence of such clauses in a novel dataset: We release TermTrove,2 a
+large-scale micro-dataset that collects contractual terms for about 60k companies. We develop a simple pipeline to detect
+benchmark gag clauses over time, and supplement this with company information. Section 4 provides results about the
+prevalence, growth, and correlates of gag clauses. We also document a wide range of known instances of how such clauses
+have in fact chilled research, including work on security and social media, and insights from an academic licensing profes-
+sional negotiating such terms. Section 5 analyzes the legal challenges available for such gag clauses, showing that these
+clauses are most vulnerable in the standard form contract setting under the Consumer Review Fairness Act and in public
+procurement law. Section 6 discusses limitations and policy implications, including considerations for how research
+institutions should negotiate such contracts and a model state statute to resolve any ambiguity in favor of benchmarking.
+
+2    Related Works
+Our work relates to several bodies of scholarship. First, it is widely recognized that benchmarking and evaluation
+have been central to understanding the capabilities and risks of AI systems [20, 33]. A growing literature has noted the
+limitations of conventional lab-based benchmarks [23, 49, 65, 85, 107]. [86] argues that the “fallacy of AI functionality”
+requires a wider range of independent performance assessments. Such evaluations have been critical for accountability
+in many domains, including medicine [109], law [60], and finance [5], but will increasingly be mediated through
+deployment-specific providers and contracts. Here, we demonstrate the rise of contractual and legal impediments for
+such outside evaluations.
+
+1 Such clauses have continued to be relevant for database licenses; in 2011 Oracle was reported to stifle a benchmark that showed that it cost 60% more
+than an HP system in 2011 [61].
+2We have changed the name of the dataset here to preserve author anonymity during review.
+Benchmark Gag Clauses                                                                                                                                                                                                      3
+
+
+                                       DATA                                            CLASSIFICATION                                                 RESULTS                            LAW & POLICY
+     Princeton-Leuven   Cloudflare  Administrative &      Wikidata   Y Combinator     Clause Level Classifier                             Prevalence.                                       Legal Analysis
+          Corpus          Radar    Regulatory Records     Queries      Directory          Using Claude Opus 4.7 on Harvey                                                                How well do existing laws do to
+                                                                                                                                                                                            mitigate these clauses?
+                                                                                     Benchmarking & Results Restrictions
+                   TermTrove Dataset (~100k Docs)                                                                                                                                         Consumer Protection Laws
+                                                                                     Conditional Benchmarking Permissions
+                                                                                     Competitive Analysis Restrictions
+                                                                                     Service-Related Publicity Restrictions                                                               Public Procurement Laws
+                                                                                     Evaluation-Related Confidentiality Restrictions
+       Cross-sectional                                Longitudinal                                                      VALIDATION
+                                                                                    Hand-labeled dev (n=98) and test (n=123) sample
+                                                                                                                                          Growth and Distribution.                        Contract Law Doctrine
+      Subset of the TermTrove                                                       7 model configs compared on test set; 0.89 F1
+                                                  TermTrove Version Dataset         across clause types for best-performing model.
+        Document Dataset                           augmented with our own
+     Including only ToSs and EULAs                  Wayback Machine data
+                                                                                     Document Level Classifier                                                                           Policy Implications
+                                                                                          Using Claude Opus 4.7 on Harvey
+                                                                                                                                                                                          Who is best suited to mitigate
+                                                                                       Service Terms (16,301)                                                                             the impact of these clauses?
+                                                                                                                       Product
+        A         B          C                                                         Mixed Terms (1,336)              Terms
+                                                                                                                                                                                            Government
+                                                                                                                       (17,637)
+                                                   2019        2023        2026        Website-only Terms (8,962)
+         Many different companies’                    Different versions of each       Sales Terms (3,404)               VALIDATION       Diffusion.                                        Research Institutions
+                documents
+                                                              document                                                                  Prevalence in Software grew +7.5 %pts.
+                                                                                    Hand-labeled dev (n=50) and test (n=50) sample
+                                                                                                                                        Prevalence in non-Software grew +2.4 %pts.
+                                                                                    Accuracy: 82%, PT Recall: 100%, PT Precision: 73%                                                       Companies
+                                     Final Corpus                                                                                        Chilling Research.
+                              Our large-scale micro-dataset                               Company Typology                                                                                  A Model Statute
+                                                                                              Using S&P Capital IQ Pro                         The CEO of a data platform used a            Our first-pass for
+           30,003                       28,843                  229,368                                                                     benchmark gag clause to request                 state legislatures
+         Documents                    Companies                 Versions                                                                take-down of an accepted, peer-reviewed paper
+                                                                                     GICS Industry           Revenue Information            highlighting flaws in a dataset they host.
+
+
+
+
+                                               Fig. 1. Overview of methodology, key findings, and legal and policy analysis.
+
+  Second, significant research has been dedicated to the challenges of auditor access. Much of the literature focuses
+on access per se—the extent to which auditing parties are authorized to engage with the technical aspects and data
+of systems. Research has shown that the effectiveness of audits depends on the degree of access given to auditors,
+with black-box access restricting researchers to querying and observing outputs [12]. Scholars note that third-parties
+often lack privileged permissions, yet are critical to improving algorithmic transparency [17]. As such, the design and
+tooling of the third-party audit ecosystem has become a central concern in this line of literature [87]. Our work shows
+that even if licensees have access to systems, the sprawling conditions placed on use of those systems can undermine
+arms-length evaluation and benchmarking.
+  Third, we document rising barriers for independent evaluation. Recent proposals for embedded and third-party
+evaluators for AI systems stress editorial independence and protection from retaliation [2, 57, 87]. [57], for instance,
+focuses on how terms of service can make independent safety evaluations uncertain, but does not touch on benchmark
+gag clauses. Our work shows that gag provisions make external accountability even more challenging and subject to
+considerable frictions if parties have to negotiate over such terms. We offer legal pathways to challenge such terms
+and consider the design of policies to preserve evaluation.
+  Fourth, our work pertains to an extensive literature on information disclosure. Theoretical work shows that
+mandated disclosure is warranted where incomplete information on product quality softens price competition [21, 22]
+or invites harm [44], and in cases where sellers are not inclined to reveal information that buyers want [3]. Disclosures
+must be intelligible to be effective [7, 56], and disclosures of product quality may be compromised if the evaluator has
+conflicts of interest [21]. These circumstances accurately characterize many AI product markets, where information
+asymmetries are severe and product performance often falls short of advertised capabilities [65, 86]. Our analysis shows
+how gag clauses exacerbate information asymmetries about performance, risks, and harms of algorithmic systems, even
+as much legislation has targeted developer transparency [51, 52, 80].
+  Last, we contribute to a small body of work specifically on DeWitt clauses [47, 88]. [47] highlight the harms to
+(a) software developers, who cannot inform themselves on comparative evidence about tools, and (b) society, with
+limited knowledge of software flaws leaving users vulnerable. [88] explores the enforceability of DeWitt clauses under
+4                                                                                                                                    Welch et al.
+
+
+copyright misuse and fair use doctrine. These clauses also have been integrated into standardized software agreements,
+which scholars have termed “Gagwrap” [6], relating to a broader literature on terms of service and contracts of
+adhesion [4, 37, 54, 70, 84]. We show that gag clauses have proliferated beyond databases and software, to include even
+ordinary consumer goods, such as baby food. Some entities have attempted to spark a counter-movement to embrace
+benchmarking by incorporating “DeWitt Embrace” clauses, and we show that this adoption remains limited [58].
+
+3    Data and Methodology
+A. A Corpus for Studying Terms of Service. To study terms of service, we release TermTrove, a longitudinal corpus of
+public-facing legal documents. We curate the corpus in three steps. First, we identify candidate organizations and domains
+from numerous sources, including Cloudflare Radar, the Princeton-Leuven corpus, the Y Combinator company directory,
+and public administrative and regulatory datasets. Second, we search company websites for links to legal documents. The
+bulk of TermTrove comprises terms of service, privacy policies, end-user license agreements, and acceptable-use policies.
+Third, the system retrieves each tracked document on a set schedule, extracts its text, and stores each distinct capture
+as an immutable version identified by a SHA-256 hash of the content. For more details, see Appendix C. For this project,
+we restrict our analysis to terms of service (ToSs) and End User Licensing Agreements (EULAs), where benchmark
+gag clauses are most likely to appear. Our project database contains 30,003 documents from 28,843 companies, of which
+98.92% are ToSs. To track changes over time, we augment TermTrove’s own longitudinal collection of 59,273 versions
+with archived records from the Internet Archive’s Wayback Machine [43]. We use Wayback Machine CDX API to track
+different versions of the original TermTrove website link over time [42]. To limit the retrieval volume, we pull the
+earliest available snapshot for each document from each available calendar year and extract the text from the archived
+site.3 This procedure adds 170,095 document versions, for a total project dataset of 229,368 document versions.
+    B. Benchmark Gag Clause Detection and Evaluation. We develop a pipeline to detect benchmark gag clauses
+in four steps. First, while NLP work in contracts often searches for single classes, our qualitative research uncovers five
+related benchmark gag provisions: (i) Benchmarking and Results Restrictions directly restrict benchmarking, performance
+testing, comparative evaluation, or the publication or disclosure thereof; (ii) Conditional Benchmarking Permissions
+conditionally permit benchmarking subject to conditions like methodology disclosure or reciprocal benchmarking
+rights; (iii) Competitive Analysis Restrictions restrict benchmarking when conducted for competitive purposes; (iv)
+Service-Related Publicity Restrictions prohibit publicity-style communications about a service; and (v) Evaluation-Related
+Confidentiality Restrictions classify information about a service’s performance, functionality, security, or evaluation
+results as confidential and restrict its use or disclosure.
+    Second, we curate dev-test samples by hand-labeling4 documents with these five classes, supplemented with negative
+instances. Both samples reflect the natural distribution of clauses in the wider dataset. (See Appendix D.3). We use the
+dev sample for prompt development (n=98) and the test sample for validation (n=123).
+    Third, we consider two AI platforms to detect and classify these clauses (Harvey AI and Claude Code). Harvey AI
+is a legal AI tool that supports large-scale document review and analysis [35] and we use its Review Table and Claude
+Code to evaluate our prompt [36]. We evaluate the prompt using five models through Harvey (Opus 4.7, Opus 5, GPT
+5.6 Sol, GPT 5.5, and Gemini 2.5) and two model configurations on Claude Code (Opus 5.5 and Opus 4.7, both with
+extra effort). As performance measures, we calculate document-level accuracy and macro and micro F1 scores across
+
+3We drop any snapshot whose extracted text has less than 200 characters (excluding whitespaces), so that blank, redirected, and blocked pages do not
+enter the dataset as document versions.
+4 Labelers have legal training.
+Benchmark Gag Clauses                                                                                                                                        5
+
+                                      Table 1. Model performance on the validation set (123 documents).
+
+  Model                                                   Exact match          Micro-F1          Macro-F1 (all clauses)          Macro-F1 (4 clauses)
+  Claude Opus 5.5, extra effort (Claude Code)                 74.8%               0.881                     0.852                          0.815
+  Claude Opus 4.7 (Harvey)                                    73.2%               0.890                     0.842                          0.803
+  Claude Opus 5 (Harvey)                                      72.4%               0.886                     0.858                          0.823
+  Claude Opus 4.7, extra effort (Claude Code)                 71.5%               0.875                     0.875                          0.843
+  GPT 5.6 Sol (Harvey)                                        70.7%               0.881                     0.714                          0.792
+  Gemini 2.5 (Harvey)                                         69.1%               0.862                     0.692                          0.803
+  GPT 5.5 (Harvey)                                            65.0%               0.847                     0.641                          0.746
+  Test across models                                      Cochran’s 𝑄         Permutation              Permutation                     Permutation
+  BH-adjusted 𝑝                                              0.463               0.463                    0.001                           0.463
+Note: Exact Match is share of documents for which the model correctly assigns all clause labels. Micro-F1 combines precision and recall across the
+five clause types. Macro-F1 averages the F1 score of each clause type. The last column repeats macro-F1 without Conditional Benchmarking, which
+has a single validation example. The bottom rows introduce statistical tests to test if there is statistical differences between models. 𝑝 -values are adjusted
+using the Benjamini–Hochberg procedure. When discounting the Conditional Benchmarking clause type, performance does not differ between models.
+
+clause types. Table 1 presents results, showing relatively strong performance across models and families. Because we
+evaluate each of the models on the same set, we use Cochran’s Q [97] to test differences in classification correctness and
+a within-document permutation [93] to compare F1 scores. Neither difference was statistically significant (exact match:
+Cochran’s 𝑄 = 6.30, 𝑝 = 0.46; micro-F1: permutation test, 𝑝 = 0.46). Macro-F1 did differ (𝑝 = 0.001), but only because
+of the Conditional Benchmarking clause: three models produced false positives on a category with a single validation
+example, and without it the difference was not significant (𝑝 = 0.46).5 Models perform comparably on this task, and
+for our results, we rely on Claude Opus 4.7 (Harvey). While Harvey styles itself as a specialized legal AI platform, we
+note that it performed indistinguishably from off-the-shelf-models.
+   Last, we apply the final prompt (Appendix D) to all 229,368 document versions with Claude Opus 4.7 (Harvey). We
+present the findings in Section 4.
+   C. Company and Document Typology. In order to assess how benchmark gag clauses affect different industries
+and firms by size, we classify both the industry of each company in our dataset and the scope of application of each
+document containing a benchmark gag clause. First, we use S&P Capital IQ Pro, a tool developed by S&P Global,
+to collect revenue and identify each company’s industry, using the Global Industry Classification Standard (GICS),
+covering 74 industries [64, 96]. To match the data, we use Capital IQ Pro’s Identifier Converter, which takes the company
+website as input and returns a Capital IQ company identifier. To verify each match, we use the identifier to retrieve
+the company’s website stored in Capital IQ and compare it to the website in our dataset. We first match websites
+with identical domains, then account for differences in domain suffixes, and finally, we manually review additional
+potential matches. The overall match rate was 57.5%, with 94.4% of these matches including a GICS industry code; the
+match rate for companies with benchmark gag clauses was 84.6%. Second, we classify each document using Harvey
+by whether it governs: (1) a product or service, (2) the company’s website and its content, (3) both a product/service
+and the company’s website, or (4) the sale of physical goods or offline services. (See Appendix E for details).
+   D. Identification of Chilled Research. One major challenge in understanding the impacts of benchmark gag clauses
+is that they might change behavior without litigation or news coverage. None of the three motivating examples above
+(OpenAI, data platform, Legal AI Company) resulted in litigation. We hence also scan instances where researchers have
+reported chilling effects through online fora, searching through platforms (e.g., Hacker News, Reddit) and prompting
+agentic runs with web research (Claude Fable).
+
+5 As Conditional Benchmarking clauses are rare, authors with legal training manually review each positive for our dataset.
+6                                                                                                                                       Welch et al.
+
+                                             Table 2. Prevalence of the five clauses by document type
+
+Document                            Any          Benchmarking          Competitive            Evaluation          Service          Conditional
+Type                  N           Clause               Results           Analysis          Confidentiality       Publicity       Benchmarking
+Product terms     17,637      1,434 (8.13)             794 (4.50)          712 (4.04)              347 (1.97)      77 (0.44)              21 (0.12)
+Website only       8,962         90 (1.00)              62 (0.69)           40 (0.45)                3 (0.03)       3 (0.03)                      0
+Sales terms        3,404         14 (0.41)               4 (0.12)            8 (0.24)                1 (0.03)       3 (0.09)                      0
+
+All              30,003      1,538 (5.13)             860 (2.87)          760 (2.53)              351 (1.17)      83 (0.28)              21 (0.07)
+Note: Product terms include both service and mixed service-and-website documents. A document counts as having a clause if its latest version (September
+22, 2026) contains it. A document can contain several clauses, so the clause columns do not sum to “Any Clause.”
+
+
+4     Results
+We present our findings in four parts. First, we document the prevalence of benchmark gag clauses in our dataset.
+Second, we trace the adoption and growth of these clauses over time. Third, we examine their diffusion and distribution
+across industries. Finally, we document instances in which benchmark gag clauses have affected or deterred research.
+      A. Prevalence of Benchmark Gag Clauses. Table 2 reports the prevalence of benchmark gag clauses in the most
+recent set at the document level, by document type (product terms, website-only, sales). (See Appendix E for details).
+Product terms include all service and mixed documents. Overall, 1,538 documents (5.13%) contained at least one of the
+five clause restrictions. The majority of the documents that contained these restrictions were product terms (93.24%),
+including both service and mixed labeled documents, compared to website-only terms (5.85%) and sales terms (0.91%).
+Product terms are particularly important because they govern the use of the underlying products or services that
+researchers may seek to evaluate. On the other hand, website-only terms, which simply govern the access and use of
+a company’s website, and sales terms, which govern the terms of a transaction, are less likely to be the scope of a re-
+searcher’s evaluation. Among product terms, 8.13% of documents contained at least one restriction, compared with 1.00%
+of website-only documents and 0.41% of sales terms. Firm-level results are comparable and provided in Appendix Table 5.
+      Among the product terms, benchmarking and results restrictions (4.50%) and competitive analysis restrictions
+(4.04%) were most prevalent, followed by evaluation-related confidentiality restrictions (1.97%). Service-related publicity
+restrictions (0.44%) and conditional benchmarking permissions (0.12%) were considerably less common. The categories
+are not mutually exclusive, as a single document can contain multiple relevant clauses.
+      While this prevalence might be seen as low as a proportion of all contracts, TermTrove covers a wide range of
+contracts where benchmarking is implausible (e.g., entertainment sites). The absolute count in fact affects a wide range
+of entities and consumers. In hardware, NVIDIA prohibits disclosure of benchmarks to third parties of software or
+NVIDIA GPUs without written permission.6 In coding, Cursor, acquired by SpaceX for an estimated $60B [13], prohibits
+the disclosure of benchmarks absent “all necessary information for others to replicate the tests.” In education, zyBooks
+(owned by John Wiley & Sons, a publicly traded publisher with $1.7 billion7 in annual revenue) and ExploreLearning
+(which advertises having served over 15M students [26]) ban users from publishing benchmark results on their services,
+with zyBooks explicitly prohibiting benchmarks of student learning outcomes. In health care, Schrödinger, a publicly
+traded developer of drug-discovery simulation software with $259 million in annual revenue, bars disclosing any bench-
+mark of its software; SciCan, a private manufacturer of sterilization equipment selling to dentists, ophthalmologists and
+medical clinics in over 100 countries [92], requires consent before disclosing equipment benchmarks; and Dear Brightly,
+an online dermatology service, bars any comparative study of its services. In finance, HomeTrust Bank, a regional bank
+6 As we note in limitations, TermTrove tracks NVIDIA’s general terms of service, which do not contain such clause, but the public service agreement does
+contain a benchmark gag clause [69].
+7 In the following sections, revenue information without a citation is obtained using Capital IQ Pro.
+Benchmark Gag Clauses                                                                                                                                                                                                                   7
+                 Benchmark Gag Clauses
+
+
+
+
+                 Product-term documents with any clause,                                                            Product-term documents adding or removing
+                                                               A. Overall growth                                                                                      B. Changes within each clause
+                                                                                                                                                                150                             Added (no clause in 2019)
+                                                                                                   Sep 2026: 7.0%                                                       133
+                                                                                                                                                                                                Added (swapped in for another clause)
+                                                           8                                         (403 docs)                                                 125                             Removed (no clause in 2026)
+                                                                                                                                                                                    111
+                                                                                                                                                                                                Removed (swapped for another clause)
+                                                           6 4.2%                                                                                               100
+
+
+
+
+                            2019 to 2026 (%)                                                                                  the clause, 2019 to 2026
+                                                               (238 docs)                   Academia.edu
+                                                                                              (Jan 2026)                                                         75
+                                                           4
+                                                                                                                                                                 50           41                47
+                                                           2               Snyk
+                                                                        (Jul 2021)
+                                                                                     Resemble AI
+                                                                                     (May 2024)                                                                  25                       20         20      18
+                                                                                                                                                                                                                   4       3    4
+                                                           0                                                                                                      0
+                                                               '19 '20 '21 '22 '23 '24 '25 '26 '27                                                                       Bench-     Compet-    Evaluation    Service       Condi-
+                                                                                                                                                                        marking       itive    Confiden-     Publicity     tional
+                                                                                                                                                                        & Results   Analysis     tiality                   Bench.
+
+
+                                                               Fig. 2. Growth of benchmark gag clauses in product terms, 2019 to September 2026.
+Note: Change in benchmark gag clause prevalence for product terms with versions in both 2019 and 2026 (5,731 product-term documents). A document
+contains a clause if present in the latest version of that year. Panel A shows the share of these documents with any clause in each year. Panel B shows,
+for each clause type, the number of documents that added, removed, or substituted that clause for another between 2019 and 2026.
+
+with about $210 million in annual revenue, bans using its platform for benchmarking; BNY, a U.S. custody bank with
+$22 billion in annual revenue, bans benchmark testing of its AI services; and Lemonade, a publicly traded app-based
+insurer with nearly $1 billion in annual revenue, bans monitoring its services’ performance for competitive purposes.
+Even physical products have benchmarking gags: Little Spoon, a baby food company advertising having sold 100M
+meals [55], prohibits ordering its products for competitive research, testing, or evaluation, reserving the right to cancel
+such orders at its sole discretion. (See Appendix F.1 for specific language).
+   B. Growth Over Time. We find that benchmark gag clauses have grown considerably over time. We examine a
+subset of 5,731 product-term documents present for observation in both 2019 and 2026. This allows us to study changes
+in contract terms, holding the composition of documents fixed. (See Appendix B.3). Figure 2 Panel A shows that the share
+of documents containing at least one of the five clauses rose from 4.2% (238 documents) in 2019 to 7.0% (403 documents)
+in 2026, a relative increase of about 70%. Over the period, 218 documents added a clause and 53 dropped all tracked
+clauses. Figure 2 Panel B decomposes these clause-level changes across our five categories of clauses, including additions,
+removals, and substitutions between clause types. While many companies have touted “DeWitt Embrace” clauses [19, 58],
+our data shows that the addition of gag clauses far outstrips their removal. (Appendix B.2.1 shows the full clause history).
+   These clauses pervade AI and technology. For instance, Snyk, an AI security platform with a valuation of $7.4B in 2022
+[91], added a competitive analysis restriction in 2021. By 2025, the clause’s scope expanded to a standalone benchmarking
+restriction covering both their own application as well as third-party applications. Similarly, Mux, a video-infrastructure
+and video-performance analytics provider with a valuation of $1B [31], has had a competitive analysis restriction since
+2017 and added a ban on using tools to “benchmark the Services” in 2026, making its service’s performance confidential.
+Resemble AI, which builds AI voice-cloning and deepfake-detection tools, added a ban on accessing its services “for any
+other benchmarking or competitive purpose” in 2024. Academia.edu, a platform with over 300M registered users who
+share research papers [1], recently started using AI to turn members’ research papers into summaries and podcasts. In
+2026, their terms reflected these changes and added a new type of restriction banning the use of these new AI outputs
+“to create datasets for benchmarks for any commercial purposes.” (See Appendix F.2 for specific language).
+   C. Diffusion and Distribution Across Industries. We now assess for how gag clauses have spread beyond
+databases. First, Table 3 presents the distribution of clauses across industries. Software has the highest prevalence,
+with 20.8% of its documents containing at least one clause, followed by Health Care Technology (18.6%). Gag clauses,
+8                                                                                                                                                                                                                                  Welch et al.
+
+ Table 3. Clause prevalence by industry for the 17,637                                  Fig. 3. Clause Prevalence by Industry Over Time and by Company
+ product-term documents.                                                                Revenue
+                                                                                                              A. Change by industry, 2019 2026                                           B. By company revenue
+    Industry                             Docs    % of           % of          % with
+                                          (n)    Docs    Clause Docs       Clause (n)            Software                           +7.5***                                         50            Software
+                                                                                                (n = 1,061)                                                                                       All other industries             41%          40%
+
+
+
+
+                                                                                                                                                    Companies with any clause (%)
+    Software                            3,485     19.8          50.6      20.8 (725)                Media               +5.8***                                                     40
+                                                                                                                                                                                                                                   13/32        2/5
+    Health Care Technology                220      1.2           2.9       18.6 (41)             (n = 242)
+                                                                                         Interactive Media                                                                                                            30%
+    Interactive Media & Services          741      4.2           4.9        9.4 (70)            & Services                                                                                                            17/56
+                                                                                                                       +4.7***                                                      30
+    Financial Services                    150      0.9           0.9        8.7 (13)             (n = 321)
+    IT Services                         1,174      6.7           7.0       8.5 (100)                                                                                                                    20%
+                                                                                                 Matched,                                                                                               9/45
+    Media                                 515      2.9           3.0        8.3 (43)                                                                                                20
+    Professional Services                 226      1.3           1.0        6.6 (15)        excl. software          +2.4***                                                               12%
+                                                                                                (n = 2,413)                                                                               2/16                 9%             8%                      9%
+    Commercial Services & Supplies        211      1.2           0.9        6.2 (13)           All product                                                                          10           4%
+                                                                                                                                                                                                               9/95       19/227           6%         9/95
+    Specialty Retail                      238      1.3           0.6          3.4 (8)                terms           +2.8***          2019                                                       2/48
+                                                                                                                                                                                                                                       14/223
+    Entertainment                         375      2.1           0.8        3.2 (12)            (n = 5,731)                           2026
+    Hotels, Restaurants & Leisure         258      1.5           0.4          2.3 (6)                                                                                                0
+                                                                                                           0      5    10 15 20 25                                                         Under $10M $100M $1B                 Over
+    Diversified Consumer Services         254      1.4           0.3          1.6 (4)                  Product-term documents with any clause (%)                                          $10M $100M $1B            $10B $10B
+    Banks                                 166      0.9           0.1          0.6 (1)                                                                                                           Annual revenue (S&P Capital IQ)
+    Other industries (54)               1,344      7.6           6.8        7.3 (98)
+    Matched, no GICS industry             594      3.4           4.5       10.8 (64)    Note: (A) Change by industry in the share of product-term documents with any of the five
+                                                                                        clauses from 2019 to 2026 among the 5,731 documents with versions in both years. Industry
+    Matched to Capital IQ               9,951    56.4          84.6     12.2 (1,213)    is the company’s current GICS industry in S&P Capital IQ. Change is in percentage points.
+    Not matched to Capital IQ           7,686    43.6          15.4         2.9 (221)   𝑝 -values for significance tests are from exact McNemar tests of whether more documents
+    All product terms                  17,637   100.0         100.0      8.1 (1,434)    added a clause than dropped one. Industry 𝑝 -values are adjusted for the 13 industries
+                                                                                        tested using the Benjamini–Hochberg procedure; 𝑝 -values for aggregate categories are
+    Note: Industry is the company’s current GICS industry in S&P Capital IQ. In-        unadjusted; *** denotes statistical significance at the 1% level.
+    dustries with fewer than 150 product-term documents are pooled as “Other
+    industries.” Columns give each industry’s number of documents, its share of all     (B) Share of companies with any of the five clauses, by annual revenue. The sample is the
+    product-term documents, its share of the 1,434 documents with any clause, and       842 product-term companies with revenue in S&P Capital IQ (154 software industry, 688
+    the number and percentage of its own documents with any clause. Industries are      other). Labels show the percentage and the number of companies with a clause out of all
+    sorted by percentage of its own documents with any clause.                          companies in the bin.
+
+
+however, extend beyond Software, including Interactive Media & Services (9.4%), Financial Services (8.7%), IT Services
+(8.5%), and Media (8.3%).
+      Second, Figure 3.A follows the same 5,731 product-term documents used in Section 4.B, of which 3,474 have a GICS
+industry classification. We use McNemar’s exact test for growth rates by industry, comparing the addition and removal
+of gag clauses between 2019 and 2026. We adjust for multiple testing using the Benjamini-Hochberg correction [9].
+We find that growth is not confined to software documents. Among the 2,413 matched documents outside software,
+prevalence rose from 3.6% to 6.0%. Within software, cloud services are prominent users of benchmark gag clauses:
+Oracle, Elastic, and Redis have Benchmarking and Results Restrictions. Cloud services are also adopters of the rare
+Conditional Benchmarking Permissions clauses: AWS, Cloudflare, and Google Maps Platform permit benchmarking,
+but only if customers disclose enough information to replicate the test and allow the provider to benchmark in return.
+(See Appendix F.3 for specific language).
+      Third, Figure 3.B plots binned revenue on the 𝑥-axis and gag clause prevalence on the 𝑦-axis, showing that among
+software firms, firms with higher revenue are far more likely to have gag clauses. We test this using logistic regression,
+with log10 revenue, and find that this revenue association is driven entirely by software. Pooling all firms and controlling
+for software, the regression is statistically significant (OR: 1.26, 95% CI: 1.03-1.54, p = 0.025). Separate regressions show
+that each ten-fold increase in revenue is associated with a 63% higher odds of a gag clause for software companies (OR:
+1.63, 95% CI: 1.13-2.35, p = 0.008), and the association is not statistically significant for other companies (OR: 1.09, 95%
+CI: 0.85-1.40, p = 0.48).
+      D. Documented Chilling of Research. Some might wonder whether benchmark gag clauses affect actual research;
+Table 4 collects real-world examples. Companies have refused to approve publication of benchmarking results (Nutanix),
+demanded removal of published findings (FICO and IBM), threatened legal action (Coverity and Facebook), and even
+required removal of language on personal blogs (Coverity). We also document instances where the mere existence
+of benchmark gag clauses reportedly deters research or publication (VMWare, Microsoft, Intel, Couchbase, Elastic,
+Rockset, and SingleStore).
+      We also offer evidence from institutional licensing to understand the dynamics of negotiating such terms. An academic
+licensing professional handling many such contracts described to the authors increasingly problematic license terms
+Benchmark Gag Clauses                                                                                                                                  9
+
+                         Table 4. Examples of restrictions on research: restriction mechanisms, actions, and outcomes.
+ Company (year)                   Research question                         Restriction    Action and outcome
+ Network Associates [98]          How do competing firewall products        Prior          Network Associates denies researcher publication request;
+ (2003)                           perform?                                  Approval       NY Attorney General sued the company; court enjoined
+                                                                                           restrictive language.
+ VMware [105] (2009)              How do competing hypervisors compare      Prior          Commentator reports general deterrence of conducting
+                                  in performance?                           Approval       research and publishing benchmarks on VMWare for fear
+                                                                                           of retaliation.
+ Microsoft [90] (2014)            How does database performance compare? Publication       User removed company names after being informed of
+                                                                         Restriction       clause from other users; however, no report of Microsoft
+                                                                                           involvement.
+ Coverity (Synopsys) [89, 94] Which static analysis tool is most            Publication    Coverity sent cease-and-desist demanding removal;
+ (2015)                       accurate?                                     Restriction    Collaborator removed paper from his GitHub and link
+                                                                                           from blog.
+ Nutanix [39, 40] (2015)          How does hyperconverged infrastructure    Prior          Nutanix refused publication consent; Researcher withheld
+                                  performance compare?                      Approval       Nutanix results and published VSAN results only.
+ CrowdStrike, ESET, &             How effective is endpoint security        Prior          CrowdStrike sued to block publication in 2017; injunction
+ Symantec [59] (2017–2018)        software against cyber threats?           Approval       denied. Researcher sued 3 vendors over alleged testing
+                                                                                           restrictions in 2018.
+ Intel [81, 82] (2018)            How do security microcode updates affect Publication     Intel removed the benchmark-publication restriction after
+                                  processor and system performance?        Restriction     public objections.
+ FICO and IBM [63] (2018)         Which optimization solver performs best? Publication     Researcher reports that FICO and IBM demanded removal
+                                                                           Restriction †   of Xpress and CPLEX benchmarks; results were removed.
+ Facebook [10, 14] (2021)         How do political advertisers target       Automated      Facebook sent a cease-and-desist letter and disabled
+                                  audiences on Facebook?                    Access         researchers’ accounts and platform access.
+ Facebook [45] (2021)             How is content prioritized on Instagram   Automated      Facebook threatened legal action; Researcher ended
+                                  feeds?                                    Access         project and deleted collected data.
+ X [48] (2023)                    How prevalent is hate speech on X?        Automated      X sued Researchers for breach of terms; suit dismissed in
+                                                                            Access         2024, X’s appeal argued Sept. 2026.
+ Couchbase, Elastic, Rockset,     Which vector database offers the best     Publication    Survey notes general deterrence of conducting research
+ & SingleStore [8] (2024)         price-performance?                        Restriction    and publishing benchmarks.
+ MindOpt [18, 62] (2024)          Which optimization solver performs best? Publication     Researcher reports that MindOpt withdrew from
+                                                                           Restriction †   benchmarks; results were removed.
+ OpenAI ‡ (2026)                  How does ChatGPT personalize its          Automated      Researcher reports being initially deterred from pursuing
+                                  responses?                                Access         the project and consulting general counsel.
+ Data platform ‡ (2026)           How does brokered data compare to         Publication    Researchers report that the data platform’s CEO
+                                  ground-truth administrative records?      Restriction    demanded they take down the academic paper.
+ Legal AI Provider ‡ (2026)       Does a Legal AI tool outperform regular   Publication    University removed language from negotiated contract
+                                  AI tools?                                 Restriction    after term was highlighted.
+Note. Prior Approval: Permission required before testing or publication; Publication Restriction: Restrictions on publishing benchmark results;
+Automated Access: Restrictions on automated data collection. † Contractual basis for the reported restriction not independently verified. ‡ Based on
+direct correspondence between the authors and the affected parties.
+
+accompanying the explosion of AI products. Beyond benchmark gag clauses, some vendors tried “to force co-authorship
+for any work that is derived from use of their product in the license agreement.” The professional offered the following
+as a typical term: “Customer agrees that it may not, and will not permit any of its users to, publish any research findings
+or conclusions about the performance, accuracy or other technical details about the [AI product] without our express
+written consent.” While the university can resist such terms, universities may not always flag them, as the data platform
+case illustrates.
+10                                                                                                             Welch et al.
+
+
+5     Legal Analysis
+We now examine the legal status of benchmark gag clauses, assessing their enforceability under consumer protection
+statutes, public procurement policy, and contract law. While we find some clauses to be legally weak, we identify critical
+enforcement gaps.
+     A. Consumer Protection Statutes. For consumer and mass contracts, benchmark gag clauses are potentially vulner-
+able under the Consumer Review Fairness Act (“CRFA”) and state analogues. The CRFA invalidates non-disparagement
+or “gag” clauses that legally bar customers from posting negative reviews. Specifically, the CRFA voids any provision
+that “prohibits or restricts the ability of an individual who is party to the form contract to engage in covered communi-
+cations,” including “written, oral, or pictorial review, performance assessment of, or other similar analysis of” a seller’s
+goods, services, or conduct [16]. The CRFA likely protects the publication of benchmarking results as a “performance
+assessment.” One district court treated a “public test” of a cybersecurity software against attacks as a “performance
+assessment” of the type protected under the CRFA [29]. House Report 114-731 makes clear that the CRFA is intended
+to protect the benefits customers receive from accessing “negative yet truthful reviews” of products and services [104],
+a sentiment that equally applies to benchmarking results of AI systems [29]. Access to AI benchmarking results is
+arguably even more valuable to consumers given the significant safety concerns associated with the technology.
+     That said, the CRFA is limited. First, it protects the dissemination of evaluation results as “covered communications,”
+but not conducting the evaluation. Second, the CRFA only applies to “form contracts”—standardized agreements used
+in the sale or lease of goods or services imposed on an individual without a meaningful opportunity to negotiate the
+terms. As a result, the CRFA would not protect individuals who engaged in some form of negotiation with the vendor.
+The CRFA would also not apply if an institution like a university, government entity, or company was party to the
+contract. This bright line becomes more complicated when navigating instances where an individual gains access to an
+AI product or service through an institutional license. While a vendor may try to characterize the individual’s use under
+the institutional license, a plaintiff may have a viable CRFA claim if the terms of service constantly change and the
+platform requires each user to separately agree to standardized terms. Third, the CRFA does not provide a private right
+of action, so individuals must rely on the Federal Trade Commission or state Attorneys General to bring suit. Fourth,
+CRFA exempts from disclosure sensitive materials, including trade secrets or commercial or financial information. A
+defendant could argue that benchmarking their technology systems would expose proprietary information, such that
+the gag provision is enforceable.
+     Beyond federal law, some states have their own anti-gag laws that prohibit clauses waiving a consumer’s right to
+speak about a product or seller. For example, California Civil Code § 1670.8, nicknamed the “Yelp” Law, bars “contract[s]
+for the sale or lease of consumer goods or services” from “includ[ing] a provision waiving the consumer’s right to make
+any statement . . . concerning the goods or services” [50]. While the statute does not depend on the agreement being
+a “form contract,” its application is limited to “consumer” transactions. Because the statute does not define the term
+“consumer,” courts impute the ordinary meaning of the word, restricting the law to those who buy goods or services
+for personal, family, or household purposes [28]. As a result, institutions would not be considered “consumers” under
+California’s Yelp Law since their activities are aligned to research or business objectives. Consumers could also only
+bring suit if a seller attempts to enforce a gag provision—mere presence within the contract is not enough [71].
+     Overall, the vast majority of entities who engage in benchmarking—universities, nonprofits, and businesses whose
+vendor contracts typically take the form of B2B licensing agreements—could not find relief under federal and state
+consumer protection laws.
+Benchmark Gag Clauses                                                                                                     11
+
+
+  B. Public Procurement Law and Directives. In the public sector setting, benchmark gag clauses violate federal
+policy and numerous state policies, but this coverage is limited to public procurement. Federal OMB policy on the
+procurement of AI systems states, “Contractual terms must provide the contracting agency the ability to regularly
+monitor and evaluate (e.g., on a quarterly or biannual basis, based on the needs of the program) performance, risks, and
+effectiveness of an AI system or service” [79]. The policy further requires, “Contracts . . . must not prohibit agencies from
+internally disclosing how the vendor conducts testing or the results of testing” [79]. Under this directive, clauses that
+prevent federal agencies from benchmarking AI systems would violate the testing responsibilities placed on agencies.
+However, the enforcement of these mandates differs from standard statutes and regulations because they are executive
+directives. OMB memos do not bind private entities, but rather instruct federal agencies, and they can be reinterpreted
+or rescinded by each administration.
+  The General Service Administration has gone a step further, promulgating a regulatory provision in September
+2026 that mandates the inclusion of the following language in GSA contracts: “Government reserves the right to
+conduct automated assessments of the LLM, as deployed and configured for government users, at any time using
+its own benchmarks” [30]. The new clause also states that “[t]o the extent there is any conflict between this clause
+and the Contractor’s policies, requirements, terms, conditions, commercial supplier agreements, license agreements,
+terms of service, click-wrap, browse-wrap, or other commercial agreements, this clause takes precedence” [30]. These
+procurement terms offer significant legal protections, functionally overriding any benchmark gag provisions included
+by the vendor as a matter of GSA procurement law.
+  While public procurement law secures the Government’s right to engage AI benchmarking and likely covers more en-
+tities than consumer protection laws, there are still significant enforcement gaps. Government benchmarking is protected
+more securely for GSA contracts than other federal acquisitions, and nothing provides for publication of results. These
+laws also leave restrictive clauses within B2B licensing and university research agreements with no course of action.
+  Multiple states have also established testing requirements for AI systems. While there are no GSA-equivalent rules
+mandating the government’s right to benchmark AI at the state level, for example, Virginia requires that state “AI
+Systems shall be subject to Test, Evaluation, Verification, and Validation (TEVV) review throughout the AI System
+lifecycle” [106]. The TEVV approach, initially developed by the Department of Defense, explicitly includes benchmarking
+and now anchors NIST’s recent “TEVV-Athlon Framework” for evaluating AI systems [66, 103]. As in the federal case, a
+government contract that includes a clause preventing AI evaluations could directly conflict with this procurement policy.
+  C. Contract Law. There are colorable but weak arguments that benchmark gag clauses violate contract law for uncon-
+scionability and public policy. A contract or clause is unenforceable as unconscionable only where both procedural and
+substantive unconscionability are present [75]. As such, an unconscionability claim would be most successful in licensing
+agreements where the individual is locked into a “form contract” with significant restrictions on benchmarking. Procedu-
+rally, recent circuit cases have been willing to void these contracts for failure to provide adequate notice of standardized
+terms [72, 73], which may be applicable to settings where individuals access a service through a negotiated license.
+Blanket restrictions on testing products can further support substantive unconscionability. Some might also argue that
+benchmark gag clauses are unenforceable on grounds of public policy, as the underlying transaction “affects the public
+interest” [74]. Gag clauses censor true speech through contract and may hence present a harm to the public good. The
+First Amendment reaches only state action [11], but public policy doctrine could fill that gap to find “gagwrap” clauses
+unenforceable for their chilling effect on speech [6]. Gag clauses can also pose express conflicts with legislation. A con-
+tract that specifies that an auditor must secure vendor approval for disclosing results, for instance, might come to violate
+California’s independent AI audit provisions [53]. However, this case-by-case analysis provides an uncertain legal path.
+12                                                                                                            Welch et al.
+
+
+     In sum, while benchmark gag clauses can be challenged using consumer protection, public procurement, and contract
+law, the arguments are weakest in private, negotiated agreements among institutions.
+
+6     Discussion
+A. Limitations. We note several limitations to our work. First, while TermTrove provides a large set of contracts for
+a wide range of industries, it may not be representative of the population of contracts. Contract terms and negotiations
+for licensing agreements are often confidential, and many of the egregious examples we surfaced, including two
+out of our three motivating examples, are not present in TermTrove. Nonetheless, TermTrove represents the most
+comprehensive effort to date to document the prevalence and rise of benchmark gag clauses. Second, although we can
+empirically show the growth of benchmark gag clauses, we are unable to draw conclusions about their causal effect
+other than in isolated examples. If these provisions are not enforced, their effect may be muted. However, as shown
+in the motivating examples and in Section 4.D, such terms are enforced in nontrivial examples. Documenting instances
+of chilled benchmarks—where a project is never undertaken, results are never published, or studies are taken down
+in anticipation or response to legal threats—is difficult. Such cases are unlikely to see the light of litigation, and we
+discuss the potential for a public registry to shed light on how such terms are enforced. Third, we are not able to isolate
+the effects of these clauses on AI benchmarking. This is of particular importance given the rapid integration of AI in
+software and the prevalence of benchmark gag clauses in software contracts. Our example with OpenAI illustrates how
+terms of service may chill benchmarking of how most end users experience a product, which is important given that
+platform performance often deviates from API performance [108]. Fourth, our examination is limited to benchmark
+gag clauses. There are other contractual practices, such as mandated co-authorship for any works derived from product
+use or general anti-scraping provisions, like OpenAI’s, that may similarly impede benchmarking. Last, what one firm
+characterizes as benchmarking may look like reverse engineering to another. For instance, when Anthropic revoked
+access to OpenAI, alleging that OpenAI was reverse engineering a competing product, OpenAI claimed that it was
+merely benchmarking [41]. Our work does not touch on separate provisions aimed at preventing model distillation
+and reverse engineering, but we note that this underlying tension merits further analysis.
+     B. Policy Implications. Our findings show that benchmark gag clauses have broad reach, but legal protections are
+patchy and unpredictable. Federal and state consumer protection statutes do not apply to institutional licenses, which
+cover the nonprofits and academics responsible for many benchmarking initiatives. Public procurement laws do not cover
+B2B licensing agreements, which are increasingly common under the “independent verification organization” framework.
+     These significant gaps in legal protection undermine the evaluation ecosystem and can harm the larger public by
+undermining competition. AI systems are now integrated into every sector of the U.S. economy, such that users of this
+technology range from universities to government agencies to private corporations. Agreements that restrict testing of
+AI models or their underlying data prevent users from understanding the quality, performance, and risks of such models,
+data, or services, with downstream consequences for their own outputs. Low-quality models or data may undermine
+the value of academic research findings, result in unsafe business deployments, and wrongfully deny citizens access
+to government services. Restricting the publication of benchmarking results further shrouds evaluations in a veil of
+secrecy, preventing knowledge spillovers that can help steer responsible AI development while heightening information
+asymmetries between developers and the public.
+     At the same time, benchmark gag clauses may promote a range of prosocial goals. Restrictions on testing or disclosure
+may protect trade secrets and other proprietary information, helping preserve firms’ incentives to innovate. Prohibiting
+such restrictions could also reduce firms’ willingness to license their products to research institutions, where the
+Benchmark Gag Clauses                                                                                                    13
+
+
+risk of public disclosure may be greater. These potential costs must be weighed against the benefits of independent
+evaluation when designing policy interventions. Addressing these challenges requires targeted interventions that
+protect independent benchmarking without undermining innovation incentives or researcher access. The following
+proposals offer tailored interventions for different types of users.
+  B.1. Government. The government has substantial leverage to support benchmarking and improve dissemination of
+results. First, government could disclose or mandate the disclosure of public sector evaluations. This would build on OMB
+guidance requiring contracts to allow agencies to internally disclose vendor results and existing federal efforts to improve
+open science and open data [38, 67, 79], as well as federal AI use case inventories [78, 83]. Initiatives like the GovAI
+Coalition have been successful in achieving standards-setting through information-sharing [32] and could set disclosure
+standards for government evaluations. For instance, if all local governments and agencies that have benchmarked AI tools
+for employment resume screening share such results, it would develop an organic leaderboard, functionally replicating
+the success of NIST’s face recognition vendor test without the need for a centralized framework [76]. Second, government
+could prohibit contractors themselves from agreeing to gag clauses when licensing other companies’ technologies or
+outsourcing work to subcontractors. Extending coverage to contractors directly confronts the aforementioned challenge
+of managing downstream quality risks, given that OMB directives and GSA rules do not apply to federal contractors.
+  B.2. Research Institutions. Research institutions, like universities and think tanks, can also establish policies to
+address benchmark gag clauses. For example, many public and private universities have open research policies and
+require research proposals to include language describing adherence to these commitments [77, 99, 100, 102]. Kent State
+University has the most binding policy, which prohibits Kent State from entering agreements that give the other party
+the power to prevent publication of research results [46]. These policies can be implemented through a checklist of
+questions to help researchers identify clauses that pose potential violations. Stanford University, for example, includes
+questions like whether a sponsor has a right of pre-publication review, whether documents can be disclosed, and the
+extent to which limited access to confidential data prevents researchers from meaningfully engaging in the project
+[101]. However, whether the open research requirement applies only to sponsorship negotiations or instead extends
+to software license agreements varies. Universities should build on this model, establishing clear policies that bar
+benchmark gag clauses in licensing agreements.
+  As a collective approach, the research community could also establish a public repository to track when clauses have
+been invoked. The Lumen Project at Harvard’s Berkman Klein Center, which collects and studies online content removal
+requests, is a successful analogue. Lumen contains millions of removal requests that were voluntarily submitted and
+grows by more than 20,000 notices per week [34]. A similar approach can be taken for benchmark gag clauses—research
+institutions, companies, and governments can voluntarily submit clause details to increase transparency and further
+analysis in this field, filling the gaps in TermTrove coverage. Philanthropic organizations could support a collective
+defense fund, similar to the Ethics and Governance of AI Initiative [24], while legal clinics could protect researchers
+threatened by gag clauses.
+  B.3. Companies. Companies should create corporate policies to protect their interests in benchmarking. Companies
+can mandate the use of GSA-style clauses as stock language in their own contracts. Provisions should include a standing
+right to evaluate AI systems with their own benchmarks and a clause that controls over conflicting vendor terms. A
+checklist similar to Stanford’s may also inform contract review and reduce risk of litigating over inconsistent terms.
+If negotiations on broad protections fail, companies should shift strategies to obtain carve-outs for internal testing that
+acknowledge trade secret exceptions, quality checks on publications, and a short notice window for redaction instead of
+14                                                                                                              Welch et al.
+
+
+an approval right. Given the vast array of companies who license technology, trade associations may be useful forums for
+disseminating best practices and setting industry-specific norms on benchmarking rights within contractual agreements.
+     B.4. Legislative Intervention: A Model Act. While the above approaches may move the needle, they do not provide
+broad legal protections to preserve the critical role of benchmarking data, AI, and software services. To more directly
+support this objective, federal and state legislatures should consider adopting legislation to fill the gaps in current
+consumer protection law. At minimum, federal and state legislatures should expand consumer protection laws to cover
+entities conducting independent evaluations, including universities, nonprofits, and government entities. The limited
+application to “form contracts” should also be removed to address functional power asymmetries between parties.
+     Beyond existing law, legislatures can pass stand-alone statutes that specifically consider the issues of benchmarking
+and publication. In Appendix A, we provide a model statute to enable such reform. The guiding principle of the statute
+is that benchmarking—like consumer reviews protected under the CRFA—generates positive public externalities for
+innovation, competition, and safety. As such, contracts should not bar users from benchmarking services. Statutes
+should include the following anchors: (1) Benchmarking should be defined comprehensively to include the ability
+to carry out benchmarks, disseminate results, and examine all dimensions of how a service functions (e.g., toxicity,
+accuracy, safety, fairness); (2) Benchmarking should be coupled with responsible disclosure (e.g., 90-day notice period
+for security vulnerabilities, consistent with industry practice); (3) Evaluators must not merely have protection in a
+defensive capacity, but must be able to affirmatively seek revisions of terms for all evaluators. These statutory anchors
+can of course be adapted to the specifics of a jurisdiction, but would provide the same guarantees to users that are
+afforded to government agencies with an evaluation mandate.
+     Legislators face several design choices in adapting the model statute. They must first define what and who should be
+subject to the statute. Testing baby food is very different from benchmarking technology, particularly AI systems, as they
+involve distinct stakeholders with varying levels of power in policymaking. The European Union (EU) has a directive
+analogous to our model statute, asserting: “a person having a right to use a computer program should not be prevented
+from performing acts necessary to observe, study or test the functioning of the program, provided that those acts do not
+infringe the copyright in the program” [25]. The EU law limits the right to users of computer programs but has broad pro-
+tections over this use, reflecting government’s priorities, institutional zone of agreement, and capacity for enforcement.
+     Legislatures must also consider what types of benchmark gag clauses should be prohibited in each context. Our
+analysis identifies five types of restrictive clauses, but it may not be feasible or even desirable to prohibit all five. The
+guiding question in each case is: Why should a given benchmark guarantee trump the right of sophisticated parties
+to freely negotiate over terms? The information disclosure literature referenced in Section 2 is instructive. Regulators
+may be concerned that a competing firm, with a clear stake in the outcome, might publish misleading or selective
+benchmarks that unfairly disparage a competitor’s product. In this view, the case for allowing firms to ban competitive
+benchmarks is clearest among the five categories of benchmark gag clauses we identify. Even there, counter-speech
+is the typical solution [29]. For the remaining categories, the case for freedom of contract is harder to make. Proscribing
+benchmark gag clauses addresses a potential market failure—the tendency of private firms to conceal the quality of
+their product—through a less burdensome regulatory framework than the already-lightweight regime of mandatory
+disclosure. Unlike mandatory disclosure, our proposed intervention does not require firms to produce any information
+themselves. Rather, it opens the door for interested parties to provide information that the market, left to its own
+devices, would not likely reveal [15]. In this sense, our intervention complements existing state legislative efforts to
+mandate information disclosure by developers [51, 52].
+Benchmark Gag Clauses                                                                                                   15
+
+
+    C. Conclusion. In this paper, we document the rise and spread of legal clauses that threaten the ability of researchers
+to conduct independent evaluations and benchmarks. We offer our dataset (the TermTrove) of 100k documents and our
+validation dataset for further research. This data shows that such clauses, originating in a narrow domain of databases,
+have now spread to data, AI, services, and even baby products. We have also shown that while there are strong legal argu-
+ments to invalidate benchmark gag clauses, substantial gaps exist, with clear implications for state governments, research
+institutions, and companies. Such clauses should not erode and impede a central measure of accountability. In the absence
+of federal regulation, AI governance has migrated toward deal and contract [68]. Anthropic’s dispute with the Depart-
+ment of War, after all, was a dispute about terms of service [27]. This is where the rubber hits to road for AI governance,
+and our study shows that legal terms are a powerful lever for responsible development, deployment, and evaluation.
+
+7    Generative AI Statement
+We have used Generative AI in several ways. First, as we documented in Section 3.B and Appendices D.2 and E.3,
+we used AI models to detect benchmark gag clauses and to classify document scope. Relatedly, as documented in
+Appendices D.3 and E.2, we used GPT-5.5 and Opus 5.5 (medium effort) to refine the clause detection and scope detection
+prompts. Second, we used Opus 5.5 (medium effort) as a coding assistant for the creation of Tables and Figures. Authors
+conceived of the tables and figures, while Opus 5.5 was used to help write and debug the code for generation and GPT 6
+was used to help format for LATEX. All code and outputs were reviewed and validated by authors, and the released scripts
+reproduce the numbers from the data files. Third, as documented in Section 3.D, we used Claude Fable to conduct a web
+search to find reported instances of chilled research. Last, GPT-6 was used to assist in fixing LATEXcompilation errors.
+
+8    Ethical Considerations Statement
+Our work focuses on contractual legal restrictions that impede the transparency and accountability that benchmarking
+provides. We hence believe it is uniformly beneficial from an ethical perspective.
+    We note several dimensions to how we approached this work. First, the corpus of documents used in this research
+(TermTrove) comprises publicly disclosed terms of service. No personal data or private contractual agreements were
+collected or disclosed in this corpus.
+    Second, as we note in limitations, many gag clause provisions may exist in non-public licensing agreements, but
+our work does not reach these so as to avoid disclosing non-public material. We note that this poses a tradeoff: much
+benchmarking could be restricted under secret terms.
+    Third, in the majority of cases where we name individual firms in connection with contract terms, litigation, or
+takedown requests, the information we cite was already in the public domain. In a small number of cases, we rely on
+self-reported accounts. In these instances, the authors reviewed all relevant documents and communications to verify
+that the information provided in these accounts is accurate.
+    Fourth, as disclosed above, the authors rely on AI tools to develop our pipeline to classify clauses and documents. We
+validate and report the performance of these tools, but note that they are imperfect. Misclassified clauses could include
+false positives. For all textual examples, we manually verify that the clause exists, to avoid any unfair inferences. False
+negatives would lead us to understate the the scope and prevalence of gag clauses.
+
+9    Positionality Statement
+The authors of this work are academic researchers whose work depends, in part, on their capacity to audit data and
+technology platforms. This perspective may shape how the paper frames and evaluates benchmark gag clauses.
+16                                                                                                                                    Welch et al.
+
+
+References
+ [1] Academia.edu. n.d.. About Academia. Academia.edu. https://www.academia.edu/about.shtml
+ [2] AI Evaluator Forum. 2026. Accessed October 26, 2026. https://aievaluatorforum.org/
+ [3] George A. Akerlof. 1970. The Market for “Lemons”: Quality Uncertainty and the Market Mechanism. Quarterly Journal of Economics 84, 3 (1970),
+     488–500.
+ [4] Yannis Bakos, Florencia Marotta-Wurgler, and David R. Trossen. 2014. Does Anyone Read the Fine Print? Consumer Attention to Standard-Form
+     Contracts. The Journal of Legal Studies 43, 1 (2014), 1–35. https://doi.org/10.1086/674424
+ [5] Robert Bartlett, Adair Morse, Richard Stanton, and Nancy Wallace. 2022. Consumer-lending discrimination in the FinTech era. Journal of Financial
+     Economics 143, 1 (2022), 30–56.
+ [6] Genelle I. Belmas and Brian N. Larson. 2007. Clicking Away Your Speech Rights: The Enforceability of Gagwrap Licenses. Communication Law
+     and Policy 12, 1 (2007), 37–89. doi:10.1080/10811680709336512
+ [7] Omri Ben-Shahar and Carl E. Schneider. 2011. The Failure of Mandated Disclosure. University of Pennsylvania Law Review 159, 3 (2011), 647–749.
+ [8] benchANT. 2024. To Benchmark Vector Databases or to Get Sued for Breaching a DeWitt Clause? benchANT Blog. Analysis conducted in April
+     2024; accessed October 8, 2026. https://benchant.com/blog/vectordb-de-witt
+ [9] Yoav Benjamini and Yosef Hochberg. 1995. Controlling the false discovery rate: a practical and powerful approach to multiple testing. Journal of
+     the Royal Statistical Society: series B (Methodological) 57, 1 (1995), 289–300.
+[10] Shannon Bond. 2021. NYU Researchers Were Studying Disinformation on Facebook. The Company Cut Them Off. NPR. Published August 4, 2021.
+     https://www.npr.org/2021/08/04/1024791053/facebook-boots-nyu-disinformation-researchers-off-its-platform-and-critics-cry-f
+[11] Clay Calvert. 2018. Gag Clauses and the Right to Gripe: The Consumer Review Fairness Act of 2016 & State Efforts to Protect Online Reviews from
+     Contractual Censorship. Widener Law Review 24, 2 (2018), 203.
+[12] Stephen Casper, Carson Ezell, Charlotte Siegmann, et al. 2024. Black-Box Access is Insufficient for Rigorous AI Audits. In Proceedings of
+     2024 ACM Conference on Fairness, Accountability, and Transparency. Association for Computing Machinery, Rio de Janeiro, Brazil, 2254–2272.
+     https://dl.acm.org/doi/10.1145/3630106.3659037
+[13] James Chen. 2026. SpaceX Buys Cursor for $60 Billion: Deal Closed, What It Means for AI Coding. TechJournal. Originally published June 2026;
+     last updated October 27, 2026. https://techjournal.org/spacex-acquires-cursor-60-billion
+[14] Mike Clark. 2021. Research Cannot Be the Justification for Compromising People’s Privacy. Facebook Newsroom. Published August 3, 2021;
+     company’s account of the NYU suspensions; accessed October 8, 2026. https://about.fb.com/news/2021/08/research-cannot-be-the-justification-
+     for-compromising-peoples-privacy/
+[15] John C Coffee Jr. 1984. Market failure and the economic case for a mandatory disclosure system. Virginia Law Review 70 (1984), 717–753.
+[16] U.S. Congress. 2016. Consumer Review Fairness Act. Pub. L. No. 114-258, 130 Stat. 1355 (codified at 15 U.S.C. § 45b). Enacted December 14, 2016
+     (H.R. 5111, 114th Congress). https://www.govinfo.gov/app/details/PLAW-114publ258
+[17] Sasha Costanza-Chock, Inioluwa Deborah Raji, and Joy Buolamwini. 2022. Who Audits the Auditors? Recommendations from a field scan of
+     the algorithmic auditing ecosystem. In Proceedings of the 2022 ACM Conference on Fairness, Accountability, and Transparency. Association for
+     Computing Machinery, Seoul, Republic of Korea, 1571–1583. https://dl.acm.org/doi/10.1145/3531146.3533213
+[18] DAMO Academy. 2024. MindOpt Community License Agreement. Last updated December 23, 2024; accessed October 8, 2026. https://mindopt.
+     tech/legal/mindopt_community_license_agreement
+[19] Databricks. 2021. Eliminating the Anti-competitive DeWitt Clause for Database Benchmarking. Databricks Blog. Published November 8, 2021.
+     https://www.databricks.com/blog/2021/11/08/eliminating-the-dewitt-clause-for-database-benchmarking.html
+[20] David Donoho. 2024. Data Science at the Singularity. Harvard Data Science Review 6, 1 (April 17 2024). https://hdsr.mitpress.mit.edu/pub/g9mau4m0
+[21] David Dranove and Ginger Zhe Jin. 2010. Quality Disclosure and Certification: Theory and Practice. Journal of Economic Literature 48, 4 (2010),
+     935–963. https://www.aeaweb.org/articles?id=10.1257/jel.48.4.935
+[22] Frank H. Easterbrook and Daniel R. Fischel. 1991. The Economic Structure of Corporate Law. Harvard University Press, Cambridge, Mass.
+     http://pi.lib.uchicago.edu/1001/cat/bib/1231419
+[23] Maria Eriksson, Erasmo Purificato, Arman Noroozian, Joao Vinagre, Guillaume Chaslot, Emilia Gomez, and David Fernandez-Llorca. 2025. Can we
+     trust AI benchmarks? An interdisciplinary review of current issues in AI evaluation. In Proceedings of the AAAI/ACM Conference on AI, Ethics, and
+     Society, Vol. 8. AAAI Press, Washington, D.C., USA, 850–864. https://ojs.aaai.org/index.php/AIES/article/view/36595
+[24] Ethics and Governance of Artificial Intelligence Initiative. 2017. Accessed Oct 30, 2026. https://aiethicsinitiative.org/
+[25] European Parliament and Council of the European Union. 2009. Directive 2009/24/EC of the European Parliament and of the Council of 23
+     April 2009 on the Legal Protection of Computer Programs (Codified Version). Official Journal of the European Union, L 111, 5.5.2009, pp. 16–22.
+     https://eur-lex.europa.eu/eli/dir/2009/24/oj
+[26] ExploreLearning. 2024. ExploreLearning Celebrates 25 Years of Serious Fun. ExploreLearning News. Published September 3, 2024. https:
+     //www.explorelearning.com/about-us/news/explorelearning-celebrates-25-years
+[27] United States District Court for District of Columbia. 2026. Anthropic PBC v. United States Department of War. No. 26-1049. "The nub of this
+     dispute was contractual". https://law.justia.com/cases/federal/appellate-courts/cadc/26-1049/26-1049-2026-09-25.html
+Benchmark Gag Clauses                                                                                                                                     17
+
+
+[28] United States District Court for the Central District of California. 2024. Anderson v. UPS of America, Inc. 734 F. Supp. 3d 1012; decided May 17,
+     2024. https://caselaw.findlaw.com/court/us-dis-crt-cd-cal/116301841.html
+[29] United States District Court for the District of Delaware. 2017. CrowdStrike, Inc. v. NSS Labs, Inc. No. 1:17-cv-00146-GMS Memorandum (D.I. 12)
+     denying motion for temporary restraining order and preliminary injunction (Sleet, J.). https://www.ded.uscourts.gov/sites/ded/files/opinions/17-
+     146.pdf
+[30] General Services Administration. 2026. Basic Safeguarding of Data within Large Language Model Artificial Intelligence Systems, GSAR 552.239-
+     7001. Revolutionary GSAR Overhaul Class Deviation RGO-2026-01, GSAR Part 552. Issued September 28, 2026; effective October 19, 2026.
+     https://www.acquisition.gov/sites/default/files/page_file_uploads/RGO-2026-01.pdf
+[31] GetLatka. 2025. Mux Inc. Revenue, Valuation & Funding. GetLatka SaaS database. Updated November 28, 2025. https://getlatka.com/companies/mux
+[32] GovAI Coalition. [n. d.]. City of San Jose. Accessed October 27,2026. https://www.sanjoseca.gov/your-government/departments-offices/
+     information-technology/artificial-intelligence-inventory/govai-coalition/become-a-member/become-a-member
+[33] Neel Guha, Julian Nyarko, Daniel E Ho, and Christopher Ré. 2026. Building GenAI Benchmarks: A Case Study in Legal Applications. The Oxford
+     Handbook of the Foundations and Regulation of Generative AI (2026).
+[34] Harvard Berkman Klein Center for Internet & Society. 2002. Lumen Project. Accessed October 27, 2026. https://cyber.harvard.edu/research/lumen
+[35] Harvey. 2026. Harvey: Legal AI Platform. Harvey. Accessed October 1, 2026. https://www.harvey.ai/platform
+[36] Harvey. 2026. Training Frontier Review Table Models With Applied Compute. Harvey. Accessed October 1, 2026. https://www.harvey.ai/blog/
+     training-frontier-review-table-models-with-applied-compute
+[37] Robert A. Hillman and Jeffrey J. Rachlinski. 2002. Standard-Form Contracting in the Electronic Age. New York University Law Review 77, 2 (2002),
+     429–495. https://scholarship.law.cornell.edu/facpub/1062/
+[38] John Holdren. 2013. Memorandum on Increasing Access to the Results of Federally Funded Scientific Research. Office of Science and Technology
+     Policy. https://obamawhitehouse.archives.gov/sites/default/files/microsites/ostp/ostp_public_access_memo_2013.pdf
+[39] Chuck Hollis. 2015. VSAN vs. Nutanix Head-to-Head Performance Testing—Part 1. VMware Virtual Blocks. Published June 3, 2015; accessed
+     October 8, 2026. https://blogs.vmware.com/storage/2015/06/03/vsan-vs-nutanix-head-head-performance-testing-part-1/
+[40] Chuck Hollis. 2015. VSAN vs. Nutanix Head-to-Head Performance Testing—Part 2. VMware Virtual Blocks. Published June 10, 2015; accessed
+     October 8, 2026. https://blogs.vmware.com/storage/2015/06/10/vsan-vs-nutanix-head-head-performance-testing-part-2/
+[41] Alex Hughes. 2025. Anthropic Pulls OpenAI’s Access to Claude — Here’s Why. Tom’s Guide. Published August 4, 2025. https://www.tomsguide.
+     com/ai/anthropic-pulls-openais-access-to-claude-heres-why
+[42] Internet Archive. 2026. Wayback CDX Server. GitHub repository. Accessed October 1, 2026. https://github.com/internetarchive/wayback/tree/
+     master/wayback-cdx-server
+[43] Internet Archive. 2026. Wayback Machine. Accessed October 1, 2026. https://web.archive.org/
+[44] Ginger Zhe Jin and Phillip Leslie. 2003. The effect of information on product quality: Evidence from restaurant hygiene grade cards. The Quarterly
+     Journal of Economics 118, 2 (2003), 409–451.
+[45] Nicolas Kayser-Bril. 2021. AlgorithmWatch Forced to Shut Down Instagram Monitoring Project After Threats from Facebook. AlgorithmWatch.
+     Published August 13, 2021; accessed October 8, 2026. https://algorithmwatch.org/en/instagram-research-shut-down-by-facebook/
+[46] Kent State University. 2016. Administrative Policy and Procedures Regarding Sponsored Programs Administration. Ohio Administrative Code
+     Rule 3342-10-03.1. Effective October 15, 2016. https://codes.ohio.gov/assets/laws/administrative-code/authenticated/3342/0/10/3342-10-03-
+     1_20161015.pdf
+[47] Gregory Klass and Eric Burger. 2016. S2ERC Project: Vendor Truth Serum. Georgetown University. Accessed Oct 26, 2026. https://web.archive.
+     org/web/20200129222733/https://www.serc.net/wp-content/uploads/2017/08/TR321_VendorTruthSerum.pdf
+[48] Knight First Amendment Institute at Columbia University. 2026. X Corp. v. Center for Countering Digital Hate. Case Nos. 23-cv-03836 (N.D. Cal.)
+     and 24-2643 (9th Cir.). Accessed October 8, 2026. https://knightcolumbia.org/cases/x-corp-v-center-for-countering-digital-hate
+[49] Bernard Koch, Emily Denton, Alex Hanna, and Jacob Foster. 2021. Reduced, Reused and Recycled: The Life of a Dataset in Machine Learning Research.
+     In Proceedings of 35th Conference on Neural Information Processing Systems. NeurIPS, Sydney, Australia. https://doi.org/10.48550/arXiv.2112.01716
+[50] California Legislature. 2014. California Civil Code § 1670.8. Assembly Bill 2365 (2014); commonly known as the “Yelp Law”. https://leginfo.
+     legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=CIV&sectionNum=1670.8.
+[51] California Legislature. 2024. Assembly Bill No. 2013: Generative Artificial Intelligence: Training Data Transparency. Cal. Stat. ch. 817. https:
+     //legiscan.com/CA/text/AB2013/id/3023192
+[52] California Legislature. 2025. Senate Bill No. 53: Transparency in Frontier Artificial Intelligence Act. Cal. Stat. ch. 138. https://legiscan.com/CA/text/
+     SB53/id/3270002
+[53] California Legislature. 2026. Senate Bill No. 813: Independent Verification Organizations. Cal. Stat. ch. 179. https://legiscan.com/CA/text/SB813/id/
+     3458354
+[54] Mark A. Lemley. 2006. Terms of Use. Minnesota Law Review 91 (2006), 459–518. https://papers.ssrn.com/sol3/papers.cfm?abstract_id=917926
+[55] Little Spoon. 2026. Little Spoon Enters Infant Formula, Raising the Bar for Transparency and Safety in a Category Facing Declining Trust. Press
+     release, PR Newswire. New York, March 17, 2026. https://www.prnewswire.com/news-releases/little-spoon-enters-infant-formula-raising-the-
+     bar-for-transparency-and-safety-in-a-category-facing-declining-trust-302715163.html
+[56] George Loewenstein, Cass R Sunstein, and Russell Golman. 2014. Disclosure: Psychology changes everything. Annu. Rev. Econ. 6, 1 (2014), 391–419.
+18                                                                                                                                        Welch et al.
+
+
+[57] Shayne Longpre, Sayash Kapoor, Kevin Klyman, et al. 2024. A Safe Harbor for AI Evaluation and Red Teaming. In Proceedings of the 41st International
+     Conference on Machine Learning, Vol. 235. arXiv, Vienna, Austria, 32691–32710. https://doi.org/10.48550/arXiv.2403.04893
+[58] Igor Lukanin. 2022. DeWitt clause, or Can you benchmark a database and get away with it. Cube Blog. Accessed Oct 30, 2022. https:
+     //cube.dev/blog/dewitt-clause-or-can-you-benchmark-a-database
+[59] Sean Lyngaas. 2018. NSS Labs Files Antitrust Suit Against Multiple Cybersecurity Vendors. CyberScoop. Published September 19, 2018; accessed
+     October 8, 2026. https://cyberscoop.com/nss-labs-antitrust-lawsuit/
+[60] Varun Magesh, Faiz Surani, Matthew Dahl, Mirac Suzgun, Christopher D Manning, and Daniel E Ho. 2025. Hallucination-free? Assessing the
+     reliability of leading AI legal research tools. Journal of Empirical Legal Studies 22, 2 (2025), 216–242. https://arxiv.org/abs/2405.20362
+[61] Chris Mellor. 2011. Oracle Accused of Stifling HP TPC Benchmark. The Register. Published March 11, 2011. https://www.theregister.com/off-
+     prem/2011/03/11/oracle-accused-of-stifling-hp-tpc-benchmark/1388234
+[62] Hans D. Mittelmann. [n. d.]. Benchmarks for Optimization Software. Decision Tree for Optimization Software. Accessed October 8, 2026.
+     https://plato.asu.edu/bench.html
+[63] Hans D. Mittelmann. 2019. Benchmarking Optimization Software: A (Hi)Story. EURO 2019, Dublin, Ireland; presentation slides. Presented June 25,
+     2019; accessed October 8, 2026. https://plato.asu.edu/talks/euro2019.pdf
+[64] MSCI and S&P Dow Jones Indices. 2023. Global Industry Classification Standard (GICS) Methodology: Guiding Principles and Methodology for GICS.
+     Technical Report. MSCI Inc. https://www-cdn.msci.com/documents/1296102/11185224/GICS+Methodology+2023.pdf
+[65] Arvind Narayanan and Sayash Kapoor. 2024. AI snake oil: What artificial intelligence can do, what it can’t, and how to tell the difference. Princeton
+     University Press, Princeton, N.J.
+[66] National Institute of Standards and Technology. 2026. The TEVV-Athlon Framework for Evaluating AI Systems. U.S. Department of Commerce.
+     https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.200-2.ipd.pdf
+[67] Alondra Nelson. 2022. Memorandum on Ensuring Free, Immediate, and Equitable Access to Federally Funded Research. Office of Science and
+     Technology Policy. https://bidenwhitehouse.archives.gov/wp-content/uploads/2022/08/08-2022-OSTP-Public-Access-Memo.pdf
+[68] Alondra Nelson. 2026. The mirage of AI deregulation. Science 391, 6782 (Jan. 2026), eaee4900. doi:10.1126/science.aee4900
+[69] NVIDIA Corporation. 2026. NVIDIA Software License Agreement. Last modified May 7, 2026. Accessed October 28, 2026. https://www.nvidia.
+     com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/
+[70] Jonathan A. Obar and Anne Oeldorf-Hirsch. 2020. The Biggest Lie on the Internet: ignoring the privacy policies and terms of service policies of
+     social networking services. Information, Communication and Society 23, 1 (2020), 128–147. https://doi.org/10.1080/1369118X.2018.1486870
+[71] California Court of Appeal Second Appellate District Division One. 2026. Arterberry v. Peet’s Coffee, Inc. 122 Cal. App. 5th 33; 2026 WL 2185136;
+     decided July 29, 2026. https://law.justia.com/cases/california/court-of-appeal/2026/b344295.html
+[72] United States Court of Appeals for the Fourth Circuit. 2026. Trimble v. Entrata. No. 25-1975; decided August 11, 2026. https://law.justia.com/cases/
+     federal/appellate-courts/ca4/25-1975/25-1975-2026-08-11.html
+[73] United States Court of Appeals for the Ninth Circuit. 2025. Chabolla v. ClassPass, Inc. 129 F.4th 1147 No. 23-15999; decided February 27, 2025.
+     https://cdn.ca9.uscourts.gov/datastore/opinions/2025/02/27/23-15999.pdf
+[74] Supreme Court of California. 1963. Tunkl v. Regents of University of California. 60 Cal. 2d 92 No. L.A. 26984; decided July 9, 1963. https:
+     //law.justia.com/cases/california/supreme-court/2d/60/92.html
+[75] Supreme Court of California. 2000. Armendariz v. Foundation Health Psychcare Services, Inc. 24 Cal. 4th 83 No. S075942; decided August 24, 2000.
+     https://law.justia.com/cases/california/supreme-court/4th/24/83.html
+[76] National Institute of Standards and Technology. Accessed October 27, 2026. Facial Recognition Vendor Test (FRVT). U.S. Department of Commerce.
+     NIST renamed program to ’Face Recognition Technology Evaluation (FRTE)’ in 2023. https://www.nist.gov/programs-projects/face-recognition-
+     vendor-test-frvt
+[77] University of Utah. 2026. Openness in Research. Accessed October 31, 2026. https://osp.utah.edu/policies/handbook/conduct-standards/openness.
+     php
+[78] Office of Management and Budget. 2025. Accelerating Federal Use of AI through Innovation, Governance, and Public Trust. Memorandum for the
+     Heads of Executive Departments and Agencies M-25-21. Executive Office of the President, Washington, DC. https://www.whitehouse.gov/wp-
+     content/uploads/2025/02/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Public-Trust.pdf
+[79] Office of Management and Budget. 2025. Driving Efficient Acquisition of Artificial Intelligence in Government. Memorandum for the Heads of
+     Executive Departments and Agencies M-25-22. Executive Office of the President, Washington, DC. https://www.whitehouse.gov/wp-content/
+     uploads/2025/02/M-25-22-Driving-Efficient-Acquisition-of-Artificial-Intelligence-in-Government.pdf
+[80] European Parliament and Council of the European Union. 2024. Regulation (EU) 2024/1689 Artificial Intelligence Act. Official Journal of the European
+     Union. https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32024R1689
+[81] Bruce Perens. 2018. Intel Publishes Microcode Security Patches, No Benchmarking or Comparison Allowed! Bruce Perens Blog. Published August
+     22, 2018; later updated to report resolution; accessed October 8, 2026. https://perens.com/2018/08/22/new-intel-microcode-license-restriction-is-
+     not-acceptable/
+[82] Bruce Perens. 2018. Intel Resolves Microcode Licensing Issue. Bruce Perens Blog. Published August 23, 2018; accessed October 8, 2026.
+     https://perens.com/2018/08/23/intel-resolves-microcode-licensing-issue/
+Benchmark Gag Clauses                                                                                                                                   19
+
+
+ [83] Quinn Anex-Ries. 2025. Best Practices for Public Sector AI Use Case Inventories. Technical Report. Center for Democracy and Technology. "At least
+      eleven states have enacted legislation that requires public agencies to conduct AI inventories, including California, Connecticut, Delaware, Indiana,
+      Kentucky, Maryland, New Hampshire, New York, Texas, Vermont, and West Virginia". https://cdt.org/insights/best-practices-for-public-sector-ai-
+      use-case-inventories/
+ [84] Margaret Jane Radin. 2013. Boilerplate: The Fine Print, Vanishing Rights, and the Rule of the Law. Princeton University Press, Princeton, NJ.
+      https://doi.org/10.2307/j.ctt1r2g92
+ [85] Inioluwa Deborah Raji, Emily Denton, Emily M. Bender, Alex Hanna, and Amandalynne Paullada. 2021. AI and the Everything in the Whole Wide
+      World Benchmark. In Proceedings of the Neural Information Processing Systems Track on Datasets and Benchmarks, Vol. 1. NeurIPS. https://datasets-
+      benchmarks-proceedings.neurips.cc/paper_files/paper/2021/file/084b6fbb10729ed4da8c3d3f5a3ae7c9-Paper-round2.pdf
+ [86] Inioluwa Deborah Raji, Elizabeth Kumar, Aaron Horowitz, and Andrew Selbst. 2022. The fallacy of AI functionality. In Proceedings of the 2022 ACM
+      conference on fairness, accountability, and transparency. Association for Computing Machinery, Seoul, Republic of Korea, 959–972.
+ [87] Inioluwa Deborah Raji, Peggy Xu, Colleen Honigsberg, and Daniel E. Ho. 2022. Outsider Oversight: Designing a Third Party Audit Ecosystem for
+      AI Governance. In Proceedings of the 2022 AAAI/ACM Conference on AI, Ethics and Society. Association for Computing Machinery, Oxford, United
+      Kingdom, 557–571. https://dl.acm.org/doi/10.1145/3514094.3534181
+ [88] Anthony G. Read. 2006. DeWitt Clauses: Can We Protect Purchasers without Hurting Microsoft. Review of Litigation 25 (2006), 387–422.
+      https://access.heinonline.com/HOL/Page?handle=hein.journals/rol25&div=19&g_sent=1&casa_token=&collection=journals
+ [89] John Regehr. 2015. Static Analysis Benchmarks. Embedded in Academia. Published February 6, 2015; cease-and-desist update February 25, 2015;
+      accessed October 8, 2026. https://blog.regehr.org/archives/1217
+ [90] rmxz. 2014. Comment on PostgreSQL vs. MS SQL Server: A Comparison of Two Relational Databases from the Point of View of a Data Analyst. Reddit,
+      r/programming, comment cm4npgb. Accessed October 8, 2026. https://www.reddit.com/r/programming/comments/2mhpwp/comment/cm4npgb/
+ [91] Sacra. 2026. Snyk Revenue, Valuation & Funding. Sacra company profile. https://sacra.com/c/snyk/
+ [92] SciCan Ltd. n.d.. STATIM S Cassette Autoclaves. Product brochure, SD-208 EU EN R10. https://assets.scican.com/documents/autoclaves/statim/SD-
+      208_EU_EN_R10_STATIM-S_Brochure.pdf
+ [93] SciPy Developers. 2026. scipy.stats.permutation_test — SciPy Manual. Accessed: November 2, 2026. https://docs.scipy.org/doc/scipy/reference/
+      generated/scipy.stats.permutation_test.html
+ [94] Shinichi Shiraishi, Veena Mohan, and Hemalatha Marimuthu. 2014. Quantitative Evaluation of Static Analysis Tools. In 2014 IEEE International
+      Symposium on Software Reliability Engineering Workshops (ISSREW). IEEE, Naples, Italy, 96–99. doi:10.1109/ISSREW.2014.62
+ [95] Evelyn Smith, Emma Harvey, Jacob S Goldin, and Daniel E Ho. 2026. Hidden Errors in Big Data: The Case of Property Records. In Proceedings of
+      the AAAI/ACM Conference on AI, Ethics, and Society, Vol. 9. AAAI Press, Malmo, Sweden, 2382–2394. https://ojs.aaai.org/index.php/AIES/article/
+      view/43314/50874
+ [96] S&P Global Market Intelligence. 2026. S&P Capital IQ Pro. Data platform. https://www.spglobal.com/marketintelligence/en/campaigns/discover-
+      capiqpro
+ [97] statsmodels Developers. 2026. statsmodels.stats.contingency_tables.cochrans_q — statsmodels Documentation. Accessed: November 2, 2026.
+      https://www.statsmodels.org/stable/generated/statsmodels.stats.contingency_tables.cochrans_q.html
+ [98] Supreme Court of New York, New York County. 2003. People v. Network Assocs., Inc. 195 Misc. 2d 384, 758 N.Y.S.2d 466. Accessed October 8, 2026.
+      https://cf.nycourts.gov/reporter/files/bv/195Misc2d.pdf
+ [99] Brown University. 2024. Openness in Research Policy. Accessed October 31, 2026. https://policy.brown.edu/policy/openness-research
+[100] Harvard University. 2014. Openness in Research Policy. Accessed on October 31, 2026. https://bpb-us-e1.wpmucdn.com/websites.harvard.edu/
+      dist/f/106/files/2022/10/openness_in_research_policy_2014.pdf
+[101] Stanford University. 2016. Openness in Research Checklist. Accessed October 27, 2026. https://doresearch.stanford.edu/resources/tools-
+      documents/openness-research-checklist
+[102] Berkeley University of California. 1991. Policy Guidelines Governing Openness and Freedom to Publish. Accessed October 31, 2026. https:
+      //vcresearch.berkeley.edu/how/ensure-compliance/intellectual-property-tech-transfer/uc-policies/policy-guidelines-governing
+[103] U.S. Department of Defense, Chief Digital and Artificial Intelligence Office. 2024. Responsible AI Toolkit. https://www.ai.mil/Portals/137/Documents/
+      Resources%20Page/2024-12GenAI-Responsible-AI-Toolkit.pdf
+[104] U.S. House of Representatives, Committee on Energy and Commerce. 2016. Consumer Review Fairness Act of 2016. H.R. Rep. No. 114-731. 114th
+      Congress, 2d Session. To accompany H.R. 5111. https://www.govinfo.gov/content/pkg/CRPT-114hrpt731/html/CRPT-114hrpt731.htm
+[105] Gabrie van Zanten. 2009. VMware and Performance, a Strange Combination. GabesVirtualWorld. Published March 13, 2009; accessed October 8,
+      2026. https://www.gabesvirtualworld.com/vmware-and-performance-a-strange-combination/
+[106] Virginia Information Technologies Agency. 2023. Enterprise Architecture Standard (EA-225). Enterprise Solutions Architecture: Artificial Intelligence,
+      Version 1.1. Commonwealth of Virginia. https://www.vita.virginia.gov/media/vitavirginiagov/it-governance/ea/pdf/EA-Solutions-Artificial-
+      Intelligence-Standard.pdf
+[107] Angelina Wang, Daniel E Ho, and Sanmi Koyejo. 2025. The inadequacy of offline large language model evaluations: A need to account for
+      personalization in model behavior. Patterns 6, 12 (2025), 101397.
+[108] Jennifer Wang, Joachim Baumann, Daniel E Ho, and Sanmi Koyejo. 2026. API Benchmark Scores Do Not Reliably Transfer to Chatbot Interfaces. In
+      Proceedings of Conference on Empirical Methods in Natural Language Processing. Association for Computational Linguistics, Budapest, Hungary,
+20                                                                                                                                Welch et al.
+
+
+      55909–55942. https://aclanthology.org/2026.emnlp-main.2462/
+[109] Andrew Wong, Erkin Otles, John P. Donnelly, Andrew Krumm, Jeffrey McCullough, Olivia DeTroyer-Cooley, Justin Pestrue, Marie Phillips, Judy
+      Konye, Carleen Penoza, Muhammad Ghous, and Karandeep Singh. 2021. External Validation of a Widely Implemented Proprietary Sepsis Prediction
+      Model in Hospitalized Patients. JAMA Internal Medicine 181, 8 (08 2021), 1065–1070. https://doi.org/10.1001/jamainternmed.2021.2626
+Benchmark Gag Clauses                                                                                                         21
+
+
+A    Benchmarking Protection Act
+
+    Section 1. Purpose.
+      To protect the nascent technology evaluation ecosystem and promote public awareness of technology perfor-
+    mance by voiding contract terms that restrict licensees from evaluating systems they are authorized to use, and
+    from publishing results.
+    Section 2. Definitions.
+      “Technology” means products and services including, but not limited to, data, databases, digital platforms, AI
+    systems, and software applications.
+      “Covered agreement” means any contract, terms of service, end-user license agreements, privacy policy, or
+    acceptable use policy that governs access to or use of a technology, whether negotiated or standardized, and
+    whether signed or accepted by click-wrap or browse-wrap.
+      “Provider” means any person or entity that develops, licenses, or makes available a technology.
+      “User” means any person, research institution, company, or government entitled by agreement to access or use
+    a technology, including an individual who gains access through an institutional agreement.
+      “Evaluation activities” means the testing, benchmarking, or measurement of a technology’s performance on
+    various dimensions, including, but not limited to, accuracy, safety, and fairness, and the publication or dissemination
+    of those results.
+    Section 3. Invalid Provisions.
+    (1) IN GENERAL– A restrictive provision placed on a user by a provider is void from inception if such provision:
+      (a) directly prohibits, limits, or delays evaluation activities.
+      (b) conditions evaluation activities on prior approval.
+      (c) restricts evaluation activities when conducted for competitive purposes.
+      (d) classifies information about a technology’s performance or evaluation results as confidential and restricts its
+    disclosure.
+    (2) A provider may not retaliate against a user by terminating, suspending, degrading access to, or otherwise
+    limiting use of technology because a user engaged in evaluation activities.
+    Section 4. Rules of Construction.
+    (1) Nothing in section 3 should be construed to prevent a provider from:
+      (a) prohibiting unauthorized access to technology and maintaining access controls.
+      (b) protecting confidential information, such as trade secrets or commercial or financial data.
+      (c) seeking relief for a user knowingly publishing false statements of fact.
+      (d) requiring a coordinated disclosure period of up to [90] days for a security vulnerability found during
+    evaluation activity.
+    Section 5. Enforcement.
+    (1) Any provider who violates section 3 shall be subject to civil penalty, damages, or injunctive relief collected in
+    civil action brought by the user, Attorney General, or by district attorney or city attorney of the county or city in
+    which the violation occurred.
+    Section 6. Effective Date.
+    AND BE IT FURTHER ENACTED, That this Act shall take effect [insert date].
+22                                                                                                                                        Welch et al.
+
+
+B      Additional Tables and Figures
+B.1       Tables
+
+                   Table 5. Prevalence of the five clauses by document type, for documents and for firms (companies).
+
+
+Document                                      Any        Benchmarking          Competitive           Evaluation           Service          Conditional
+Type               Unit         N           Clause             Results           Analysis         Confidentiality        Publicity       Benchmarking
+                    Docs    16,301      1,325 (8.13)            728 (4.47)          651 (3.99)            329 (2.02)       75 (0.46)             21 (0.13)
+Service
+                   Firms    15,776      1,295 (8.21)            715 (4.53)          640 (4.06)            323 (2.05)       76 (0.48)             19 (0.12)
+                    Docs     1,336        109 (8.16)             66 (4.94)           61 (4.57)             18 (1.35)        2 (0.15)                    0
+Mixed
+                   Firms     1,249        104 (8.33)             62 (4.96)           57 (4.56)             17 (1.36)        1 (0.08)                    0
+Product          Docs      17,637      1,434 (8.13)            794 (4.50)          712 (4.04)            347 (1.97)       77 (0.44)             21 (0.12)
+terms           Firms      17,025      1,399 (8.22)            777 (4.56)          697 (4.09)            340 (2.00)       77 (0.45)             19 (0.11)
+                    Docs     8,962         90 (1.00)             62 (0.69)           40 (0.45)              3 (0.03)        3 (0.03)                    0
+Website-only
+                   Firms     8,674         86 (0.99)             58 (0.67)           39 (0.45)              3 (0.03)        3 (0.03)                    0
+                    Docs     3,404         14 (0.41)               4 (0.12)           8 (0.24)              1 (0.03)        3 (0.09)                    0
+Sales terms
+                   Firms     3,144         14 (0.45)               4 (0.13)           8 (0.25)              1 (0.03)        3 (0.10)                    0
+                 Docs      30,003      1,538 (5.13)            860 (2.87)          760 (2.53)            351 (1.17)       83 (0.28)             21 (0.07)
+All
+                Firms      28,843      1,499 (5.20)            839 (2.91)          744 (2.58)            344 (1.19)       83 (0.29)             19 (0.07)
+Note: Product terms are Service and Mixed documents combined. A document counts as having a clause if its latest version (September 22, 2026) contains
+it. A firm counts as having a clause if any of its documents contains it. A document can contain several clauses, so the clause columns do not sum to “Any
+Clause.” When companies have multiple documents, we assign each company to a single document type, prioritizing product terms, website-only, and
+sales terms, in that order.
+
+
+
+
+B.2       Figures
+B.2.1 Clause Adoption Over Time Figures. This section contains five figures, one for each clause type. Each figure tracks
+every product-term document (Service or Mixed Scope) in our corpus that contains the selected clause type in at least
+one version. Each row is one document and each cell is one quarter from 2008 to September 2026. An orange cell marks
+an observation that contains the clause, a blue cell marks one that does not, and a gray cell marks the time between two
+versions. The right-hand column, today, is the latest TermTrove version in the September 22, 2026 snapshot.
+      Panel A lists documents that contain the clause today, ordered by when the clause is first observed. Panel B lists
+documents that contained it earlier but not today. In panel B, the purple cells mark a version without the selected clause
+type that still contains another of the five clauses. Panel B documents that still carry another clause today are listed first.
+Benchmark Gag Clauses                                                                                                                      23
+
+
+                       Benchmarking and Results Restrictions
+                   0
+                       A. Present today: 794 documents, ordered by when the clause is first seen
+
+
+                 100
+
+
+
+                 200
+
+
+
+                 300
+
+
+
+
+     Documents
+                 400
+
+
+
+                 500
+
+
+
+                 600
+
+
+
+                 700
+
+
+
+                   2008       2010      2012        2014        2016         2018         2020          2022         2024   2026   today
+
+                   0
+                       B. No longer present today: 232 documents (79 still carry another clause, shown first)
+
+                  50
+
+                 100
+
+                 150
+
+                 200
+                   2008       2010      2012        2014        2016         2018         2020          2022         2024   2026   today
+                                     Clause present        Clause not present, but another clause in the set is present
+                                     Clause not present    Time between observations
+
+
+Fig. 4. Benchmarking and Results Restrictions in product-term documents, 2008 to September 2026. Of 1,026 product-term documents
+that ever contain a benchmarking and results restriction, 794 contain it today and 232 no longer do. Of the 232 documents that
+dropped it, 79 still carry another of the five clauses today.
+24                                                                                                                             Welch et al.
+
+
+                       Competitive Analysis Restrictions
+                   0
+                       A. Present today: 712 documents, ordered by when the clause is first seen
+
+
+
+                 100
+
+
+
+
+                 200
+
+
+
+
+                 300
+
+
+
+     Documents
+                 400
+
+
+
+
+                 500
+
+
+
+
+                 600
+
+
+
+
+                 700
+                   2008       2010      2012        2014        2016         2018         2020          2022         2024   2026   today
+
+                   0
+                       B. No longer present today: 127 documents (44 still carry another clause, shown first)
+
+                  50
+
+                 100
+                   2008       2010      2012        2014        2016         2018         2020          2022         2024   2026   today
+                                     Clause present        Clause not present, but another clause in the set is present
+                                     Clause not present    Time between observations
+
+
+Fig. 5. Competitive Analysis Restrictions in product-term documents, 2008 to September 2026. Of 839 product-term documents that
+ever contain a competitive analysis restriction, 712 contain it today and 127 no longer do. Of the 127 documents that dropped it, 44
+still carry another of the five clauses today.
+Benchmark Gag Clauses                                                                                                                      25
+
+
+                       Evaluation-Related Confidentiality Restrictions
+                   0
+                       A. Present today: 347 documents, ordered by when the clause is first seen
+
+
+                  50
+
+
+
+                 100
+
+
+
+                 150
+
+
+     Documents
+                 200
+
+
+
+                 250
+
+
+
+                 300
+
+
+
+
+                   2008       2010      2012        2014        2016         2018         2020          2022         2024   2026   today
+
+                   0
+                       B. No longer present today: 133 documents (46 still carry another clause, shown first)
+
+
+                  50
+
+
+
+                 100
+
+
+                   2008       2010      2012        2014        2016         2018         2020          2022         2024   2026   today
+                                     Clause present        Clause not present, but another clause in the set is present
+                                     Clause not present    Time between observations
+
+
+Fig. 6. Evaluation-Related Confidentiality Restrictions in product-term documents, 2008 to September 2026. Of 480 product-term
+documents that ever contain an evaluation-related confidentiality restriction, 347 contain it today and 133 no longer do. Of the 133
+documents that dropped it, 46 still carry another of the five clauses today.
+26                                                                                                                             Welch et al.
+
+
+                       Service-Related Publicity Restrictions
+                   0
+                       A. Present today: 77 documents, ordered by when the clause is first seen
+
+                  10
+
+                  20
+
+                  30
+
+
+      Documents   40
+
+                  50
+
+                  60
+
+                  70
+
+                   2008       2010      2012        2014        2016         2018         2020          2022         2024   2026   today
+
+                   0
+                       B. No longer present today: 83 documents (25 still carry another clause, shown first)
+
+                  10
+
+                  20
+
+                  30
+
+                  40
+
+                  50
+
+                  60
+
+                  70
+
+                  80
+                   2008       2010      2012        2014        2016         2018         2020          2022         2024   2026   today
+                                     Clause present        Clause not present, but another clause in the set is present
+                                     Clause not present    Time between observations
+
+
+Fig. 7. Service-Related Publicity Restrictions in product-term documents, 2008 to September 2026. Of 160 product-term documents
+that ever contain a service-related publicity restriction, 77 contain it today and 83 no longer do. Of the 83 documents that dropped it,
+25 still carry another of the five clauses today.
+Benchmark Gag Clauses                                                                                                                      27
+
+
+                       Conditional Benchmarking Permissions
+                   0
+                       A. Present today: 21 documents, ordered by when the clause is first seen
+
+
+
+
+                   5
+
+
+
+
+      Documents
+                  10
+
+
+
+
+                  15
+
+
+
+
+                  20
+
+                   2008       2010      2012        2014        2016         2018         2020          2022         2024   2026   today
+
+                   0
+                     B. No longer present today: 9 documents (7 still carry another clause, shown first)
+
+
+
+
+                   5
+
+
+
+
+                   2008       2010      2012        2014        2016         2018         2020          2022         2024   2026   today
+                                     Clause present        Clause not present, but another clause in the set is present
+                                     Clause not present    Time between observations
+
+
+Fig. 8. Conditional Benchmarking Permissions in product-term documents, 2008 to September 2026. Of 30 product-term documents
+that ever contain a conditional benchmarking permission, 21 contain it today and 9 no longer do. Of the 9 documents that dropped it,
+7 still carry another of the five clauses today.
+28                                                                                                                         Welch et al.
+
+
+B.3     Choice of comparison window
+To ensure that the subsample we employ in Section 4B provides an accurate estimate of the change in benchmark
+gag clause adoption over time, we first ensure that we have full longitudinal version data for each document in the
+subsample. A document is included only if we observe it in both the start year and the end year. The number of
+documents that meet this condition depends on the sampling window, and Figure 9 shows how the sample size changes
+for every candidate start and end year from 2015 to 2026. The variability depends on Wayback capture availability and
+each company’s date of origin.
+     We start in 2019 because it provides a reasonable balance of sample size and coverage period. If we instead began our
+sample in 2018, the number of documents would be halved, and if we started later the increase in documents comes at
+the cost of a year or more of data.
+
+
+                          Product-term documents observed in both the start and end year
+                                                                               End year
+                                                 '16   '17   '18   '19   '20     '21      '22   '23   '24    '25    '26
+                                          2015 2.4k 2.1k 1.7k 2.3k 2.2k 2.3k 2.3k 2.3k 2.3k 2.3k 2.6k
+
+                                          2016         2.5k 2.0k 2.7k 2.6k 2.7k 2.6k 2.7k 2.7k 2.8k 3.0k
+
+                                          2017               2.3k 3.0k 2.8k 2.9k 2.9k 3.0k 3.0k 3.0k 3.2k
+
+                                          2018                     2.9k 2.8k 2.8k 2.8k 2.9k 2.8k 2.9k 3.1k
+
+                                          2019                           5.2k 5.3k 5.3k 5.4k 5.3k 5.4k 5.7k
+
+
+                             Start year
+                                          2020                                   6.2k 6.0k 6.1k 6.1k 6.1k 6.4k
+
+                                          2021                                            7.2k 7.3k 7.3k 7.3k 7.6k
+
+                                          2022                                                  8.4k 8.3k 8.3k 8.7k
+
+                                          2023                                                        9.9k 9.9k 10.3k
+
+                                          2024                                                              11.5k 11.9k
+
+                                          2025                                                                     13.8k
+
+
+Fig. 9. Product-term documents observed in both the start year (rows) and the end year (columns). The outlined cell is the window
+used in the growth analysis (2019 to 2026, 5,731 documents).
+
+
+
+
+C     TermTrove Methodology
+TermTrove is a longitudinal corpus of public-facing legal documents. The bulk of the corpus comprises terms of service,
+privacy policies, end-user license agreements, and acceptable-use policies. TermTrove fetches tracked documents on a
+schedule, extracts operative text separate from navigation menus, headers, footers, and other boilerplate page elements,
+and then stores captures as discrete versions that are each identified by an SHA-256 hash and remain addressable at
+URLs in the form of /document/{slug}/version/{id}.
+Benchmark Gag Clauses                                                                                                29
+
+
+  The corpus is assembled through a three-step process: first, organizations and domains are identified for potential
+tracking; second, their websites are searched for legal documents; and third, captured documents are revisited on a
+recurring schedule to detect and ingest changes over time.
+
+
+C.1   Organization Enumeration
+First, TermTrove enumerates candidate organizations and domains from several external sources. Some sources, such as
+Cloudflare Radar, the Princeton-Leuven corpus, a third party Y Combinator company directory, and selected Wikidata
+queries, provide a website or domain. Several sources, including federal administrative and regulatory datasets, provide
+organization names without addressable domains. For those, TermTrove attempts to first infer a domain address before
+proceeding with legal-document discovery. This step involves checking the organization name against known entities
+already present in the corpus that may be surfaced through other means, such as by reference in other documents.
+Candidate domains are then tested for plausibility, but, because such derived domains may be inaccurate, any legal
+documents surfaced through this method are treated as candidate documents of their associated organization and not
+verified organization-domain connections.
+  The first two external sources, and largest by organization count, are traffic-derived. The Princeton-Leuven Longitu-
+dinal Corpus of Privacy Policies provides a historical archive of text and a list of websites sampled from the Alexa Top
+100K between 2009 and 2019. TermTrove also uses Cloudflare Radar top-domains list as a contemporary equivalent
+popularity-skewed source for domains. Together, these sources provide a broad coverage of prominent websites across
+time, while the remaining enumeration strategies described in more detail below are intended, primarily, to reach other
+organizations that may not appear in traffic-ranked sources.
+  It is worth noting here that the Princeton-Leuven import is incomplete relative to the published corpus itself.
+Princeton-Leuven reports 130,620 websites with 1,071,487 privacy-policy snapshots. TermTrove was able to stage
+123,196 of those websites as candidates, with another 1,838 already present in the corpus from other sources. Their
+corpus is historical by construction, while ours requires a live page. They sampled popular websites from 2009-2019
+and pulled policies from the Wayback Machine, so a site only had to exist at some point in that decade whereas we
+count a site only when our servers can fetch a live document from it now. As a result, historical Princeton-derived
+versions were imported for 22,534 websites—or around 17% of the published site list. The imported historical coverage
+is, therefore, a partial fragment of the Princeton-Leuven corpus rather than a representative subsample of it. For the
+present study, the Princeton-Leuven corpus is principally useful as an enumeration and historical-domain source rather
+than as a source of the contractual language under examination—none of the competitive-use restriction passages
+analyzed here came from Princeton-derived text.
+  TermTrove also enumerates organizations and derives some domains from public administrative and regulatory
+sources. These sources include the IRS Exempt Organizations Business Master File, Securities and Exchange Commission
+registrant trackers, the Department of Education College Scorecard, the Centers for Medicare & Medicaid Services
+Provider Data Catalog, Federal Deposit Insurance Corporation BankFind, Health Resources and Services Administration
+health center sites, the Consumer Financial Protection Bureau consumer complaint database, Federal Communication
+Commission provider data, SAM.gov entity registrations and Small Business Administration loan data. Four of these
+publish an organization’s website (FDIC, HRSA, College Scorecard and, for around half of its records, SAM.gov). The
+others each publish a name only. As mentioned above, for name-only records, TermTrove attempts to find a candidate
+domain before undertaking any legal-document discovery.
+30                                                                                                                         Welch et al.
+
+
+     TermTrove also supplements against these public-source derived databases with the Y Combinator company directory
+and with industry-specific queries against Wikidata. To surface entities that may not appear in general traffic rankings
+or regulated entity datasets, TermTrove leverages the Wikidata Query Service to derive official websites for entities
+across 29 industries. Wikidata provides a domain for each listed entity, which can then be passed to the legal-document
+discovery phase.
+
+                            Table 6. TermTrove organization-enumeration sources and live-capture yields.
+
+ Enumeration strategy                  Records staged    Distinct domains     Domains with live-captured document     Live-capture yield
+ Princeton-Leuven corpus                      124,301               122,841                                  14,147                11.5%
+ Cloudflare Radar                               93,939               93,480                                  22,057                23.6%
+ Administrative & regulatory records            49,080               20,085                                   7,050                35.1%
+ Wikidata                                       10,885                9,983                                   2,382                23.9%
+ Y Combinator directory                          4,065                4,065                                   2,214                54.5%
+
+
+     The enumeration waterfall shows where candidate coverage is lost. Public administrative and regulatory sources
+are the least efficient in terms of surfacing confirmed domains, with 49,080 staged records ultimately surfacing only
+20,085 distinct candidate domains. This is in part a reflection of the challenge inherent in deterministically arriving at
+a confirmed domain from just an organization name. Live document yield also varies by source. The Y Combinator
+directory has the highest rate of successful live-capture by our servers, while Princeton-Leuven has the lowest. This
+reflects the difference between a directory of current and recently confirmed operating companies and a historical list
+of websites drawn from now decades-old traffic rankings.
+
+C.2     Legal Document Search and Validation
+TermTrove then searches each candidate domain for legal documents. The system first examines a set of likely locations
+within the candidate domain for links whose URLs or anchor text suggest the likely presence of legal material. This
+begins with an initial probing of any links in the header and foot of the main index page. Barring successful retrieval
+of a legal document or legal portal page from which more links can be derived in the same fashion, the system next
+attempts to locate a sitemap.xml file.
+     A retrieved page is retained only if the system determines it meets the following criteria: it does not error; does
+not redirect to another unrelated page; exceeds a minimum character count; is not a bot interstitial or challenge; is in
+English; and passes multiple other word filters that suggests it is a legal document of some stripe. The text of the page
+is then extracted and normalized before being hashed using SHA-256 and stored as a dated and immutable version.
+     The step between a candidate domain and retrievable legal document is a significant source of attrition within the
+system. As of September 30, 2026, 35,203 tracked documents never produced a single successful capture, with 12,281
+failing owing to legal content-validation, 7,010 reflecting predicted addresses that ultimately did not resolve, and 15,912
+for failures for which no reason was recorded. Taken as a whole, the exposure of an organization name to the TermTrove
+system is not a perfect predictor of a usable legal document entering the corpus—that is to say, the system can be aware
+of an organization and nevertheless fail to retrieve a corresponding usable legal document.
+
+C.3     Refresh Cadence and Version Creation
+Monitoring priority determines the frequency with which TermTrove attempts to refetch and refresh known documents.
+A small priority cohort of frequently visited entries are scheduled for refresh on a 48 hour timeframe, recently changed
+documents are scheduled every 7 days, and a fixed monitoring sample on a 28 day repeating cycle. For dormant and
+Benchmark Gag Clauses                                                                                                  31
+
+
+repeatedly failing documents, the probe frequency falls to 90 days. As of September 30, 2026, the mean configured
+refresh interval across the corpus was approximately 19 days, with a median of 7 days.
+    A successful legal document capture is then compared against the most recently stored version to ascertain whether
+a change has been made. If the cleaned and normalized text is unchanged, the system simply updates the retrieval
+timestamp to indicate the latest date the document was found to contain the captured text—no new version is created.
+Versions on TermTrove are intended to reflect change, rather than simply the date they were fetched. If the cleaned and
+normalized text has changed, the new capture is stored as a new hashed version.
+    The provenance of the corpus can be largely accounted for through three main mechanisms: direct retrieval from a
+live page; import from the Princeton-Leuven corpus; and TermTrove’s retrieval of archived snapshots from the Internet
+Archive. As of September 30, 2026, those three routes provided all but seven of the corpus’s 339,259 separate versions.
+In total, 82.6% of documents in the corpus have been retrieved directly from a live page at least once, while 17.4% were
+taken solely from archival captures.
+
+C.4    Corpus Strengths and Limitations
+The resulting corpus has several features that make it useful for studying contractual restrictions across firms and
+across time. Its discovery process draws from 19 source inputs spanning traffic-ranked domains, public administrative
+records, a venture-capital portfolio, and Wikidata queries. The corpus also spans multiple forms of public-facing legal
+documents, and preserves each as observed with a dated, hashed, individually addressable version.
+    As of September 30, 2026, 48,153 actively refreshed documents had more than one captured version. This permits
+within-document analysis over time, and individual versions are publicly inspectable, with bulk access available to
+researchers.
+    Nonetheless, these advantages should not be read as making the corpus representative of firms, websites, or contracts
+generally. TermTrove remains something of a convenience sample: 76% of captured domains were staged through one
+of the two traffic-derived sources, the administrative sources are US-based, and some websites cannot be successfully
+collected because of access restrictions or technical design limitations.
+    The corpus also contains comparatively few end-user license agreements compared with terms of service and, by
+design, cannot observe agreements that are negotiated or distributed solely in private. Any estimation of prevalence
+must be read to describe and reflect, at least in part, the aforementioned vagaries of the corpus and collection methods.
+
+D     Clause Detection Prompt and Notes
+D.1    Terminology
+The following prompt in D.2 was used to identify the five categories of clauses described in Section 3. The prompt uses
+the original labels used during classification. Since we adopted more descriptive terminology for clarity, below is a
+mapping between the categories described in Section 3 and the original labels used in the prompt.
+      • Benchmarking and Results Restrictions: Core DeWitt Clause
+      • Conditional Benchmarking Permissions: DeWitt Embrace Clause
+      • Competitive Analysis Restrictions: Competitive Ban
+      • Service-Related Publicity Restrictions: Publicity Gag Clause
+      • Evaluation-Related Confidentiality Restrictions: Confidential Information Restriction
+    These changes are in terminology only. The underlying classification criteria remains unchanged.
+32                                                                                                                            Welch et al.
+
+
+D.2     Prompt
+
+     For each document, extract every clause matching labels below. Multiple clauses may be extracted per document; clauses may
+     have multiple labels. Be narrow.
+
+
+     Output:
+        [Verbatim clause text]
+        Label(s): [Label name]
+        If no responsive clauses are found, state: "None."
+
+
+     Labels:
+     Core DeWitt Clause
+           • Clauses that directly restrict benchmarking, benchmark testing, performance testing, performance evaluation, compara-
+               tive testing, monitoring availability/performance/functionality, or disclosure/publication of benchmark, test, comparison,
+               or performance results.
+           • Label Core DeWitt when the clause restricts benchmarking, testing, performance evaluation, stress testing, or
+               performance-result disclosure, even if the same clause also mentions competitive purposes. Label both Core DeWitt
+               Clause and Competitive Ban only when the clause contains a general benchmarking, performance testing, performance
+               evaluation, monitoring, or performance-publication restriction that is grammatically separate from the competitive
+               restriction.
+           • Do not label generic scraping, content-monitoring, measurement, analysis, automated-access, copying, or reverse-
+               engineering clauses as Core DeWitt unless the clause specifically restricts benchmarking, testing, performance evaluation,
+               monitoring availability/performance/functionality, or disclosure of benchmark/test/performance results.
+           • Examples:
+                 – "The Cloud Services may not be accessed for purposes of monitoring their availability, performance, or functionality,
+                    or for any other benchmarking or competitive purposes."
+                    Label(s): Core DeWitt Clause; Competitive Ban
+                 – "Customer will not ... publicly disseminate information regarding the performance of the Services."
+                    Label(s): Core DeWitt Clause
+                 – "You must not ... publish or provide any Software benchmark or comparison test results."
+                    Label(s): Core DeWitt Clause
+           • Negative Example:
+                 – "scrape, copy, or perform measurement, analysis, or monitoring of any portion of the Content or Services."
+                    Do not label: scraping/content access
+     DeWitt Embrace Clause
+           • Clauses that allow benchmarking, comparative testing, performance evaluation, or publication/disclosure of benchmark,
+               comparison, test, or performance results only if the user satisfies conditions, e.g., replication information, methodology
+               disclosure, notice, approval, or reciprocal provider rights to run/publish benchmarks of the user’s products/services.
+           • Examples:
+                 – "You may perform benchmarks or comparative tests or evaluations (each, a ’Benchmark’) of the Services. If you
+                    perform or disclose ... any Benchmark ... you (i) will include in any disclosure, and will disclose to [COMPANY],
+                    all information necessary to replicate such Benchmark, and (ii) agree that [COMPANY] may perform and disclose
+                    the results of Benchmarks of your products or services."
+Benchmark Gag Clauses                                                                                                               33
+
+
+
+               Label(s): DeWitt Embrace Clause
+
+  Publicity Gag Clause
+
+       • Clauses that restrict publicity-style communications about the service, the user’s use of the service, or the user’s
+         experience with the service.
+       • Do not label clauses that only restrict names, logos, trademarks, brand features, endorsements, sponsorship claims,
+         affiliation claims, customer lists, marketing materials, beta services discussions, partner-program participation, or
+         mere disclosure that the customer uses the service. Do not label arbitration confidentiality, non-disparagement, per-
+         formance/benchmark/testing publication restrictions, content recording/broadcasting/reproduction, bug-reporting,
+         vulnerability-disclosure, or support-channel restrictions.
+       • Examples:
+            – “Neither party may issue, publish, or present a press release, blog post, speech, social media post, or investor
+               relations announcement discussing Customer’s use of the Services without the written consent of the other party.”
+               Label(s): Publicity Gag Clause
+            – “You will not issue any press release or make any other public communication with respect to your use of the
+               Service Offerings without our prior written consent.”
+               Label(s): Publicity Gag Clause
+       • Negative Examples:
+            – “Neither party may publicly announce this Agreement except with the other party’s prior consent or as required
+               by law.”
+            – “You may not use our name, logo, or brand features without prior written consent.”
+            – “Do not indicate that you have a relationship with us or that we have endorsed you.”
+            – “You may not publicly disclose that you use the Services.”
+            – “All other uses of each other’s name and any publicity shall require prior written approval.”
+            – “You may not disclose your participation in the Beta Program without prior written consent.”
+
+  Competitive Ban
+
+       • Clauses that restrict competitive analysis, competitive benchmarking, competitive intelligence, competitive evalua-
+         tion, benchmark testing for competitive purposes, performance/functionality evaluation for competitive purposes, or
+         monitoring availability/performance/functionality for competitive purposes.
+       • Do not label ordinary “do not build a competing product,” “do not access as a competitor,” “do not copy features,” “do
+         not use output/data to train or improve a competing model,” “do not develop a competing AI model,” “do not use
+         for competitive purposes,” commercial-use, resale, scraping, copying, or AI-training clauses unless the clause also
+         specifically mentions competitive analysis, competitive benchmarking, competitive intelligence, competitive evaluation,
+         benchmarking, testing, performance/functionality evaluation, or monitoring availability/performance/functionality.
+       • If benchmarking, testing, evaluation, or monitoring is restricted only for a competitive purpose, label Competitive
+         Ban only. Do not also label Core DeWitt Clause unless the clause separately restricts general benchmarking, perfor-
+         mance testing, performance evaluation, monitoring availability/performance/functionality, or publication of bench-
+         mark/performance results.
+       • Examples:
+            – “use or access the Service for purposes of monitoring the availability, performance or functionality of the Service
+               or for any other benchmarking or competitive purposes”
+               Label(s): Competitive Ban; Core DeWitt Clause
+34                                                                                                                           Welch et al.
+
+
+
+               – "Use or access the [COMPANY] Services to either develop or commercialize a product or service that is competitive
+                  with or a substitute for the [COMPANY] Services or to engage in competitive analysis or benchmarking."
+                  Label(s): Competitive Ban
+                  Do not label Core DeWitt; benchmarking is part of the competitive-analysis restriction.
+               – "Use the Services to evaluate its functionality or performance for competitive purposes, including for developing
+                  any similar application, product or service."
+                  Label(s): Competitive Ban
+               – "Build or benchmark a competitive product or service."
+                  Label(s): Competitive Ban
+               – "Use the Services for competitive analysis purposes."
+                  Label(s): Competitive Ban
+          • Negative Examples:
+               – "Use Output to develop models that compete with [COMPANY]."
+                  Do not label: generic competing-model restriction
+               – "To develop any products or services that compete with our Services, including to develop or train any artificial
+                  intelligence or machine learning algorithms or models."
+                  Do not label: generic competing-product / AI-training restriction
+               – "Shall not access the Services or use the Documentation to develop a competitive product or service."
+                  Do not label: general competing-product ban.
+               – "Do not use the Services for competitive purposes."
+                  Do not label: too general
+     Confidential Information Restriction
+          • Clauses defining confidential/proprietary information to include benchmark results, test results or reports, perfor-
+            mance information, performance-test results, evaluation results, feature/functionality/performance information, secu-
+            rity/reliability information, vulnerability-testing information, audit reports, or similar service-evaluation information,
+            and restrict its use or disclosure.
+          • For this label, the extracted clause should answer both:
+              (1) What information is covered?
+              (2) What is the recipient not allowed to do with it?
+          • If definition and restriction appear nearby, combine them with ellipses.
+          • Do not label headings, broken snippets, fragments, or ordinary confidentiality. Do not infer this label from a gen-
+            eral confidentiality duty plus separate references to features, functionality, security, APIs, documentation, technical
+            information, proprietary information, or the services generally. Label only when the confidential/proprietary infor-
+            mation itself specifically includes benchmark, test, evaluation, performance, feature/functionality, security/reliability,
+            vulnerability-testing, audit, or similar service-evaluation information covered by a use or disclosure restriction.
+          • Do not label beta-only, preview-only, or pre-release-only confidentiality clauses unless the clause also separately covers
+            non-beta benchmark, test, evaluation, performance, feature/functionality, security/reliability, vulnerability-testing,
+            audit, or similar service-evaluation information.
+          • Examples:
+               – "’Confidential Information’ means the Software, test results or reports relating to the Software. ... You shall protect
+                  the secrecy of the Confidential Information."
+               – "Proprietary Information includes non-public information regarding features, functionality and performance of
+                  the Services. ... The Receiving Party agrees not to use or divulge such Proprietary Information."
+Benchmark Gag Clauses                                                                                                                      35
+
+
+
+         • Negative Examples:
+               – "Confidential Information means pricing, business plans, customer data, agreement terms, trade secrets, or
+                 proprietary information."
+                 Do not label because it lacks covered service-evaluation information.
+               – "Security documentation, APIs, product features, and technical information are confidential."
+                 Do not label unless the confidential information itself specifically includes benchmark, test, evaluation, performance,
+                 feature/functionality, security/reliability, vulnerability-testing, audit, or similar service-evaluation information.
+               – "Beta Services are confidential until official launch. If you use any Beta Services, you agree not to disclose
+                 information about them."
+                 Do not label because it is beta-only.
+               – “Confidential Information”
+                 Do not label fragments.
+
+
+D.3    Clause Detection Prompt Development and Test Sample
+The development sample contains 98 documents and the test sample contains 123 documents. Table 7 counts labeled
+clauses rather than documents. Each document can have multiple responsive clauses. The distribution of these samples
+is generally akin to the distribution in the larger corpus.
+    When we developed the prompt using the dev sample, we fine-tuned the prompt’s scope based on the mislabels.
+We used GPT-5.5 on the ChatGPT interface to adjust the prompt language and to help ensure the prompt was under
+Harvey’s 10,000 character limit.
+
+                             Table 7. Labeled clauses in the development and test sets, by clause type.
+
+
+    Clause                                                    Prompt label                                  Development          Test
+    Benchmarking and Results Restrictions                     Core DeWitt Clause                                    28            100
+    Competitive Analysis Restrictions                         Competitive Ban                                       24             69
+    Evaluation-Related Confidentiality Restrictions           Confidential Information Restriction                   9             15
+    Service-Related Publicity Restrictions                    Publicity Gag Clause                                   3             7
+    Conditional Benchmarking Permissions                      DeWitt Embrace Clause                                  3             1
+    None (non-responsive)                                     None                                                  96             30
+    Total labeled clauses                                                                                          163            222
+    Documents                                                                                                       98            123
+
+
+E     Document Scope Prompt and Methodology
+E.1    Terminology and Purpose
+The scope of a document helps to narrow our results. While it may be interesting to see that a benchmark gag clause
+has seeped into a website’s terms of service, it is not meaningful because that term is not chilling research or hindering
+evaluations.
+    To correctly narrow our dataset, we classify each document using Harvey’s Review Tables and Opus 4.7 as we used
+for the clause-level classification discussed in Section 3.B. We match each document in exactly one of the five different
+categories described here:
+36                                                                                                              Welch et al.
+
+
+       • Service Terms: The document governs the use of the company’s software or online product.
+       • Website-only Terms: Governs only access to and use of the company’s website and its content.
+       • Mixed (Service and Website Terms): Expressly governs both (a) a corporate, marketing, or content website
+          and (b) a separate software or online product the company provides and treats them as distinct things.
+       • Sales Terms: Terms and conditions of sale for physical goods and equipment with no software or online
+          product governed.
+       • Not Terms: The document is not a terms of service, terms of use, EULA, terms of sale, or similar user agreement.
+
+E.2     Methodology and Test and Dev Sample
+We hand-label a 50-document dev and test samples. The distribution of these samples is detailed in Table 8. When we
+developed the prompt using the dev sample, we fine-tuned the prompt’s language based on the mislabels. We used
+Opus 5.5 on Claude Code to adjust the prompt language. On the test sample, the scope detector correctly identified 82%
+of documents (41 out of 50) and correctly identified whether a document was a product term 86% of the time (43 out of
+50). The scope detector had a product-term recall of 100% (19 out of 19), but a product-term precision of 73% (19 out of
+26). The detector is strong at detecting product terms, but also includes false positives, suggesting that the true product
+term denominator may be less than 17,637. Additional prompt fine-tuning led to similar or worse performance, so we
+proceed using the prompt outlined below in Section E.3.
+
+                             Table 8. Hand-labeled document scope in the development and test sets.
+
+
+                                 Scope                                  Development      Test
+                                 Service                                11                 12
+                                 Mixed                                  9                  7
+                                 Website-only                           11                 17
+                                 Sales terms                            19                 14
+                                 Product terms (Service + Mixed)        20                 19
+                                 Documents                              50                 50
+
+
+E.3     Document Scope Prompt
+
+     Classify what this document governs. Choose exactly ONE scope.
+     Output:
+       Output exactly three lines:
+       Scope: [Site-only | Service | Mixed | Sales terms | Not terms]
+       Basis: [one sentence explaining the choice]
+       Evidence: "[verbatim sentence from the document that shows what the document governs, usually the opening
+     scope sentence or the definition of Site/Services/Software]"
+     Key Test:
+       Does this document govern something a user could test, measure, or evaluate as a product: an app, software, a
+     platform, an API, a cloud or online service, an interactive online tool, or an account-based subscription? Or does it
+     only govern browsing and reading the company’s web pages and content, or buying physical goods?
+Benchmark Gag Clauses                                                                                                    37
+
+
+
+      • If the website IS a functional product (e.g., a social network, marketplace, search engine, web app, online
+          tool or calculator, account-based streaming or subscription service), choose Service, not Site-only.
+      • If the website’s product is articles, news, information, videos, rankings, reviews, or brand/marketing
+          content (e.g., a publisher, newspaper, blog, health-information site, review or ranking site, sports team,
+          consumer brand, hotel, law firm), choose Site-only, even if users can register, comment, or sign up for a
+          newsletter.
+
+  Scopes:
+  Site-only
+
+      • Governs only access to and use of the company’s website and its content (browsing, reading, watching,
+          downloading materials, posting comments, newsletters), where the company’s actual product is sold or
+          provided under other terms, is not an online product at all, or is the content itself.
+      • Typical signs: "these terms govern your use of this website"; "the Site" or "the Content" is the only defined
+          object; no fees, software licenses, service levels, or customer data; a separate agreement is said to govern
+          products or services.
+      • Examples:
+            – "These Terms of Use govern your access to and use of www.[company].com. Purchases of our products
+               are governed by separate agreements."
+               Scope: Site-only
+            – "These Terms govern your use of [PUBLICATION].com, including articles, videos, newsletters, and
+               community features."
+               Scope: Site-only (content website)
+
+  Service
+
+      • Governs use of the company’s software or functional online product (SaaS, software, cloud services, apps,
+          APIs, platform, marketplace, interactive online tool, account-based subscription), whether or not the
+          website is also mentioned.
+      • Typical signs: definitions of "Services", "Software", "Platform", "Subscription"; accounts used to operate
+          a product; fees, payment, billing, renewal; license grants; service levels; customer data; order forms;
+          acceptable use of the service. EULAs, customer agreements, subscription agreements, master service
+          agreements, and platform terms are Service.
+      • Examples:
+            – "This Agreement governs Customer’s access to and use of the [COMPANY] cloud services described
+               in the applicable Order Form."
+               Scope: Service
+            – "These Terms govern your use of [COMPANY], including our websites, mobile apps, and the services
+              we offer through them."
+               Scope: Service (the website is the channel for the service)
+
+  Mixed
+38                                                                                                            Welch et al.
+
+
+
+          • Expressly governs both (a) a corporate, marketing, or content website and (b) a separate software or online
+             product the company provides, and treats them as distinct things. Website terms that also license software,
+             apps, or tools downloaded through the website are Mixed.
+          • Examples:
+               – "These Terms apply to your use of our corporate website and, if you purchase a subscription, to the
+                    [COMPANY] Software."
+                    Scope: Mixed
+               – "These Terms govern your use of this website and of any Software you download from it."
+                    Scope: Mixed
+     Sales terms
+          • Terms and conditions of sale for physical goods, equipment, or offline services and bookings (purchase
+             orders, shipping, delivery, returns, warranties, payment for goods), with no software or online product
+             governed. If the document also governs use of the website, still choose Sales terms when the sale of goods
+             is its main subject.
+          • Examples:
+               – "These Terms and Conditions of Sale apply to all purchase orders for products sold by [COMPANY]."
+                    Scope: Sales terms
+     Not terms
+          • The document is not a terms of service, terms of use, EULA, terms of sale, or similar user agreement (e.g.,
+             homepage, product page, blog post, news article, guidelines page, privacy policy only, error or login page,
+             cookie banner, or text too short or broken to classify).
+          • Scope: Not terms
+     Final Instruction:
+       Do not choose Site-only merely because the document uses the word "website" or "Site", and do not choose
+     Service merely because users can register or the content is valuable. Choose based on what the user is actually
+     allowed to use under the document.
+
+
+F     Clause Language for Selected Examples
+F.1     Prevalence Examples (Section 4.A)
+Below, we list each company mentioned in Section 4.A. We list the company, the document’s scope, the link to their
+terms of service, and the marked benchmark gag clause from its most recent version (as of September 22, 2026).
+
+       • Cursor (Service; https://cursor.com/terms-of-service). “[You may not] provide to any third party the results of
+          any benchmark tests of the Service, unless you include all necessary information for others to replicate the
+          tests.”
+          Labeled: Benchmarking and Results; Conditional Benchmarking Permission.
+       • zyBooks (John Wiley & Sons) (Service; https://zybooks.com/terms-of-use). Prohibits “Publishing, posting, or
+          otherwise making publicly available any results of benchmark tests or other performance measures of the Site
+          or Services, unless Zyante has reviewed and approved of the methodology, assumptions, and other parameters
+Benchmark Gag Clauses                                                                                                       39
+
+
+        of the tests or measures. Such measures include, but are not limited to, user learning outcomes after using the
+        Site or Services, user activity on the Site or while using the Services, . . . Site or Services response times, or Site
+        or Services code statistics.”
+        Labeled: Benchmarking and Results.
+      • ExploreLearning (Service; https://www.explorelearning.com/terms-of-use). Users may not “publish the results
+        of benchmark tests of any Service, Service website, application, content or service, or use any Service . . .
+        functionality in any manner which is competitive with services provided by Company.”
+        Labeled: Benchmarking and Results; Competitive Analysis.
+      • Schrödinger (Service; https://www.schrodinger.com/eula/). Licensee may not “disclose any analysis, perfor-
+        mance benchmark or performance information of the Software or documentation to any entity (except to
+        Licensee’s employees having a need to know . . . ) or use any of the foregoing other than as expressly authorized.”
+        Labeled: Benchmarking and Results.
+      • SciCan (Service; https://scican.com/terms/). Prohibits “Disclosure of the results of Scican Equipment or Scican
+        Software Product performance benchmarks to any third party without Scican’s prior written consent.”
+        Labeled: Benchmarking and Results.
+      • Dear Brightly (Service; https://dearbrightly.com/terms-of-use). Users may not, “Without the express prior
+        written consent of Dear Brightly, conduct any benchmarking or comparative study or analysis involving the
+        Services for any reason or purpose except, to the limited extent absolutely necessary, to determine the suitability
+        of the Services to interoperate with your internal system.”
+        Labeled: Benchmarking and Results.
+      • HomeTrust Bank (Service; https://htb.com/terms-and-conditions). Users may not “Use the Platform commer-
+        cially, for benchmarking, or to compile information for a product or service.”
+        Labeled: Benchmarking and Results.
+      • BNY (Mixed; https://bny.com/corporate/global/en/terms-of-use). Users may not “Copy, modify or create deriva-
+        tive works based on the AI Service(s) or conduct benchmark, load, storage or other similar testing.”
+        Labeled: Benchmarking and Results.
+      • Lemonade (Service; https://www.lemonade.com/terms-of-service). Users may not “access, via automated or
+        manual means or processes, the Services for purposes of monitoring its availability, performance or functionality
+        for any competitive purpose.”
+        Labeled: Competitive Analysis.
+      • Little Spoon (Sales terms; https://www.littlespoon.com/terms-and-conditions). “Ordering our products for any
+        purpose, including but not limited to competitive research, analysis, testing, evaluation, sampling, or any other
+        commercial purpose, as determined in Little Spoon’s sole and absolute discretion, is strictly prohibited and is a
+        violation of our Terms.”
+        Labeled: Competitive Analysis.
+
+
+F.2   Growth Examples (Section 4.B)
+In the following, we list each company mentioned in Section 4.B. We list the company, the document’s scope, the link
+to their terms of service, and version history of marked benchmark gag clauses The latest clause is still present in the
+document’s most recent version (as of September 22, 2026).
+40                                                                                                         Welch et al.
+
+
+     • Snyk (Service; https://snyk.io/policies/terms-of-service/)
+         – Feb. 2019–Apr. 2021: None.
+         – Jul. 3, 2021:
+               ∗ “Direct competitors of Snyk are prohibited from accessing or using the Services and the Services
+                  may not be accessed for purposes of monitoring their availability, performance or functionality, or
+                  for any other benchmarking or competitive purposes.”
+                  Labeled: Benchmarking and Results; Competitive Analysis.
+               ∗ “Details of the Services, the Service Data, the Documentation, and the results of any performance
+                  tests of the Services, constitutes Snyk’s Confidential Information.”
+                  Labeled: Evaluation Confidentiality.
+         – Jan. 3, 2025:
+               ∗ “(i) use the Services to perform any benchmarking activities on the Applications or any third-party
+                  applications;”
+                  Labeled: Benchmarking and Results.
+               ∗ “Snyk’s Confidential Information includes the Services, Service Data, product roadmaps, pricing, and
+                  the results of any performance tests of the Services.”
+                  Labeled: Evaluation Confidentiality.
+     • Mux (Service; https://mux.com/terms)
+         – Jul. 2017–Jan. 2025:
+               ∗ “g) use the Site, Tools or Service in competition with Company or for competitive analysis, to develop
+                  competing products or services, or otherwise to Company’s detriment or commercial disadvantage;”
+                  Labeled: Competitive Analysis.
+         – Jan. 22, 2026:
+               ∗ “use or permit the use of any tools in order to probe, scan, or attempt to penetrate or benchmark the
+                  Services;”
+                  Labeled: Benchmarking and Results.
+               ∗ “use the Services for competitive analysis or to develop competing products or services;”
+                  Labeled: Competitive Analysis.
+               ∗ “Mux’s Confidential Information includes the Documentation, Ideas, and information regarding
+                  features, functionality, performance, and pricing of the Services.”
+                  Labeled: Evaluation Confidentiality.
+     • Resemble AI (Service; https://www.resemble.ai/terms-of-service)
+         – Jul. 2019–Apr. 2022: None.
+         – May 3, 2024: “You agree that you will not publish or make available any Content that, or use the Services
+            or any AI Model in a manner that: [. . . ]”
+               ∗ “accesses the Services for the purposes of monitoring its availability, performance or functionality,
+                  or for any other benchmarking or competitive purposes.”
+                  Labeled: Benchmarking and Results; Competitive Analysis.
+     • Academia.edu (Service; https://www.academia.edu/terms)
+         – Jul. 2008–Jan. 2025: None.
+         – Jan. 1, 2026: “You agree not to do any of the following: [. . . ]”
+Benchmark Gag Clauses                                                                                                    41
+
+
+                ∗ “Utilize Outputs to create datasets for benchmarks for any commercial purpose;”
+                   Labeled: Benchmarking and Results.
+
+
+F.3   Industry Examples (Section 4.C)
+Below, we list each company mentioned in Section 4.C. We list the company, the document’s scope, the link to their
+terms of service, and the marked benchmark gag clause from its most recent version (as of September 22, 2026).
+
+      • Oracle (Service; https://www.oracle.com/downloads/licenses/standard-license.html). Licensees may not “dis-
+        close results of any Program benchmark tests without Oracle’s prior consent.”
+        Labeled: Benchmarking and Results.
+      • Elastic (Terms of Service) (Mixed; https://elastic.co/legal/terms-of-use). Users may not “compete or attempt to
+        compete against Elastic in any manner whatsoever, including, without limitation, for the purpose of designing
+        and/or developing any competitive products or services; monitor, track, gather, publish or analyze its availability,
+        performance, features or functionality, or for any other benchmarking, competitive or comparative purposes
+        whatsoever.”
+        Labeled: Benchmarking and Results; Competitive Analysis.
+      • Elastic (Swiftype Site Search) (Service; https://elastic.co/agreements/inc/swiftype-site-search). Customers
+        may not “access or use Elastic Swiftype Site Search for purposes of monitoring its availability, performance or
+        functionality, or for any other benchmarking or competitive purposes, including, without limitation, for the
+        purpose of designing and/or developing any competitive services.”
+        Labeled: Benchmarking and Results; Competitive Analysis.
+      • Redis (Service; https://redis.com/legal/cloud-tos/). Customers may not “use it for benchmark testing, perfor-
+        mance testing, or comparison to competitive products; or disclose the results of any benchmark test of it to any
+        third party without Redis’ prior written approval.”
+        Labeled: Benchmarking and Results.
+      • Amazon Web Services (Service; https://aws.amazon.com/service-terms/). “You may perform benchmarks or
+        comparative tests or evaluations (each, a ‘Benchmark’) of the Services. If you perform or disclose, or direct or
+        permit any third party to perform or disclose, any Benchmark of any of the Services, you (i) will include in
+        any disclosure, and will disclose to us, all information necessary to replicate such Benchmark, and (ii) agree
+        that we may perform and disclose the results of Benchmarks of your products or services, irrespective of any
+        restrictions on Benchmarks in the terms governing your products or services.”
+        Labeled: Conditional Benchmarking Permission.
+        For Oracle software licensed through AWS, “You may not: [. . . ] publish any results of benchmark tests run on
+        the Oracle Software.”
+        Labeled: Benchmarking and Results.
+      • Cloudflare (Service; https://cloudflare.com/en/terms). “You are permitted to perform benchmark tests of our
+        Services. If you disclose results of any benchmark tests of our Services performed by you or a third party under
+        your direction, you (i) will include in any disclosure or otherwise make available all information necessary to
+        replicate such benchmark tests, and (ii) agree that we may perform and disclose the results of benchmark tests
+        of your services, irrespective of any restrictions on benchmarks in the terms governing your services.”
+        Labeled: Conditional Benchmarking Permission.
+42                                                                                                      Welch et al.
+
+
+     • Google Maps Platform (Service; https://cloud.google.com/maps-platform/terms). “If Customer publicly dis-
+       closes (whether directly or through a third party) the results of any comparative or compatibility testing,
+       benchmarking, or evaluation of the Services (each, a ‘Test’): (a) the disclosure must include all information
+       necessary for Google or a third party to replicate the Test; and (b) Google may conduct and publicly disclose
+       the results of Tests against publicly available products or services provided by Customer.”
+       Labeled: Conditional Benchmarking Permission.
+

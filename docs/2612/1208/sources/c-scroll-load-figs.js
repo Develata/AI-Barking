@@ -1,0 +1,1 @@
+(async()=>{const sleep=ms=>new Promise(r=>setTimeout(r,ms));for(let y=0;y<document.documentElement.scrollHeight;y+=700){window.scrollTo(0,y);await sleep(120);}window.scrollTo(0,0);return document.querySelectorAll('figure').length})()
