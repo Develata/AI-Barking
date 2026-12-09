@@ -47,7 +47,7 @@ const PROBE: &str = r#"(() => {
     if (v !== undefined) return v;
     const st = cs(el);
     if (el === root || el === document.documentElement) {
-      v = parseFloat(st.opacity) === 0;
+      v = parseFloat(st.opacity) === 0 || clippedAway(el.parentElement);
       hiddenMemo.set(el, v);
       return v;
     }
@@ -60,8 +60,34 @@ const PROBE: &str = r#"(() => {
     hiddenMemo.set(el, v);
     return v;
   };
+  // The box an element's content is clipped to by its ancestors' overflow
+  // (per axis), as [l, t, r, b]. A fixed element escapes its ancestors'
+  // clips. Approximate: an absolutely positioned descendant may escape a
+  // clip this still applies; that only drops words, never adds hidden ones.
+  const INF = [-Infinity, -Infinity, Infinity, Infinity];
+  const clipMemo = new Map();
+  const clipBox = el => {
+    if (!el || el === root || el === document.documentElement) return INF;
+    let c = clipMemo.get(el);
+    if (c) return c;
+    const st = cs(el);
+    c = st.position === 'fixed' ? INF : clipBox(el.parentElement);
+    const cx = st.overflowX !== 'visible', cy = st.overflowY !== 'visible';
+    if (cx || cy) {
+      const r = el.getBoundingClientRect();
+      c = [cx ? Math.max(c[0], r.left) : c[0], cy ? Math.max(c[1], r.top) : c[1],
+           cx ? Math.min(c[2], r.right) : c[2], cy ? Math.min(c[3], r.bottom) : c[3]];
+    }
+    clipMemo.set(el, c);
+    return c;
+  };
+  const inClip = (r, c) => r.left >= c[0] - 1 && r.top >= c[1] - 1 && r.right <= c[2] + 1 && r.bottom <= c[3] + 1;
   const range = document.createRange();
   const visible = r => r.width > 0 && r.height > 0;
+  // Whether whitespace separates a word from the one before it in the
+  // source text (field 6): search text is rebuilt from words, and a gap in
+  // pixels says nothing about a space.
+  let prevWs = true;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const p = n.parentElement;
@@ -69,22 +95,24 @@ const PROBE: &str = r#"(() => {
     const st = cs(p);
     if (st.visibility !== 'visible' || parseFloat(st.opacity) === 0 || clippedAway(p)) continue;
     const t = n.data;
-    if (!/\S/.test(t)) continue;
+    if (!/\S/.test(t)) { prevWs = true; continue; }
+    const clip = clipBox(p);
     const own = ownerOf(p);
     let oi = ownerIdx.get(own);
     if (oi === undefined) { oi = owners.length; ownerIdx.set(own, oi); owners.push(own); }
     TOK.lastIndex = 0;
     for (let m; (m = TOK.exec(t)); ) {
+      const gap = m.index > 0 ? /\s/.test(t[m.index - 1]) : prevWs;
       range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length);
-      const rs = Array.from(range.getClientRects()).filter(visible);
+      const rs = Array.from(range.getClientRects()).filter(r => visible(r) && inClip(r, clip));
       if (rs.length === 0) continue;
-      if (rs.length === 1) { const r = rs[0]; words.push([m[0], r.left, r.top, r.right, r.bottom, oi]); continue; }
+      if (rs.length === 1) { const r = rs[0]; words.push([m[0], r.left, r.top, r.right, r.bottom, oi, gap ? 1 : 0]); continue; }
       // A token the line wraps (or a ligature split): one word per piece.
       let cur = null;
       for (let i = 0; i < m[0].length; ) {
         const len = m[0].codePointAt(i) > 0xFFFF ? 2 : 1;
         range.setStart(n, m.index + i); range.setEnd(n, m.index + i + len);
-        const r = Array.from(range.getClientRects()).find(visible);
+        const r = Array.from(range.getClientRects()).find(r => visible(r) && inClip(r, clip));
         const ch = m[0].slice(i, i + len);
         i += len;
         if (!r) continue;
@@ -93,11 +121,12 @@ const PROBE: &str = r#"(() => {
           cur[2] = Math.min(cur[2], r.top); cur[4] = Math.max(cur[4], r.bottom);
         } else {
           if (cur) words.push(cur);
-          cur = [ch, r.left, r.top, r.right, r.bottom, oi];
+          cur = [ch, r.left, r.top, r.right, r.bottom, oi, cur ? 0 : (gap ? 1 : 0)];
         }
       }
       if (cur) words.push(cur);
     }
+    prevWs = /\s$/.test(t);
     if (words.length > 400000) throw new Error('页面文字过多（超过 40 万个词）');
   }
   const atomOf = el => {
@@ -121,6 +150,12 @@ const PROBE: &str = r#"(() => {
   }
   // The root itself is a block only for text it owns directly.
   const list = Array.from(cand).filter(e => e !== document.documentElement && (e !== root || ownerIdx.has(root)));
+  // Owners inside each table / figure / pre, in one pass.
+  const byAtom = new Map();
+  owners.forEach((o, i) => {
+    const a = atomOf(o);
+    if (a !== o) { let l = byAtom.get(a); if (!l) byAtom.set(a, l = []); l.push(i); }
+  });
   list.sort((a, b) => a === b ? 0 : (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   const blocks = [];
   for (const e of list) {
@@ -132,11 +167,10 @@ const PROBE: &str = r#"(() => {
     if (!visible(r) || r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) continue;
     // Its words: its own, or for a table / figure / pre everything inside.
     // The label is only a fallback for blocks without words (images).
-    const atom = ATOM.has(e.tagName.toUpperCase());
-    const mine = [];
-    owners.forEach((o, i) => { if (o === e || (atom && e.contains(o))) mine.push(i); });
+    const mine = ATOM.has(e.tagName.toUpperCase()) ? (byAtom.get(e) || []).slice() : [];
+    if (oi !== undefined) mine.push(oi);
     const label = (e.getAttribute('alt') || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-    blocks.push([e.tagName.toLowerCase(), r.left, r.top, r.right, r.bottom, label.slice(0, 120), mine]);
+    blocks.push([e.tagName.toLowerCase(), r.left, r.top, r.right, r.bottom, label, mine]);
   }
   // Fixed and sticky elements float over whatever lies under them; a crop
   // that overlaps one is reported.
@@ -337,15 +371,21 @@ fn convert(
     // Words cut by the screenshot's edge are left out: their glyphs are not
     // all in the image.
     let mut raw: Vec<(String, [u32; 4], u32)> = Vec::new();
+    let mut gap: Vec<bool> = Vec::new();
     for w in probe["words"].as_array().ok_or("探针没有给出文字")? {
         let (Some(text), Some(r), Some(owner)) = (w[0].as_str(), rect_of(w), w[5].as_u64()) else {
             return Err("探针的文字记录格式不对".into());
         };
         if let Some((b, false)) = to_px(r, scale, size) {
             raw.push((text.to_string(), b, owner as u32));
+            gap.push(w[6].as_u64() != Some(0));
         }
     }
     let words = assign_lines(raw);
+    let mut by_owner: std::collections::HashMap<u32, Vec<usize>> = std::collections::HashMap::new();
+    for (k, w) in words.iter().enumerate() {
+        by_owner.entry(w.line.0).or_default().push(k);
+    }
     let mut blocks = Vec::new();
     for (i, b) in probe["blocks"]
         .as_array()
@@ -360,25 +400,22 @@ fn convert(
         };
         if let Some(([x0, y0, x1, y1], clipped)) = to_px(r, scale, size) {
             // Searchable text: the block's own words that are in the image,
-            // in full (`blocks --find` must find what the crop will show).
-            let mine: std::collections::HashSet<u32> = mine
+            // in full and in document order (`blocks --find` must find what
+            // the crop will show), with a space where the source had one.
+            let mut idx: Vec<usize> = mine
                 .iter()
                 .filter_map(|v| v.as_u64())
-                .map(|v| v as u32)
+                .filter_map(|o| by_owner.get(&(o as u32)))
+                .flatten()
+                .copied()
                 .collect();
-            let own: Vec<Word> = words
-                .iter()
-                .filter(|w| mine.contains(&w.line.0))
-                .cloned()
-                .collect();
+            idx.sort_unstable();
             let mut text = String::new();
-            for (_, _, t) in lines(&own) {
-                let wide_seam = text.chars().last().is_some_and(crate::textlayer::wide)
-                    && t.chars().next().is_some_and(crate::textlayer::wide);
-                if !text.is_empty() && !wide_seam {
+            for &k in &idx {
+                if !text.is_empty() && gap[k] {
                     text.push(' ');
                 }
-                text.push_str(&t);
+                text.push_str(&words[k].text);
             }
             let text = if text.is_empty() {
                 label.to_string()

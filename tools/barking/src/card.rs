@@ -1272,6 +1272,8 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
         if !only.is_empty() && !only.contains(&out.as_str()) {
             continue;
         }
+        // The layer hash the fingerprint names, checked again after render.
+        let mut planned: Option<String> = None;
         let ocr: Option<String> = match job {
             // A page whose notes are all gloss-only never runs OCR.
             Job::Annot(a)
@@ -1296,11 +1298,12 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
                 match layer {
                     // A quote the layer lacks (an image-only part of the
                     // crop) falls back to OCR, so its identity counts too;
-                    // without Tesseract the layer alone decides.
-                    LayerId::Use(h) => Some(match ocr {
-                        Some(o) => format!("text-layer {h}; {o}"),
-                        None => format!("text-layer {h}"),
-                    }),
+                    // unknown, the card is not cached, as for OCR alone.
+                    LayerId::Use(h) => {
+                        let id = ocr.map(|o| format!("text-layer {h}; {o}"));
+                        planned = Some(h);
+                        id
+                    }
                     // Rendering reports it; never cached meanwhile.
                     LayerId::Broken => None,
                     LayerId::Ocr => ocr,
@@ -1325,7 +1328,7 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
             }
             skipped.push(out);
         } else {
-            todo.push((out, job, fp));
+            todo.push((out, job, fp, planned));
         }
     }
     let whole = only.is_empty();
@@ -1354,16 +1357,13 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
     fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let mut failed = Vec::new();
     let mut rendered = 0;
-    for (out, job, fp) in todo {
-        let planned = match job {
-            Job::Annot(a) => layer_in_use(&spec, a, &images),
-            _ => None,
-        };
+    for (out, job, fp, planned) in todo {
         let result = render_one(&mut cache, cache_file.as_deref(), &out, fp, || {
             let (html, size) = job_html(&spec, job, &images, &work, avatar.as_deref())?;
             render(&chrome, &work, &html, size, &images.join(&out))?;
-            // The fingerprint names the layer seen when planning; one that
-            // changed meanwhile must not be cached under it.
+            // The fingerprint names the layer seen when planning; if the
+            // layer the render could have used is another one now, the
+            // result must not be cached under it.
             if let Job::Annot(a) = job
                 && layer_in_use(&spec, a, &images) != planned
             {
@@ -2134,8 +2134,12 @@ fn annot_html(spec: &Spec, a: &Annot, images: &Path, work: &Path) -> Result<Stri
                 let in_layer = layer.as_deref().map(|l| locate(l, q));
                 let found = match in_layer {
                     Some(Ok(f)) => Ok((f, true)),
-                    // Not in the layer: OCR may still find it in a bitmap
-                    // part; if OCR cannot, the layer's reason is the one shown.
+                    // Not in the layer at all: OCR may still find it in a
+                    // bitmap part; if OCR cannot, the layer's reason is shown.
+                    // Any other refusal (two matches, a cut word, text not
+                    // contiguous) stands: OCR misreading one copy must not
+                    // turn an ambiguous quote into a unique one.
+                    Some(Err(le)) if !not_found(&le) => Err(said(le)),
                     Some(Err(le)) => match ocr_words(&raw, w, &a.lang, work, &mut ocr) {
                         Ok(ws) => locate(ws, q).map(|f| (f, false)).map_err(|_| said(le)),
                         Err(_) => Err(said(le)),
@@ -2732,6 +2736,15 @@ struct Located {
 /// OCR words only (a box is never wider than the quote); lines follow the
 /// quote's order; every matched word has confidence ≥ `MIN_CONF` and lies in
 /// one Tesseract block.
+/// Prefix of `locate`'s errors for a quote with no full match at all.
+const NOT_FOUND: &str = "OCR 结果里找不到原句";
+
+/// Whether `locate` failed because the quote is not there at all (as opposed
+/// to being there more than once, or cut, or not contiguous).
+fn not_found(e: &str) -> bool {
+    e.starts_with(NOT_FOUND)
+}
+
 fn locate(words: &[Word], quote: &str) -> Result<Located, String> {
     let runs = tokens(quote);
     if runs.is_empty() {
@@ -2782,7 +2795,7 @@ fn locate(words: &[Word], quote: &str) -> Result<Located, String> {
             }
             let Some((k, at)) = best else {
                 return Err(format!(
-                    "OCR 结果里找不到原句：第一个词「{}」就对不上。核对原文，或改用 rects",
+                    "{NOT_FOUND}：第一个词「{}」就对不上。核对原文，或改用 rects",
                     runs[0]
                 ));
             };
@@ -2791,7 +2804,7 @@ fn locate(words: &[Word], quote: &str) -> Result<Located, String> {
                 .get(at)
                 .map_or("（文末）", |g| words[g.word].text.as_str());
             return Err(format!(
-                "OCR 结果里找不到原句：最多连续匹配 {done}/{} 个词，之后 OCR 读到的是「{seen}」，原句是「{}」。核对原文，或改用 rects",
+                "{NOT_FOUND}：最多连续匹配 {done}/{} 个词，之后 OCR 读到的是「{seen}」，原句是「{}」。核对原文，或改用 rects",
                 runs.len(),
                 runs[done]
             ));
@@ -3588,6 +3601,17 @@ mod tests {
         }
         let w = line_words(&[("ﬁnd", 90), ("a.", 96), ("problem", 96)]);
         assert_eq!(locate(&w, "find a problem").unwrap().words, [0, 1, 2]);
+    }
+
+    /// Codex review round 2, N2: only "not there at all" may fall back from
+    /// a text layer to OCR; an ambiguous or cut quote stays refused.
+    #[test]
+    fn only_a_missing_quote_counts_as_not_found() {
+        let w = line_words(&[("alpha", 97), ("beta", 97), ("alpha", 97), ("beta", 97)]);
+        assert!(!not_found(&locate(&w, "alpha beta").err().unwrap()));
+        assert!(not_found(&locate(&w, "gamma").err().unwrap()));
+        assert!(not_found(&locate(&w, "alpha gamma").err().unwrap()));
+        assert!(!not_found(&locate(&w, "alph").err().unwrap()));
     }
 
     #[test]

@@ -80,10 +80,8 @@ impl Ws {
             if head.len() > 16 << 10 {
                 return Err("WebSocket 握手：响应头过长".into());
             }
-            ws.set_timeout(until)?;
             let mut b = [0u8; 1];
-            ws.reader
-                .read_exact(&mut b)
+            ws.read(&mut b, until)
                 .map_err(|e| format!("WebSocket 握手：{e}"))?;
             head.push(b[0]);
         }
@@ -157,29 +155,38 @@ impl Ws {
             if started {
                 self.read(&mut h, hard_until)?;
             } else {
-                // Waiting for a message to begin is allowed to time out.
-                if self
-                    .reader
-                    .get_ref()
-                    .set_read_timeout(Some(
-                        remaining(wait_until.min(hard_until)).unwrap_or(Duration::from_millis(1)),
-                    ))
-                    .is_err()
-                {
-                    return Err("无法设置读取超时".into());
-                }
-                match self.reader.read_exact(&mut h[..1]) {
-                    Ok(()) => {}
-                    Err(e) if timeout_kind(&e) => {
-                        if Instant::now() >= hard_until {
-                            return Err("等待 Chrome 超时".into());
-                        }
-                        return Ok(None);
+                // Waiting for a message to begin is allowed to time out; the
+                // timeout is set again before every read call.
+                loop {
+                    let wait = wait_until.min(hard_until);
+                    if self
+                        .reader
+                        .get_ref()
+                        .set_read_timeout(Some(remaining(wait).unwrap_or(Duration::from_millis(1))))
+                        .is_err()
+                    {
+                        return Err("无法设置读取超时".into());
                     }
-                    Err(e) => return Err(format!("读取 Chrome 消息失败：{e}")),
+                    match self.reader.read(&mut h[..1]) {
+                        Ok(0) => return Err("Chrome 断开了调试连接".into()),
+                        Ok(_) => break,
+                        Err(e)
+                            if e.kind() == io::ErrorKind::Interrupted
+                                && remaining(wait).is_ok() => {}
+                        Err(e) if timeout_kind(&e) || e.kind() == io::ErrorKind::Interrupted => {
+                            if Instant::now() >= hard_until {
+                                return Err("等待 Chrome 超时".into());
+                            }
+                            return Ok(None);
+                        }
+                        Err(e) => return Err(format!("读取 Chrome 消息失败：{e}")),
+                    }
                 }
                 started = true;
                 self.read(&mut h[1..], hard_until)?;
+            }
+            if h[0] & 0x70 != 0 {
+                return Err("Chrome 的帧带了未协商的扩展位（协议错误）".into());
             }
             let fin = h[0] & 0x80 != 0;
             let opcode = h[0] & 0x0F;
@@ -228,6 +235,10 @@ impl Ws {
                 0x9 => self.send_frame(0xA, &payload)?,
                 0xA => {}
                 other => return Err(format!("Chrome 发来不支持的帧类型 {other}")),
+            }
+            // A ping or pong between messages: the next message has not begun.
+            if !in_message && msg.is_empty() {
+                started = false;
             }
         }
     }

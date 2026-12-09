@@ -183,7 +183,7 @@ pub(crate) fn write(
         .ok_or("输出文件名不是 UTF-8")?;
     let path = layer_path(issue_dir, name);
     if words.is_empty() {
-        remove(issue_dir, name);
+        remove(issue_dir, name)?;
         return Ok(None);
     }
     let (w, h, digest) = pixel_digest(image)?;
@@ -207,8 +207,20 @@ pub(crate) fn write(
 
 /// Removes the layer of `images/<image_name>`, if any: a new image of that
 /// name made without words must not inherit an old one's.
-pub(crate) fn remove(issue_dir: &Path, image_name: &str) {
-    let _ = fs::remove_file(layer_path(issue_dir, image_name));
+pub(crate) fn remove(issue_dir: &Path, image_name: &str) -> Result<(), String> {
+    let p = layer_path(issue_dir, image_name);
+    match fs::remove_file(&p) {
+        // Not there, or its folder is not a folder: there is no layer.
+        Err(e)
+            if !matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Err(format!("{}: {e}", p.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// A layer that matches its image.
@@ -256,14 +268,12 @@ pub(crate) fn for_raw(raw: &Path) -> Result<Result<Layer, Unused>, String> {
             let f: Vec<&str> = r.split('\t').collect();
             match f.as_slice() {
                 ["pixels", w, h, d]
-                    if d.len() == 64
-                        && d.bytes()
-                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+                    if d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()) =>
                 {
                     Some((
                         w.parse::<u32>().ok()?,
                         h.parse::<u32>().ok()?,
-                        d.to_string(),
+                        d.to_ascii_lowercase(),
                     ))
                 }
                 _ => None,
@@ -420,6 +430,14 @@ mod tests {
         )
         .unwrap();
         assert!(for_raw(&raw).err().unwrap().contains("没有词"));
+        // The same digest in upper case is the same digest.
+        let up = dg.to_ascii_uppercase();
+        fs::write(
+            &path,
+            format!("{HEADER}\npixels\t{w}\t{h}\t{up}\nsource\tt\n0\t0\t1\t1\t0\t0\t0\ta\n"),
+        )
+        .unwrap();
+        assert!(for_raw(&raw).unwrap().is_ok());
         let _ = fs::remove_dir_all(&d);
     }
 

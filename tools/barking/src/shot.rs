@@ -2208,8 +2208,8 @@ impl Ctx {
     ) -> Result<(), String> {
         let name = out.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         let Some(words) = words else {
-            textlayer::remove(&self.issue.dir, name);
-            return Ok(());
+            return textlayer::remove(&self.issue.dir, name)
+                .map_err(|e| self.withdraw(out, format!("旧文字层删不掉：{e}")));
         };
         match textlayer::write(&self.issue.dir, out, &words, tool) {
             Ok(Some(p)) => {
@@ -2221,9 +2221,27 @@ impl Ctx {
                 Ok(())
             }
             Ok(None) => Ok(()),
-            Err(e) => {
-                let _ = fs::remove_file(out);
-                Err(format!("文字层写入失败，已撤回 {name}（可直接重跑）：{e}"))
+            Err(e) => Err(self.withdraw(out, format!("文字层写入失败：{e}"))),
+        }
+    }
+
+    /// Takes back the image just written at `out` and its text layer after a
+    /// later step failed, so the same command can be run again; says plainly
+    /// if that did not work either.
+    fn withdraw(&self, out: &Path, why: String) -> String {
+        let name = out.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let layer = textlayer::remove(&self.issue.dir, name);
+        match (fs::remove_file(out), layer) {
+            (Ok(()), Ok(())) => format!("{why}；已撤回 {name} 及其文字层，可直接重跑"),
+            (img, layer) => {
+                let mut left = Vec::new();
+                if let Err(e) = img {
+                    left.push(format!("{}（{e}）", out.display()));
+                }
+                if let Err(e) = layer {
+                    left.push(e);
+                }
+                format!("{why}；撤回失败，先手动删掉 {} 再重跑", left.join("、"))
             }
         }
     }
@@ -2830,7 +2848,7 @@ fn do_block(ctx: &Ctx, b: &BlockCrop) -> Result<(), String> {
         rec.push(("gap", json!(b.gap)));
     }
     rec.extend(r.source_fields());
-    ctx.log(rec)
+    ctx.log(rec).map_err(|e| ctx.withdraw(&path, e))
 }
 
 /// The one `pg-*.png` pdftoppm wrote into `dir` (its numeric suffix depends on
@@ -3011,7 +3029,18 @@ fn do_lines(ctx: &Ctx, src: &Source, lang: &str) -> Result<(), String> {
     for l in &lines {
         println!("{:>6} {:>6}  {}", l.y0, l.y1, l.text);
     }
-    Ok(())
+    ctx.log(vec![
+        ("action", json!("lines")),
+        ("name", json!(r.name)),
+        (
+            "via",
+            json!(match how {
+                LineSource::Sidecar => "sidecar",
+                LineSource::Ocr => "ocr",
+            }),
+        ),
+        ("lines", json!(lines.len())),
+    ])
 }
 
 fn do_crop(ctx: &Ctx, c: &AnchorCrop) -> Result<(), String> {
@@ -3073,7 +3102,7 @@ fn do_crop(ctx: &Ctx, c: &AnchorCrop) -> Result<(), String> {
         ("tool", json!(tool)),
     ];
     rec.extend(r.source_fields());
-    ctx.log(rec)
+    ctx.log(rec).map_err(|e| ctx.withdraw(&path, e))
 }
 
 fn do_cropbox(ctx: &Ctx, src: &Source, out: &str, rect: Rect, url: &str) -> Result<(), String> {
@@ -3112,7 +3141,7 @@ fn do_cropbox(ctx: &Ctx, src: &Source, out: &str, rect: Rect, url: &str) -> Resu
         ("tool", json!(tool)),
     ];
     rec.extend(r.source_fields());
-    ctx.log(rec)
+    ctx.log(rec).map_err(|e| ctx.withdraw(&path, e))
 }
 
 fn do_stack(
@@ -3207,6 +3236,7 @@ fn do_stack(
         ("size", json!([canvas.w, canvas.h])),
         ("tool", json!(tool)),
     ])
+    .map_err(|e| ctx.withdraw(&path, e))
 }
 
 #[cfg(test)]

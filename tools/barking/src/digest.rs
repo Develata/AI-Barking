@@ -232,17 +232,24 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
         Err(e) => return Err(format!("{}: {e}", log_path.display())),
     };
     // Every text archive of the group, logged or not (opencli, hand-made).
-    let mut txts: Vec<PathBuf> = fs::read_dir(&sources)
-        .map_err(|e| format!("{}: {e}", sources.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.is_file()
-                && p.extension().is_some_and(|x| x == "txt")
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with(&format!("{g}-")))
-        })
-        .collect();
+    let mut txts: Vec<PathBuf> = Vec::new();
+    let dir_err = |e: std::io::Error| format!("{}: {e}", sources.display());
+    for entry in fs::read_dir(&sources).map_err(dir_err)? {
+        let p = entry.map_err(dir_err)?.path();
+        let ours = p.extension().is_some_and(|x| x == "txt")
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&format!("{g}-")));
+        if !ours {
+            continue;
+        }
+        // A name of ours that cannot be inspected (a dangling link, no
+        // permission) is an error: skipping it would read as "no hit".
+        let meta = fs::metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        if meta.is_file() {
+            txts.push(p);
+        }
+    }
     txts.sort();
     if log.is_empty() && txts.is_empty() {
         return Err(format!(
@@ -295,7 +302,7 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
         let text = String::from_utf8_lossy(&bytes).into_owned();
         if is_fetch_list(&text) {
             lists.push(p);
-        } else {
+        } else if !o.terms.is_empty() {
             texts.push((p.clone(), text));
         }
     }
@@ -365,8 +372,26 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
 
 /// A `barking fetch` list (`name<TAB>url` lines, as `fetch` itself parses
 /// them), not an archive: its raw URLs must not be quoted as page text.
+///
+/// By shape too: a list `fetch` refuses (a repeated name, a bad URL) still
+/// holds raw URLs and is still not page text.
 fn is_fetch_list(text: &str) -> bool {
-    crate::archive::is_manifest(text)
+    if crate::archive::is_manifest(text) {
+        return true;
+    }
+    let mut rows = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .peekable();
+    rows.peek().is_some()
+        && rows.all(|l| {
+            l.split_once('\t').is_some_and(|(n, u)| {
+                let u = u.trim_start().to_ascii_lowercase();
+                !n.trim().is_empty() && (u.starts_with("http://") || u.starts_with("https://"))
+            })
+        })
 }
 
 fn repo_rel(issue: &Issue, p: &Path) -> String {
@@ -466,5 +491,9 @@ mod tests {
         assert!(!is_fetch_list("\n# only a comment\n"));
         // A URL path with spaces is still a list line (fetch encodes it).
         assert!(is_fetch_list("x\thttps://e.com/a b?session=SECRET\n"));
+        // One fetch refuses (repeated name) is still a list.
+        assert!(is_fetch_list(
+            "x\thttps://e.com/a\nx\thttps://e.com/b?session=SECRET\n"
+        ));
     }
 }
