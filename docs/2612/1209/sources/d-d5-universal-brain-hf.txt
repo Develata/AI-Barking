@@ -1,0 +1,359 @@
+facebook/universal-brain-base · Hugging Face
+
+ Hugging Face [/] 
+ Search models, datasets, users... Ctrl K
+
+ Models [/models]
+
+ Datasets [/datasets]
+
+ Spaces [/spaces]
+
+ Buckets [/storage]
+
+ Docs [/docs]
+
+ Enterprise [/enterprise]
+
+Pricing [/pricing]
+
+ More 
+
+Website
+
+ Tasks [/tasks] 
+
+ HuggingChat [/chat] 
+
+ Collections [/collections] 
+
+ Languages [/languages] 
+
+ Organizations [/organizations] 
+
+Community
+
+ Blog [/blog] 
+
+ Posts [/posts] 
+
+ Daily Papers [/papers] 
+
+ Hardware [/hardware] 
+
+ Learn [/learn] 
+
+ Discord [/join/discord] 
+
+ Forum [https://discuss.huggingface.co/] 
+
+ GitHub [https://github.com/huggingface] 
+
+Solutions
+
+ Team & Enterprise [/enterprise] 
+
+ Hugging Face PRO [/pro] 
+
+ Enterprise Support [/support] 
+
+ Inference Providers [/inference/models] 
+
+ Inference Endpoints [/inference-endpoints] 
+
+ Storage Buckets [/storage] 
+
+Log In [/login]
+
+Sign Up [/join]
+
+ [/facebook] 
+ facebook [/facebook] 
+/
+
+universal-brain-base [/facebook/universal-brain-base] 
+
+ Like 203
+
+Follow
+ AI at Meta 17.3k
+
+ PyTorch 
+ [/models?library=pytorch]
+ Safetensors 
+ [/models?library=safetensors]
+ brain-decoding 
+ [/models?other=brain-decoding]
+ eeg 
+ [/models?other=eeg]
+ fmri 
+ [/models?other=fmri]
+ fnirs 
+ [/models?other=fnirs]
+ ieeg 
+ [/models?other=ieeg]
+ meg 
+ [/models?other=meg]
+ neuroscience 
+ [/models?other=neuroscience]
+ self-supervised-learning 
+ [/models?other=self-supervised-learning]
+
+ License: cc-by-nc-4.0 
+
+ Model card [/facebook/universal-brain-base] Files Files and versions 
+ xet
+ [/facebook/universal-brain-base/tree/main] Community 
+2
+ [/facebook/universal-brain-base/discussions]
+
+ More actions 
+
+ Copy to bucket 
+
+The family [#the-family] 
+
+Installation [#installation] 
+
+Embed brain recordings [#embed-brain-recordings] 
+
+Expected inputs [#expected-inputs] 
+
+Evaluate on NeuralBench [#evaluate-on-neuralbench] 
+
+Intended use and limitations [#intended-use-and-limitations] 
+
+Citation [#citation] 
+
+Universal Brain Model (Base)
+
+One foundation model for EEG, MEG, iEEG, fMRI and fNIRS
+
+ [https://colab.research.google.com/github/facebookresearch/universal-brain/blob/main/tutorials/eeg_meg_decoding.ipynb]
+ [https://github.com/facebookresearch/universal-brain]
+ [https://creativecommons.org/licenses/by-nc/4.0/]
+ [https://www.python.org/downloads/]
+
+📄 Paper [https://github.com/facebookresearch/universal-brain/blob/main/paper/universal_brain_model.pdf] | ▶️ Demo [https://aidemos.atmeta.com/universal-brain/] | 📊 NeuralBench [https://facebookresearch.github.io/neuroai/stable/neuralbench]
+
+Note: this checkpoint was trained on a subset of the pretraining studies. Updated checkpoints and the large model are coming soon.
+
+Universal Brain Model is a foundation model jointly trained on five recording devices of human brain activity: EEG, MEG, intracranial EEG (iEEG), fMRI and fNIRS.
+It was pretrained on 113k hours of public recordings as a masked autoencoder: 75% of the brain tokens are masked, and the model predicts them together with the features of the presented stimuli (if available), extracted by Llama-3.2-3B [https://huggingface.co/meta-llama/Llama-3.2-3B] (text), w2v-BERT 2.0 [https://huggingface.co/facebook/w2v-bert-2.0] (speech and sounds) and DINOv2 [https://huggingface.co/facebook/dinov2-large] (images and videos).
+In the paper, its large version obtains the highest overall score on each of the five device benchmarks of NeuralBench.
+
+This repository holds the encoder of the Base size, to embed brain recordings for decoding (classification, regression, retrieval), frozen or fine-tuned.
+
+ [#the-family]
+
+ The family
+
+Model
+Encoder
+# Params
+# Params (+ Input Proj)
+
+universal-brain-xtiny [https://huggingface.co/facebook/universal-brain-xtiny]
+6 layers, width 128
+1.6M
+46M
+
+universal-brain-tiny [https://huggingface.co/facebook/universal-brain-tiny]
+12 layers, width 192
+5.3M
+50M
+
+universal-brain-small [https://huggingface.co/facebook/universal-brain-small]
+12 layers, width 384
+21M
+66M
+
+universal-brain-base [https://huggingface.co/facebook/universal-brain-base]
+12 layers, width 768
+85M
+130M
+
+universal-brain-large (coming soon)
+24 layers, width 1024
+308M
+354M
+
+ [#installation]
+
+ Installation
+
+pip install git+https://github.com/facebookresearch/universal-brain
+
+universal-brain needs Python 3.12 or later and the neuroai [https://github.com/facebookresearch/neuroai] packages (NeuralSet, NeuralTrain, NeuralFetch and NeuralBench), from their December 2026 release on.
+Building the iEEG input layer downloads MNE's fsaverage template the first time (mne.datasets.fetch_fsaverage).
+
+ [#embed-brain-recordings]
+
+ Embed brain recordings
+
+load_processor preprocesses a recording as in pretraining (any file MNE reads, or for fMRI a CIFTI file in fs_LR), and load_encoder downloads the encoder of one device.
+The encoder returns one 768-dimensional token per channel and time patch, which you can average, or pool with a trained attention layer, for a downstream decoder.
+
+For example, three 8-s windows of EEG from the MNE sample dataset [https://mne.tools/stable/documentation/datasets.html#sample] (1.6 GB download):
+
+import mne
+import torch
+
+from universal_brain import load_encoder, load_processor
+
+path = mne.datasets.sample.data_path() / "MEG" / "sample" / "sample_audvis_raw.fif"
+processor = load_processor("hf://facebook/universal-brain-base", device="eeg")
+encoder = load_encoder("hf://facebook/universal-brain-base", device="eeg")
+
+inputs = processor(path, starts=[0, 8, 16], duration=8) # three 8-s windows
+with torch.no_grad():
+ tokens = encoder(**inputs) # (3 windows, 60 channels x 16 patches, 768)
+
+The tutorials decode from these tokens:
+
+Stimuli from EEG and MEG [https://github.com/facebookresearch/universal-brain/blob/main/tutorials/eeg_meg_decoding.ipynb] (Colab [https://colab.research.google.com/github/facebookresearch/universal-brain/blob/main/tutorials/eeg_meg_decoding.ipynb])
+
+Grip force from iEEG [https://github.com/facebookresearch/universal-brain/blob/main/tutorials/ieeg_decoding.ipynb] (Colab [https://colab.research.google.com/github/facebookresearch/universal-brain/blob/main/tutorials/ieeg_decoding.ipynb])
+
+Finger tapping from fNIRS [https://github.com/facebookresearch/universal-brain/blob/main/tutorials/fnirs_decoding.ipynb] (Colab [https://colab.research.google.com/github/facebookresearch/universal-brain/blob/main/tutorials/fnirs_decoding.ipynb])
+
+Images from fMRI [https://github.com/facebookresearch/universal-brain/blob/main/tutorials/fmri_decoding.ipynb] (Colab [https://colab.research.google.com/github/facebookresearch/universal-brain/blob/main/tutorials/fmri_decoding.ipynb])
+
+Age group from fMRI volumes in MNI space [https://github.com/facebookresearch/universal-brain/blob/main/tutorials/fmri_volumetric.ipynb], projected onto fs_LR with Connectome Workbench (Colab [https://colab.research.google.com/github/facebookresearch/universal-brain/blob/main/tutorials/fmri_volumetric.ipynb])
+
+load_processor and load_encoder take device="eeg", "meg", "ieeg", "fnirs" and "fmri"; load_encoder(..., representation="registers") returns the 4 register tokens instead, and hf://facebook/universal-brain-base@<revision> pins a revision.
+
+ [#expected-inputs]
+
+ Expected inputs
+
+Signals must be preprocessed as in pretraining; the full settings are in config.json, under brain_model_config.tokenizers.<device>.extractor and .patchifiers.
+load_processor reproduces them for every device (see above).
+
+Device
+Sampling
+Filters
+Scaling
+Pretraining window
+One token
+Channel description
+
+EEG
+200 Hz
+band-pass 0.1–75 Hz, notch 50 and 60 Hz
+robust scaling per channel, clipped at ±20
+8 s
+0.5 s of a channel
+3D position in MNI305, metres
+
+MEG (magnetometers, gradiometers)
+200 Hz
+as EEG
+as EEG
+8 s
+0.5 s of a sensor
+8 values (MegChannelPositions): MNI305 position (3), direction (3), one-hot magnetometer / gradiometer (2)
+
+iEEG (sEEG, ECoG, DBS)
+500 Hz
+band-pass 0.1–200 Hz, notch 50 and 60 Hz
+as EEG
+8 s
+0.5 s of a contact
+3D position in the head frame, metres; region and type optional
+
+fMRI
+1 Hz
+detrended
+z-scored per grayordinate
+16 s, starting 5 s after the stimulus window
+2 s of a Glasser parcel (or subcortical structure)
+the 91k fs_LR CIFTI grayordinates, in standard order
+
+fNIRS (each pair's HbO and HbR as consecutive channels)
+5 Hz
+band-pass 0.01–0.5 Hz
+robust scaling, clipped at ±5
+16 s, starting 5 s after the stimulus window
+2 s of a source–detector pair
+MNI305 position of the pair's midpoint, metres, the same for its two channels; region and type optional; pairs closer than 15 mm dropped
+
+ [#evaluate-on-neuralbench]
+
+ Evaluate on NeuralBench
+
+NeuralBench [https://facebookresearch.github.io/neuroai/stable/neuralbench] ships the universal_brain_<device> models; use --checkpoint to select the model:
+
+neuralbench eeg lite -m universal_brain_eeg -w frozen_no-agg_attentive lpft_no-agg_attentive \
+ --checkpoint hf://facebook/universal-brain-base@v0.1
+
+ [#intended-use-and-limitations]
+
+ Intended use and limitations
+
+Intended use: research on brain decoding and brain foundation models: extracting features from, or fine-tuning on, research recordings of EEG, MEG, iEEG, fMRI and fNIRS, and comparing models on NeuralBench.
+
+Out of scope: clinical diagnosis, monitoring or any decision about an individual; inferring the traits, mental states or health of people; use without validation on the target population, device and task.
+
+Limitations: pretrained on public research datasets, whose populations, devices and paradigms are not representative of every use; performance varies widely across tasks and devices; several pretraining datasets are also benchmark datasets, with their test data held out; one pretraining seed.
+
+ [#citation]
+
+ Citation
+
+@article{banville2026universal,
+ title = {Universal Brain Model: A unified architecture to scale with human brain activity},
+ author = {Banville, Hubert and d'Ascoli, St{\'e}phane and Dahan, Simon and
+ Gadonneix, Julien and Aristimunha, Bruno and Benchetrit, Yohann and
+ Guetschel, Pierre and Rapin, J{\'e}r{\'e}my and Careil, Marl{\`e}ne and
+ L{\'e}vy, Jarod and Panchavati, Saarang and Ratouchniak, Antoine and
+ Evanson, Linnea and Zhang, Mingfang (Lucy) and Cascardi, Elisa and
+ Begany, Katelyn and Brooks, Teon and Raugel, Josephine and
+ Houhamdi, Sophia and Bel, Corentin and Santos Revilla, Andrea and
+ Rommel, C{\'e}dric and Kowshik, Bhargav and Cobos {\'A}lvarez, Juan and
+ {Cuong Trinh Manh} and Nguyen, Quoc Duc and Bonnaire, Julie and
+ Bourdillon, Pierre and Pallier, Christophe and Moreau, Thomas and
+ Delorme, Arnaud and King, Jean-R{\'e}mi},
+ year = {2026}
+}
+
+Downloads last month
+
+8,085
+
+Safetensors [https://huggingface.co/docs/safetensors]
+
+Model size
+
+0.1B params
+
+Tensor type
+
+F32 
+·
+
+Files info
+
+ Inference Providers NEW [https://huggingface.co/docs/inference-providers]
+
+This model isn't deployed by any Inference Provider. 🙋 Ask for provider support [/spaces/huggingface/InferenceSupport/discussions/new?title=facebook/universal-brain-base&description=React%20to%20this%20comment%20with%20an%20emoji%20to%20vote%20for%20%5Bfacebook%2Funiversal-brain-base%5D(%2Ffacebook%2Funiversal-brain-base)%20to%20be%20supported%20by%20Inference%20Providers.%0A%0A(optional)%20Which%20providers%20are%20you%20interested%20in%3F%20(Novita%2C%20Hyperbolic%2C%20Together%E2%80%A6)%0A]
+
+ Model tree for facebook/universal-brain-base [/docs/hub/model-cards#specifying-a-base-model]
+
+Finetunes
+
+ 1 model [/models?other=base_model:finetune:facebook/universal-brain-base]
+
+ Space using facebook/universal-brain-base 1
+
+📈
+
+VIDraft/AI-Model-Market
+ [/spaces/VIDraft/AI-Model-Market] 
+
+ System theme 
+
+Company
+ TOS [/terms-of-service] Privacy [/privacy] About [/huggingface] Careers [https://apply.workable.com/huggingface/] [/] 
+Website
+ Models [/models] Datasets [/datasets] Spaces [/spaces] Pricing [/pricing] Docs [/docs]

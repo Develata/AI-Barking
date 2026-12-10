@@ -1,0 +1,1352 @@
+                                                                        Quantum attacks on elliptic curve cryptography
+                                                                        within the block times of most cryptocurrencies
+                                                       Tanuj Khattar,1, ∗ Adam Zalcman,1 Martin Ekerå,2, 3 Ryan Babbush,1 and Craig Gidney1, †
+                                                                            1
+                                                                            Google Quantum AI, Santa Barbara, CA 93111, United States
+                                                                        2
+                                                                          KTH Royal Institute of Technology, SE-100 44 Stockholm, Sweden
+                                                                       3
+                                                                         Swedish NCSA, Swedish Armed Forces, SE-107 85 Stockholm, Sweden
+                                                                                            (Dated: December 9, 2026)
+                                                           Shor’s algorithm for the discrete logarithm problem splits into a pre-key phase, in which the
+                                                        quantum computer is primed given a description and a generator of the group, and a post-key phase
+                                                        that depends on the target public key. In this work, we show how to distribute the recovery of an
+                                                        m-bit private key across a sufficiently large network of primed quantum computers to reduce the
+                                                        post-key latency from ∼ m/w windowed group operations on a single primed machine down to just
+
+
+
+
+arXiv:2612.13694v1 [quant-ph] 8 Dec 2026
+                                                        one such operation, for a window size of w qubits. Using classical networking alone, this latency
+                                                        may be reached for moderate m via Ekerå’s multi-run tradeoffs, but this requires a large fleet in
+                                                        which each machine independently executes the pre-key phase, and the lattice-based post-processing
+                                                        limits the scaling in m for fixed w. For arbitrary m, the fleet size can be reduced by using a quantum
+                                                        network to entangle ∼ m/w machines prior to priming. Once this initial entanglement is established,
+                                                        no further quantum communication is needed. The computation reduces to a single-machine run
+                                                        split across the fleet, and the pre-key phase executes almost as quickly as the post-key phase. In
+                                                        both cases, once the machines have been primed, the primed state may be re-used to target many
+                                                        distinct private keys one at a time at the cost of executing only the post-key phase for each target.
+                                                        We estimate that at most 13 quantumly networked machines or at most 37 classically networked
+                                                        machines are sufficient to cut the private-key recovery time down to ∼ 21 seconds on a fast-clock
+                                                        superconducting architecture for the secp256k1 elliptic curve group used by major cryptocurrencies.
+                                                        This increases the success probability of on-spend attacks in Bitcoin from ∼ 61% to ∼ 96% and, for
+                                                        the first time, brings the specter of on-spend attacks to Ethereum.
+
+
+
+
+                                                                                             I.   INTRODUCTION
+
+
+                                              In 1994, Shor showed that quantum computers can solve both the integer factoring problem (IFP) and the discrete
+                                           logarithm problem (DLP) in polynomial time [1, 2]. These two problems are of critical importance as they underpin
+                                           widely deployed asymmetric cryptography, e.g., for key exchange, encryption, authentication, non-repudiation, etc.
+                                              In this paper, we parallelize Shor’s algorithm across a fleet of classically or quantumly networked quantum computers
+                                           to reduce the amount of time required to solve the DLP. We accomplish this by splitting [3, 4] the computation into
+                                           a pre-key and a post-key phase and by compressing the post-key latency to a single windowed group operation: on
+                                           classically networked machines by pushing Ekerå’s tradeoffs and lattice-based post-processing [5] to the single-window
+                                           regime, and on quantumly networked machines by introducing an upfront entanglement protocol that parallelizes
+                                           both phases with no further quantum communication.
+                                              We focus primarily on the elliptic curve DLP (ECDLP) and on the secp256k1 elliptic curve group [6] as it is widely
+                                           used to digitally sign cryptocurrency transactions [7, 8]. In this setting, our parallelization techniques enable quantum
+                                           attacks on public keys revealed in pending transactions before they are recorded onchain (see Section I C 1).
+                                              Our techniques apply more broadly, however; e.g., they can be used to attack the Transport Layer Security protocol
+                                           (see Section I C 2) and Internet of Things devices (see Section I C 3). Our techniques apply to the DLP in general,
+                                           and hence not only to the ECDLP but also, e.g., to the finite field DLP (FFDLP) in Schnorr groups and safe-prime
+                                           groups (and they generalize to the short FFDLP in the case of safe-prime groups), but they are at their most potent
+                                           for the ECDLP (see Section I D). They do not fully generalize to the IFP (e.g., to the RSA IFP reduced to a short
+                                           DLP as in [9]) since the group description is then part of, and different for, each public key.
+
+
+
+
+                                           ∗ tanujkhattar@google.com
+                                           † craiggidney@google.com
+                                                                                                                        2
+
+                                          A.      Earlier works on the ECDLP
+
+   A long line of works [3–5, 10–12] has steadily reduced the cost of solving the ECDLP with Shor’s algorithm. In 2026,
+Babbush et al. [4] showed that the ECDLP on the secp256k1 curve can be solved by a quantum circuit with either
+≤ 1200 logical qubits and ≤ 90 million Toffoli gates, or ≤ 1450 logical qubits and ≤ 70 million Toffoli gates. To avoid
+disclosing their circuits, the authors gave a zero-knowledge proof. Schrottenloher [13] subsequently detailed a circuit
+architecture achieving similar costs, explaining the underlying point-addition techniques, and Häner et al. [14] further
+reduced the full computation to 39 million Toffoli gates on 1457 logical qubits. Ongoing AI-guided circuit discovery
+efforts [15–19] continue to push point-addition and modular inversion gate counts even lower.
+   The wall-clock time of Shor’s algorithm on a fault-tolerant quantum computer is dominated by the number of
+non-Clifford gates (in practice, Toffoli gates) that have to be performed, each of which requires a round of magic state
+preparation and classical control system reaction. Babbush et al. [4] have introduced a critical distinction between
+fast-clock architectures (using superconducting, photonic, or silicon-spin qubits, with ∼ 1 µs error correction cycles
+and ∼ 10 µs reaction times) and slow-clock architectures (using neutral-atom or trapped-ion qubits, with ∼ 100 µs
+cycles or longer [4, 14]). We primarily focus on fast-clock architectures in this work, since we optimize for a short
+post-key attack time, but we discuss applications for slow-clock architectures in Section I C.
+
+
+                                             1.    Shor’s algorithm for the DLP
+
+   Let G be a generator of a cyclic group that is written additively (e.g., an elliptic curve group) of m-bit order r, let
+d ∈ [0, r) ∩ Z, and let P = [d] G where [d] G represents the sum of d copies of G (i.e., a scalar multiplication of G
+by d, or a generalized exponentiation of G to the exponent d). Then, the DLP is to recover d = logG P (i.e., the
+generalized discrete logarithm of P to the base G) given P . In what follows, we may refer to d as, e.g., a scalar,
+exponent, logarithm or private key, depending on the context, and to P as a public key.
+   Shor’s algorithm [1, 2, 10] for solving the DLP in known-order groups uses three quantum registers: two control
+registers, which are initialized to a superposition of scalars a, b ∈ [0, 2m ) ∩ Z, and used to compute [a] G − [b] P to a
+third work register. This computation induces a period in the quantum state that reveals d. Classical information
+on the period is extracted by applying a quantum Fourier transform (QFT) to each of the two control registers and
+measuring. Classical post-processing then recovers d. The main hurdle is to compute [a] G − [b] P to the work register.
+   The standard formulation of Shor’s algorithm, which uses the double-and-add (i.e., the additive variant of square-
+and-multiply) algorithm to compute [a] G − [b] P , requires 2m controlled group operations (e.g., elliptic curve point
+additions) to be performed quantumly. When the control registers are uniform on [0, 2m )∩Z, and the two QFTs are of
+size 2m , each QFT may be implemented semi-classically [20] with control qubit recycling [21–23] and interleaved with
+the group operations needed to compute [a] G and [b] P , respectively, effectively reducing the two control registers
+down to a single qubit which is repeatedly read out and recycled.
+   A further powerful spacetime optimization is windowing [24–26], which processes the control qubits in w-qubit
+windows rather than one qubit at a time (at the expense of the control registers being reduced to w qubits as
+opposed to one qubit), bundling w controlled group operations into a quantum table lookup of size 2w , followed by
+a single uncontrolled group operation (e.g., a point addition) and uncomputation of the lookup. Following [3, 4, 27],
+and expressed in elliptic curve terminology, merging w controlled point additions into one windowed point addition
+(WPA) uses three QROM lookups of size 2w , for a Toffoli cost of 3 · 2w + CPA and a qubit cost of Pqubit + w, where
+CPA and Pqubit are the Toffoli and qubit costs of a single point addition, respectively. For m = 256 (as for secp256k1)
+and w = 16, the baseline ECDLP circuit performs ⌈2m/w⌉ = 32 WPAs. (Note that the initial WPA may be converted
+to a simple lookup, since it adds the point that is looked up to [0] G, but for simplicity we count it as a WPA.)
+
+
+                            2.   Techniques for reducing the post-key phase in Shor’s algorithm
+
+  Crucially, Shor’s algorithm for the DLP naturally splits into two phases [3, 4]: the computation of [a] G, which
+depends only on the generator G that is typically published as part of the elliptic curve domain parameters, and the
+computation of [b] P , which depends on the public key P . The attacker can hence prime their quantum computer by
+computing [a] G (requiring ⌈m/w⌉ WPAs) in a pre-key phase, and then wait for P to be revealed (e.g., in a transaction
+in the public mempool of a cryptocurrency), at which point computing [b] P (requiring ⌈m/w⌉ WPAs) in a post-key
+phase determines the attack time (which, e.g., may have to be within a cryptocurrency’s block interval).
+  In applications where G varies and is disclosed only at the same time as P (e.g., diversified addresses in Zcash [28]),
+the attacker may first prime their quantum computer with an arbitrarily chosen generator H and then compute logH G
+                                                                                                                       3
+
+and logH P in the post-key phase to recover logG P = logH P/ logH G mod r. This entails solving two DLPs in the
+post-key phase, doubling the latency or the number of quantum computers in the fleet.
+  Ekerå’s [5] modifications of Shor’s algorithm and improved classical post-processing (see also [29, Section 5.5])
+enable the number of WPAs required for the post-key phase to be further reduced below ⌈m/w⌉ WPAs:
+   • When solving in a single run of the quantum circuit with ≥ 99% success probability, the second control register
+     may be reduced to ℓ = m − ∆ℓ qubits (requiring ⌈ℓ/w⌉ WPAs in the post-key phase), for ∆ℓ a non-negative
+     constant, at the expense of performing O(2∆ℓ /2 ) group operations to find d in the classical post-processing (or
+     even fewer operations, with pre-computation; see [5, Section 6.1.1] and [30]), and of slightly increasing the first
+     control register length by ς qubits (requiring ⌈(m + ς)/w⌉ WPAs in the pre-key phase).
+
+   • When solving in multiple runs of the quantum circuit (which may be executed in parallel across a fleet of
+     machines) with ≥ 99% success probability, the second control register may be reduced to ℓ = ⌈m/s⌉ qubits
+     (requiring ⌈ℓ/w⌉ WPAs in the post-key phase), for s a tradeoff factor, at the expense of performing n ≥ s runs
+     and jointly post-processing their outputs classically using lattice-based techniques, and of slightly increasing the
+     first control register length by ς qubits (requiring ⌈(m + ς)/w⌉ WPAs in the pre-key phase).
+
+
+                             3.   Techniques for distributing and parallelizing Shor’s algorithm
+
+   Earlier works on distributing Shor’s algorithm fit a single circuit onto smaller quantumly linked machines by
+partitioning it either in space, spreading its registers across modules that use shared entanglement to execute cross-
+module gates [31–33], or in time, using quantum teleportation to hand off the computation between two machines
+that each estimate part of the same phase [34]. In both cases, the group operations still execute sequentially. Circuits
+that instead parallelize an m-bit generalized exponentiation across n work registers (with n = ⌈m/w⌉ using w-qubit
+windows, or n = m without windowing) combine the partial results in a binary tree of n − 1 group operations and
+depth ⌈log2 n⌉ [24, 25, 35–37]. The intermediate registers must then be uncomputed in reverse, which requires the
+control qubits to remain coherent and prevents early measurement for control qubit recycling. Finally, techniques
+that shorten each individual group operation, such as low-depth adders and multipliers [21, 24, 35, 36], still leave the
+⌈ℓ/w⌉ post-key WPAs sequential on a single quantum computer, and can be combined directly with the parallelization
+strategies introduced below to further lower single-WPA latency.
+
+
+                            B.    Parallelized post-key phase with single-WPA latency
+
+   In this paper, we parallelize Shor’s algorithm across multiple machines to reduce the post-key phase for the secp256k1
+curve (m = 256, w = 16) down to just one WPA per machine, yielding an attack time equal to the runtime of a
+single WPA. Unlike the approaches in Section I A 3, neither of our strategies combines partial results quantumly in the
+post-key phase, and both retain control qubit recycling. Assuming a reaction-limited computation with 50% overhead
+per Toffoli gate, each Toffoli takes ∼ 15 µs on a fast-clock architecture [4]. Using the point-addition circuit of Häner
+et al. [14] (CPA ≈ 1.20 × 106 Toffoli gates, 1457 logical qubits including the 16 window qubits), each w = 16 WPA
+costs 3 · 216 + 1.20 × 106 ≈ 1.40 × 106 Toffoli gates, giving an estimated post-key attack time of ∼ 21 s.
+   We present two parallelization strategies (Fig. 1):
+
+ 1. Independent priming (Fig. 2): Using classical communication alone, an m-bit key can be recovered at single-
+    WPA post-key latency by running Ekerå’s multi-run tradeoffs and lattice-based post-processing [5] independently
+    across a fleet of n unlinked machines with tradeoff factor s = ⌈m/w⌉, shrinking the post-key control register
+    to ℓ = ⌈m/s⌉ ≤ w qubits (1 WPA per machine). Because all n ≥ s runs are post-processed jointly in an
+    (n + 1)-dimensional lattice, keeping the classical post-processing efficient bounds how large s can be made [5,
+    Section 6.2.5]. As a result, independent priming cannot sustain 1-WPA latency at arbitrarily large key sizes m
+    (where s = ⌈m/w⌉ grows with m), whereas cloned priming below requires at most ⌈m/w⌉ machines for any m.
+    For the secp256k1 curve (m = 256, s = w = 16, ℓ = 16), we show via empirical simulations with Ekerå’s
+    Qunundrum suite [38] that it is sufficient to let n = 37 and ς = 13 to recover d with ≥ 99% success probability in
+    the classical post-processing. The time required to perform the classical post-processing after the post-key phase
+    is negligible (on the order of ms) compared to the time required to perform a WPA. Each machine must execute
+    both the pre-key and post-key phases, requiring n · (⌈(m + ς)/w⌉ − 1 + ⌈ℓ/w⌉) = 37 × (16 + 1) = 629 WPAs in
+    total across the whole fleet when targeting a single key (the pre-key cost can be amortized, however; see below).
+    (Above, we subtract one from the pre-key cost in WPAs since we can replace the initial WPA by a simple lookup.)
+                                                                                                                                    4
+
+                                                Pre-key priming        Public key P arrives              Post-key
+
+(a) Single machine
+n = 1 (29 WPAs)
+                                                                                              13–14 WPAs (∼ 272–292 s)
+                                                                        LLL
+(b) Independent priming
+n = 37, classical connectivity
+(629 WPAs)
+
+
+                                                                                          1 WPA (∼ 21 s)
+
+
+
+
+(c) Cloned priming
+n = 13, quantum connectivity
+(≤ 41 WPAs)                                                                               1 WPA (∼ 21 s)
+
+
+
+             Time (WPAs):        −16          −12       −8        −4            0 +1              +5                +10           +14
+
+                                                                                       May be repeated for multiple target keys
+                                 Cloning PA         Pre-key WPA           Post-key WPA                 Classical
+
+
+FIG. 1. Spacetime and post-key latency comparison of ECDLP attack strategies on secp256k1 (m = 256, w = 16, ∼ 21 s per
+WPA on a fast-clock superconducting architecture [4, 14]). Each cell represents one machine-WPA (or bare PA during tree
+cloning), drawn to a uniform horizontal time scale relative to when the target public key P = [d] G enters the mempool at
+t = 0. (a) A single primed machine (∆ℓ = 48) executes 16 pre-key WPAs (∼ 334 s), then 13 sequential post-key WPAs (∼ 272 s;
+dashed 14th block shows ∆ℓ = 32 at ∼ 292 s [4]), exceeding the mean block intervals of Dogecoin (60 s), Zcash (75 s), and
+Litecoin (150 s) (Table I). (b) Independent priming (s = 16) coordinates n = 37 classically networked machines: every machine
+executes all 16 pre-key WPAs (37 × 16 = 592 WPAs) followed by pre-key LLL basis reduction, compressing the post-key phase
+to 1 WPA per machine (∼ 21 s) followed by solving a CVP in a 38-dimensional lattice (a fraction of a second), for 629 WPAs
+in total across the fleet. (c) Cloned priming (∆ℓ = 48) entangles n = 13 quantumly networked machines before priming via an
+initial CNOT pair and 3 parallel rounds of distributed point subtraction (11 bare PAs), divides the 17 pre-key WPAs across
+the fleet (1–2 WPAs/machine), and executes 1 WPA per machine online (∼ 21 s) followed by sub-second recovery via Pollard-λ
+(≤ 41 WPA-equivalents, > 15× fewer group operations across the fleet).
+
+
+  2. Cloned priming (Fig. 3): By introducing a protocol that uses quantum communication in an initial cloning
+     step prior to priming, we parallelize both the pre-key and post-key phases of a single run across a fleet of
+     n machines. Building on eigenstate copying via group subtraction [35, 39, 40], we entangle the fleet before
+     priming using uniform superpositions over a parent group containing ⟨G⟩ (Lemma 1 and Theorem 1); on elliptic
+     curves, we prepare these superpositions cheaply via superposition masking [41] and post-selection, succeeding
+     with probability ≈ 1/2 in general (Theorem 2) or ≈ 1/6 without modular inversion on j-invariant 0 curves such
+     as secp256k1 (Theorem 3). Crucially, quantum communication is used only during this initial cloning step and
+     carries only transversal (i.e., bitwise logical) CNOT gates (Fig. 4), while all modular arithmetic, and hence all
+     Toffoli gates, runs locally on individual machines (see Section IV).
+     For the secp256k1 curve, by solving in a single run via Ekerå’s framework [5], the execution of which is parallelized
+     across the fleet, with ∆ℓ = 48, ℓ = m − ∆ℓ = 208, w = 16, ς = 13 and n = 13, each machine performs
+     ⌈ℓ/w⌉/n = 1 WPA in the post-key phase, and ⌈(m + ς)/w⌉/n ≤ 2 WPAs in the pre-key phase. The cloning step
+     adds 11 point additions (≤ 11 WPAs), resulting in 17 + 13 + 11 ≤ 41 WPAs for a single key, excluding initial
+     superposition preparation (the pre-key cost can be amortized; see below). The time required to perform the
+     classical post-processing is negligible (a fraction of a second) compared to the time required to perform a WPA.
+     (Above, we do not subtract one from the pre-key cost in WPAs since, with this strategy, we cannot replace the
+     initial WPA by a simple lookup as the initial state is cloned across the fleet.)
+
+  Once the independent or cloned priming has been performed, the primed state may be re-used to target multiple
+keys, as proven formally in [5, Appendix A], and in analogy with the ideas of van Dam [39] and van Dam–Seroussi [40],
+and of Litinski [3] (who has exactly this idea; see also Hhan–Yamakawa–Yun [37]), for as long as the coherence of the
+primed state can be maintained. This effectively allows the cost of the independent or cloned priming to be amortized
+                                                                                                                        5
+
+over the target keys. For each key to be targeted, each machine then executes only 1 WPA in the post-key phase.
+
+
+                                        C.   On the implications of our work
+
+  The above two parallelization strategies enable fast quantum attacks on a broad variety of information systems. In
+this section, we briefly illustrate the security implications using examples from cryptocurrencies (see Section I C 1),
+the Transport Layer Security protocol (see Section I C 2) and the Internet of Things (see Section I C 3).
+
+
+                                                   1.   Cryptocurrencies
+
+  The fast post-key phase discussed above escalates the threat of on-spend attacks against in-flight transactions in
+major cryptocurrencies, including Bitcoin and Ethereum. In Bitcoin and similar proof-of-work systems, the strategies
+substantially increase the success probability of on-spend attacks by cutting the execution time of the post-key
+phase (see Table I). These attacks were previously thought to require fast-clock quantum computers [4], such as
+those based on superconducting qubits. Our two parallelization strategies raise the possibility of on-spend attacks
+using slow-clock quantum computers. Indeed, a neutral-atom-based or ion-trap-based quantum computer, assumed
+to be able to execute the above parallelized quantum computation in 2,100 seconds (i.e., 100 times slower than a
+superconducting qubit processor), would enable on-spend attacks against Bitcoin and Bitcoin Cash to succeed with
+probability exceeding 3%. This further increases the urgency of the migration to post-quantum cryptography, because
+Bitcoin users cannot thwart on-spend attacks by avoiding at-rest exposure of their public keys.
+  In Ethereum, the public key associated with an account is recorded onchain in the first outgoing transaction, so
+at-rest exposure is essentially unavoidable [4]. Therefore, practical quantum attacks against Ethereum do not require
+fast-clock quantum computers or parallelization strategies to reduce the time to solution. Nevertheless, Ethereum’s
+fast 12-second slot time raises the question of whether on-spend attacks are theoretically possible and could be
+mounted against an account’s first outgoing transaction before its public key is recorded onchain.
+  The two parallelization strategies above could be used to directly attack low-fee Ethereum transactions that skip
+two or more slots, transactions submitted during mempool congestion and transactions censored under regulatory
+sanctions [42]. Priority fees and submission via private mempools might appear to mitigate the on-spend exposure,
+at least under normal network conditions, but relying on low latency or trust rather than cryptographic hardness fails
+in adversarial settings. High-fee transactions remain vulnerable to sophisticated attacks that combine private-key
+recovery on a fast-clock quantum computer with a traditional attack to defer processing of the target transaction
+by two or more slots. The required delay can be achieved using a variety of techniques ranging from indiscriminate
+denial-of-service attacks on the public mempool [43] to targeted consensus exploits that utilize malicious validators
+to induce a shallow blockchain reorganization [44] or to win the majority of attestation weight [45]. Submission via
+private mempools fails when the rational incentives of the operator diverge from those of the user. The literature on
+Maximal Extractable Value (MEV) extensively documents that block builders and validators routinely reorder, censor,
+or frontrun transactions when it is profitable to do so [46–49]. Infrastructure operators enter quantum threat models
+as threat actors able and potentially incentivized to facilitate quantum attacks, e.g., by leaking or delaying targeted
+transactions. This highlights the key role of cryptography in disintermediated financial systems where decentralized
+parties along the transaction confirmation chain lack a fiduciary duty to safeguard the financial interests of transaction
+originators. Preserving these trustless security guarantees requires migration to post-quantum cryptography [50, 51].
+In particular, fast transaction processing, single-use accounts and hashing public keys at rest cannot substitute for
+post-quantum digital signatures.
+
+
+                                              2.   Transport Layer Security
+
+  Beyond cryptocurrencies, most quantum-vulnerable systems allow attackers ample time to compromise public keys.
+Consider, for example, a web connection secured by the Transport Layer Security (TLS) protocol, and more specifically
+by TLS 1.3 [52] with a shared secret established using an Ephemeral Elliptic Curve Diffie–Hellman (ECDHE) exchange
+and a server authenticated by an RSA-2048 digital signature and an X.509 certificate chain [53]. This situation presents
+two potential targets for a quantum attack: the shared secret and the server’s private key. An attacker can store
+session data and use a slow-clock quantum computer to derive the shared secret from the transcript of the ECDHE
+exchange in a textbook store-now-decrypt-later attack that compromises session confidentiality and forward secrecy.
+Alternatively, an attacker can use a slow-clock quantum computer to compromise the server’s static public key. Once
+                                                                                                                        6
+
+they are in possession of the server’s private key, they can impersonate the server and launch active man-in-the-
+middle (MITM) attacks to eavesdrop on or hijack subsequent connections (active MITM attacks are possible even
+if the shared secret is established using a post-quantum or hybrid mechanism such as X25519MLKEM768 [54]). In
+some situations, active MITM attacks can be prevented by binding [55, 56] a quantum-resistant application-layer
+authentication mechanism to the TLS channel.
+   Quantum attacks on ECDHE can be accelerated by priming a quantum computer before the connection is opened.
+Our analysis and the 21-second post-key latency apply specifically to the secp256k1 curve (a short Weierstrass curve
+over F2256 −232 −977 ). However, we expect that similar performance can be achieved for other elliptic curves with
+coordinate fields and group orders of similar size, such as the widely used Curve25519 [57, 58] (a Montgomery curve
+over F2255 −19 ). Importantly, when the post-key latency falls within the session duration, an attacker with a fast-clock
+quantum computer can compromise a quantum-vulnerable TLS channel, even when a quantum-resistant application-
+layer authentication mechanism is bound to it, by allowing the ECDHE key exchange to complete normally and stalling
+the connection long enough to recover the ECDHE shared secret (and thus the symmetric traffic keys). In addition
+to passive eavesdropping to intercept time-sensitive data, such as financial information or short-lived credentials, this
+type of quantum attack enables record injection and session hijacking.
+
+
+
+                                                  3.   Internet of Things
+
+
+   Low-latency quantum attacks are also a significant threat to safety-critical environments, such as those involving In-
+ternet of Things (IoT) devices. In particular, Vehicle-to-Everything (V2X) and Aircraft-to-Everything (A2X) commu-
+nications constitute natural targets. Consider, for example, the Drone Remote Identification Protocol (DRIP) [59–61],
+which generalizes and repurposes Host Identity Tags [62] to provide cryptographically secure and unspoofable identi-
+fication for unmanned aircraft (UA). DRIP proposes cryptographic extensions for the widely deployed ASTM F3411
+standard [63] (which has been recognized by the United States Federal Aviation Administration (FAA) as an accept-
+able means of compliance with its rules for remote identification of UA [64, 65]). Due to the tight constraints of the
+underlying radio transports and the relatively large sizes of post-quantum public keys and digital signatures, DRIP
+explicitly excludes post-quantum cryptography as out of scope [66, Section 9.1]. This is meant to be mitigated by
+provisioning a fresh key pair for every flight to reduce the attack window to the flight duration [60, Section 9.2]. Basic
+ASTM identification messages broadcast by a drone contain a truncated hash of its public key, not the public key
+needed to run Shor’s algorithm. However, the public key is transmitted in DRIP broadcast endorsement messages [61]
+and may also be found in public registries, such as the Domain Name System (DNS) [67]. An attacker can prime
+their fast-clock quantum computer before takeoff and wait to capture the public key over the air or via DNS. The
+protocol supports 255- and 448-bit elliptic curves [66, 68], but only the 255-bit curves fit within all message size
+constraints, and Ed25519 (a twisted Edwards curve over F2255 −19 ) is the only mandatory-to-implement elliptic curve
+in DRIP [61, 66]. Therefore, even if the public key is not published before takeoff, an attacker learns the private key
+with a delay much shorter than the flight duration, likely during initial ascent. Thus, DRIP Remote IDs are open to
+in-flight spoofing by attackers with access to fast-clock quantum computers.
+   The combination of the high compute and storage costs of post-quantum cryptography, the resource constraints
+in embedded systems, and the safety-critical roles of many IoT devices makes the post-quantum migration of these
+systems an urgent and formidable challenge. Ephemeral keys, short session lifetimes, and brief attack windows are
+not viable mitigations against quantum attacks.
+
+
+
+                                       D.   Generalizations to other problems
+
+
+   The techniques we use may be generalized to the FFDLP in Schnorr groups, and to the short FFDLP in safe-prime
+groups (using Ekerå–Håstad’s [9] variation of Shor’s algorithm instead of that in [5]). However, for these problems,
+one would typically use the space-saving Chevignard–Fouque–Schrottenloher (CFS) [70] technique (see also May–
+Schlieper [71]) to implement the algorithm, unless space is not at a premium (which it almost always is, even for
+slow-clock architectures). The CFS technique is incompatible with qubit recycling; it runs very many times over all
+qubits in the control register, and does not allow the QFTs to be applied to the control registers (for either the pre-key
+phase or the post-key phase) and readout to take place until all of the exponentiations have been performed.
+   It should be noted that the CFS technique can be extended [12] to the ECDLP, but it is not competitive for elliptic
+curve groups; instead, for such groups, the traditional techniques that we focus on in this paper are typically used.
+                                                                                                                             7
+
+                                                            Average Block
+                    Cryptocurrency                                                       Attack Success Probability
+                                                              Interval (s)
+                                                                                         Prior Work           This Work
+                    Bitcoin (BTC)                                           600                   61.4%             96.6%
+                    Bitcoin Cash (BCH)                                      600                   61.4%             96.6%
+                    Litecoin (LTC)                                          150                   14.2%             87.0%
+                    Zcash (ZEC, transparent)                                 75                    2.0%             75.7%
+                    Dogecoin (DOGE)                                          60                    0.8%             70.6%
+                    Ethereum (ETH)                                           12                    0.0%              9.8%
+
+TABLE I. The probability of solving the post-key ECDLP before transaction inclusion. We assume a fast-clock superconducting
+architecture (1 µs surface code cycle time, 10 µs reaction time, 15 µs per Toffoli) and the windowed point-addition circuit of
+Häner et al. [14] (CPA ≈ 1.20 × 106 Toffolis, CWPA ≈ 1.40 × 106 Toffolis at 1457 logical qubits, or ∼ 21 s per WPA). Prior
+Work : a single primed machine performs 14 WPAs post-key (t = 292 s) [4]. This Work : 1 WPA post-key (t = 21 s), achieved
+by either cloned priming (with n = 13 machines) or independent priming (with n = 37 machines). We model proof-of-work
+mining as a Poisson process and estimate the attack success probability as P = e−t/T , for T the mean block interval and t the
+post-key computation time. For Ethereum, the on-spend threat is eclipsed by massive at-rest exposure. Moreover, such attacks
+are challenging due to the 12-second slot duration. We approximate the success probability of on-spend attacks as the fraction
+of eventually included transactions with an inclusion delay ≥ 21 s that were submitted from November 1, 2025 to October 31,
+2026 (except December 2, 2025, for which data is unavailable) [69]. In practice, the probability depends on the transaction fee
+and mempool conditions.
+
+
+                  II.   SHOR’S ALGORITHM AND EKERÅ’S TRADEOFFS FOR THE DLP
+
+  We begin by reviewing, in some more depth, Shor’s algorithm for the DLP [1, 2] and Ekerå’s modifications and
+improved post-processing [5] (see also [29]) that enable spacetime tradeoffs.
+
+
+                                                       A.    Quantum algorithm
+
+  In an idealized version of Shor’s algorithm (as described, e.g., in [29, Section 5.5.1]; see also [1, 2]), the quantum
+computer prepares the state
+                                      r−1       r−1                                 
+                                   1 X          X                    2πi
+                                                          exp            (aj + bk)       |j⟩|k⟩|[a − bd] G⟩                 (1)
+                                   r2                                 r
+                                      a, b = 0 j, k = 0
+
+by initializing the first two control registers to uniform superpositions over a, b ∈ [0, r) ∩ Z, computing [a] G − [b] P =
+[a − bd] G to the third work register, and applying QFTs of size r to both control registers. Measuring the registers
+yields a frequency pair (j, k) and some group element (which is discarded). Summing probabilities over the work
+register shows that (j, k) is uniformly distributed subject to the constraint dj + k ≡ 0 (mod r), so d = −j −1 k mod r
+whenever gcd(j, r) = 1. If r is prime, as is almost always the case in cryptographic applications, this algorithm hence
+succeeds with probability 1 − 1/r ≈ 1, so we expect a single run of the quantum circuit for it to suffice.
+   In practice, QFTs of prime size r do not decompose into sequential single-qubit operations, however, and initializing
+the control register to a uniform superposition over [0, r) ∩ Z produces an entangled (non-product) state across qubits.
+Both properties prevent the use of the semi-classical QFT [20] with qubit recycling [21–23]. Ekerå’s modified algorithm
+in [29] avoids both problems by initializing the control registers with Hadamard gates, which produce separable product
+states |+⟩⊗(m+ς) and |+⟩⊗(ℓ) , and by applying power-of-two QFTs of size 2m+ς and 2ℓ , respectively, where ς is a small
+non-negative padding (used to suppress subsidiary peaks; see below), and where ℓ = m − ∆ℓ when aiming to solve in
+a single run and ℓ = ⌈m/s⌉ when aiming to solve in (n ≥ s) runs. Said algorithm hence prepares the state
+                                  2m+ς   ℓ
+                                    X−1 2X −1                                                
+                             1                                    2πi
+                                                       exp            (aj + 2m+ς−ℓ bk)            |j⟩|k⟩|[a − bd] G⟩ .      (2)
+                          2m+ς+ℓ a, j = 0                        2m+ς
+                                            b, k = 0
+
+  The first control register uses m + ς qubits and the second ℓ qubits, so m + ς + ℓ group operations are evaluated
+quantumly in each run, compared to 2m in standard Shor. Since each control qubit is separable after initialization, the
+semi-classical QFT [20] with qubit recycling [21–23] can be used, as can windowing, as described in the introduction.
+                                                                                                                        8
+
+  In the context of elliptic curve groups with WPAs of window size w, the j-register requires ⌈(m + ς)/w⌉ − 1 WPAs
+and the k-register requires ⌈ℓ/w⌉ WPAs. As stated in the introduction, and as shown formally in [5, Appendix A], in
+analogy with the ideas of van Dam [39] and van Dam–Seroussi [40], and of Litinski [3] (see also Hhan–Yamakawa–Yun
+[37]), the work register is not consumed by the post-key computation of [−b] P : it can be re-used to target other
+public keys, so as to amortize the priming cost across multiple targets, for as long as coherence can be maintained.
+
+
+                                               B.        Classical post-processing
+
+   Using power-of-two QFTs instead of QFTs of size r introduces a complication: because the generalized group
+exponentiations are periodic in r while the QFTs are periodic in 2m+ς and 2ℓ , respectively, the probability distribution
+over (j, k) now exhibits multiple peaks in k for each j, indexed by η [29, Section 5.5.4.1]. The relative weight of
+each peak is governed by a sinc-like envelope whose width scales as ∼ r/2m+ς ; increasing ς narrows this envelope,
+suppressing the peaks at η ̸= 0 and concentrating the probability mass in the main peak (at η = 0) [29, Theorem 3].
+   Let {x}N denote x mod N reduced to [−N/2, N/2). Ekerå formalizes when k lands within B∆ grid points of a peak
+|η| ≤ Bη by defining Bη -B∆ -good pairs [29, Definition 5]: a pair (j, k) is Bη -B∆ -good if
+                                                                                    
+                          2π                             d                                          2π
+                                     dj + 2m+ς−ℓ k −       {rj}2m+ς − 2m+ς η
+                                                                             
+                                                                                                =      {∆ − ϵ}2ℓ      (3)
+                         2m+ς                            r                               2m+ς       2ℓ
+
+for some peak index |η| ≤ Bη , integer |∆| ≤ B∆ < 2ℓ−1 , and fractional offset ϵ ∈ [−1/2, 1/2). Since the right-hand
+side has magnitude at most 2π
+                           2ℓ
+                               (B∆ + 1/2), each good pair satisfies the bounded modular constraint
+                                                                                                  
+                                               d                                                   1
+                             dj + 2m+ς−ℓ k −     {rj}2m+ς − 2m+ς η                   ≤ 2m+ς−ℓ B∆ +
+                                                                   
+                                                                                                                      (4)
+                                               r                              2m+ς                 2
+
+which essentially means that each good pair leaks ∼ ℓ bits of information on d, where d < r < 2m .
+
+
+                                                    1.     Solving in a single run
+
+  When aiming to solve in a single run, we follow [5, Section 6.1] and let ℓ = m − ∆ℓ for ∆ℓ some small non-negative
+constant. The constraint in Eq. (4) can then be rearranged into
+                                                                       −1
+                                       d ≡ t − ⌊rk/2ℓ ⌉ η + ⌊rj/2m+ς ⌉
+                                                       
+                                                                                          (mod r),                    (5)
+
+for unknowns |η| ≤ Bη and |t| ≤ Bt = ⌊r(B∆ + 1/2)/2ℓ ⌉ ≤ 2∆ℓ (B∆ + 1/2). For each of the 2Bη + 1 candidate peaks η,
+                                                   ℓ                m+ς
+      √ reduces to a short DLP, as [t] G = [⌊rk/2 ⌉] G + [η + ⌊rj/2
+Eq. (5)                                                                 ⌉] P with |t| ≤ Bt , which is solvable classically
+in O( Bt ) = O(2∆ℓ /2 ) group operations via Pollard-λ [72] (when treating B∆ as a constant; Pollard-λ is also known
+as Pollard’s λ-algorithm or Pollard’s kangaroo algorithm). As shown by van Oorschot and Wiener [73], this algorithm
+parallelizes linearly in the number of processors. Furthermore, the tame walks can be pre-computed [5, Section 6.1.1]
+(see also [30]), which further cuts down the post-processing time.
+   Even with no padding (i.e., when ς = 0), letting Bη = B∆ = 100 guarantees a Bη -B∆ -good pair with probability
+≥ 99.5% (99.8% expected) [5, Tables B.1 and B.3], whereas padding by ς ≥ 6 qubits suppresses the subsidiary peaks
+enough so that letting B∆ = 100 and Bη = 0 (and testing only the main peak η = 0) suffices to guarantee a Bη -
+B∆ -good pair with probability ≥ 99% [5, Table B.2]. In this work, we let ς = 13, Bη = 0 and B∆ = 20, yielding a
+Bη -B∆ -good pair with probability ≥ 99% [5, Theorem 2]. Any positive ς ≤ 16 yields basically the same quantum cost
+(since we are using windowing with w = 16), but there is no advantage to increasing ς above 13 in terms of reducing
+the size of the search space in the post-processing, whereas dropping ς below 12 increases the search space.
+
+
+                                                    2.    Solving in multiple runs
+
+  When aiming to solve in n ≥ s runs for s some tradeoff factor (which need not be an integer), we follow [5,
+Section 6.2] and let ℓ = ⌈m/s⌉ so as to reduce the number of group operations that need to be performed in the
+post-key phase substantially, at the expense of multiple independent runs being required to solve. To recover d,
+                                                                                                                               9
+
+the pairs {(ji , ki )}ni=1 output by the n independent runs are jointly post-processed using lattice-based techniques:
+Suppose that the pairs {(ji , ki )}ni=1 are all Bη -B∆ -good, with ηi the unknown peak index of the pair (ji , ki ). Let
+
+                                                            j1 − αr,1 /r · · · jn − αr,n /r 2ς−ℓ+ν
+                                                                                                
+                                                     a0
+                                                    a1   2m+ς         ···        0          0 
+                           Aν (j1 , . . . , jn ) =  .  =                                                                  (6)
+                                                                                                
+                                                                 ..      ..         ..         .. 
+                                                    ..         .          .       .          . 
+                                                    an           0       ···     2m+ς          0
+
+be a basis for the lattice Lν , where αr,i = {rji }2m+ς and ν ≥ 0 is an integer scaling parameter.
+   To resolve the complication that each pair (ji , ki ) has an unknown peak index ηi upon which the basis depends, we
+pick ς sufficiently large to guarantee that η1 = · · · = ηn = 0 with sufficiently high probability [5, Section 6.2.2.2] (see
+also [29, Section 5.5.10.2]). This step isP     essential; it avoids us having to solve O((2Bη + 1)n ) separate lattice problems.
+                                                  n
+   The unknown vector is ud = da0 + i=1 mi ai ∈ Lν (mi ∈ Z). Its last component is 2ς−ℓ+νp                 d. The known target
+                   m+ς−ℓ                  m+ς−ℓ
+vector vd = (−2           k1 , . . . , −2       kn , 0) ∈ Zn+1 lies at distance Rd = |ud − vd | < 2m+ς−ℓ n(B∆ + 1/2)2 + 22ν
+from ud . Hence, by first reducing the basis Aν (j1 , . . . , jn ) for Lν with LLL [74] (or BKZ [75]), and by then applying
+Babai’s nearest-plane algorithm [76] (or bounded enumeration), ud may be recovered from vd and d extracted from ud .
+   In other words, the post-processing solves a closest vector problem (CVP) in Lν . Under the Gaussian heuristic,
+the feasibility of solving this CVP is governed by the volume quotient vd = Vn+1 (Rd )/ det Lν , where Vn+1 (Rd ) is the
+volume of an (n + 1)-dimensional ball of radius Rd and det Lν = 2(m+ς)n+ς−ℓ+ν is the volume of the fundamental
+region in Lν (which contains a single lattice vector). That is to say, vd estimates the expected number of competing
+lattice vectors within distance Rd of vd [29, Section 5.5.7], so vd < 2 is heuristically required for ud to be the closest
+vector to vd .
+   Asymptotically (as m → ∞ for s a fixed integer), n = s + 1 runs suffice as the worst-case upper bound on vd
+tends to zero [29, Eqs. 5.22–5.23]. At finite parameterizations, however, additional runs beyond s + 1 are typically
+needed [29, Section 5.5.10] to ensure a sufficiently high probability of recovering ud , and hence d, from vd .
+   Ekerå explains [5, Section 6.2.2] (see also [29, Section 5.5.10]) how to select ς, and how to estimate the number
+of runs n required to reach a given success probability of recovering d in the classical post-processing when solving
+via Babai’s nearest-plane algorithm [76] without performing a bounded enumeration. Ekerå furthermore explains
+how the estimates may be verified by simulating the quantum part of the algorithm (for known d) and running the
+classical post-processing with respect to simulated quantum algorithm outputs. All required estimation and simulation
+procedures are implemented in the Qunundrum suite of MPI programs [38].
+   In this work, for the secp256k1 curve, we let s = 16 (so that ℓ = ⌈m/s⌉ = 16 matches the window size w = 16). The
+estimation procedure (as implemented in Qunundrum) then indicates that we may, e.g., pick ς = 13 and execute 33
+runs to achieve a success probability ≥ 99% of recovering d in the classical post-processing with η1 = . . . = ηn = 0.
+Meanwhile, the simulation procedure, as implemented in Qunundrum, with 104 sampled output sets, for four d selected
+uniformly at random from [0, r), indicates that we need to make 36 runs. We pick n = 37 runs to have a slight margin.
+   It is possible to pick slightly smaller ς but for the reasons explained in the previous section the quantum cost would
+then be basically the same (since w = 16). It is furthermore possible to select slightly larger ς, up to ς = w = 16, at
+basically the same quantum cost, but our simulations indicate that we would then still need to make 36 runs.
+
+
+                                           C.   Notes on further optimizations
+
+   When windowing over the control registers, the w-qubit window is first initialized and used to perform a lookup, after
+which the semi-classical QFT is applied to the window which involves it being measured. The classical measurement
+results are then fed forward to the next iteration. This implies that when windowing, we do not necessarily need to
+prepare each window in a uniform superposition; rather, we can initialize each window to any superposition we wish,
+as long as there is no quantum dependency on other windows or on other registers.
+   As pointed out recently by Guang et al. [77], who analyze Ekerå’s modified version [5] of Shor’s algorithm with AI
+assistance, it is beneficial to initialize the top window in the two control registers to a sine-like distribution instead
+of a uniform distribution. Similar observations have been made earlier, e.g., by Regev [78] (see also the extensions
+in [79]), who initializes the control registers in his variation of Shor’s algorithm to a discretized Gaussian distribution
+where the top bits approximate the Gaussian and the other bits are uniform.
+   Initializing the top window of the first control register to a sine-like distribution helps to suppress subsidiary peaks,
+allowing a smaller value of ς to be used (around 2–3) while still guaranteeing that η1 = . . . = ηn = 0 when making
+tradeoffs and solving in n independent runs. Otherwise stated, it increases the probability of observing a pair for
+which |η| ≤ Bη for fixed Bη in each run of the quantum algorithm. Analogously, initializing the top window of the
+                                                                                                                                                       10
+
+                                                                             Public key P arrives
+
+                               1. Pre-key priming                                                 2. Post-key                            3. Solve
+                1 windowed lookup and 16 WPAs per machine
+
+               |+⟩              MQFT   ···     |+⟩                 MQFT                    |+⟩                MQFT
+                     (1)                             (1)
+ M1 |[0]G⟩     +[a17 2256 ]G           ···      +[a1 20 ]G                     |ψu1 ⟩        −[b(1) ]P
+
+               |+⟩              MQFT   ···     |+⟩                 MQFT                    |+⟩                MQFT
+                     (2)                             (2)
+ M2 |[0]G⟩     +[a17 2256 ]G           ···      +[a1 20 ]G                     |ψu2 ⟩        −[b(2) ]P
+
+               |+⟩              MQFT   ···     |+⟩                 MQFT                    |+⟩                MQFT          {ki }37
+                                                                                                                                 i=1
+                  (3)                              (3)                         |ψu3 ⟩              (3)
+ M3 |[0]G⟩     +[a17 2256 ]G           ···      +[a1 20 ]G                                   −[b         ]P
+
+   ..                                    ..                                       ..               ..
+    .                                     .                                        .                .
+               |+⟩              MQFT   ···     |+⟩                 MQFT                    |+⟩                MQFT
+                     (37)                            (37) 0
+M37 |[0]G⟩     +[a17 2256 ]G           ···      +[a1       2 ]G                |ψu37 ⟩      −[b(37) ]P                                  Babai CVP
+                                                                                                                                       vd 7→ ud ∈ L0
+                                                                  {ji }37
+                                                                       i=1
+
+
+
+                                   Lenstra–Lenstra–Lovász (LLL)
+                                                                                                 Reduced basis for L0                      Key d
+                                  LLL-reduce the basis A0 (j1 , . . . , j37 )
+
+
+                                                                                                         May be repeated for multiple target keys
+
+
+FIG. 2. Independent priming across a fleet of n = 37 machines (operating independently, in parallel) with s = 16, ℓ = ⌈m/s⌉ =
+16, ς = 13, w = 16. Each horizontal wire Mi represents the work register on machine i, while each short |+⟩ stub to the right
+above a WPA represents the recycled w-qubit control register window terminated by semi-classical QFT measurement (MQFT ).
+Double arrows denote classical data flow. (1) Pre-key priming: Starting from |[0] G⟩, each machine i sequentially executes
+                                 (i)                (i)
+⌈(m + ς)/w⌉ = 17 WPAs (+[a17 2256 ] G, . . . , +[a1 20 ] G), iteratively recycling its w-qubit control register window to obtain
+ji ∈ [0, 2m+ς ) and collapsing its work register into an unrelated eigenstate |ψui ⟩ (u1 ̸= u2 ̸= · · · ̸= u37 ). Each initial WPA is
+implemented as a windowed lookup, however, since it simply adds to [0] G. As the 38 × 38 basis A0 (j1 , . . . , j37 ) (see Eq. (6),
+with ηi = 0) of the lattice L0 depends only on {ji }37 i=1 , the basis may be LLL-reduced before P arrives. (2) Post-key: Once
+P = [d] G arrives, each machine executes 1 WPA (−[b(i) ] P , ∼ 21 s) on |ψui ⟩, and performs a QFT on and measures its w-qubit
+control register (MQFT ) to obtain ki . (3) Solve: {ki }37   i=1 defines the target vector vd = (−2
+                                                                                                     253
+                                                                                                          k1 , . . . , −2253 k37 , 0). Upon
+                                         0                                                                0
+input of vd and the reduced basis for L , Babai’s nearest-plane algorithm [76] snaps vd 7→ ud ∈ L in milliseconds, yielding d
+with success probability ≥ 99%.
+
+
+second control register to a sine-like distribution increases the probability of observing a pair for which |∆| ≤ B∆ for
+fixed B∆ in each run of the quantum algorithm, slightly reducing the search space when solving in a single run, and
+allowing fewer runs to be made when solving in multiple runs via tradeoffs.
+   Specifically, when solving in multiple runs (see Section II B 2), our preliminary AI-assisted estimates indicate that
+n = 19 runs then suffice to reach ≥ 99% success probability in the classical post-processing, as opposed to the at most
+n = 37 runs that we report in Section II B 2 and elsewhere in this paper. It appears straightforward (due to linearity)
+to adapt the new exact analysis in [5] to the setting where the top windows are non-uniform, but since we have not
+yet done this by hand (only by using AI) and do not, as of yet, have a complete estimation framework available that
+we trust, we report the higher number of runs. When solving in a single run (see Section II B 1), the effect of the
+reduced search space is more modest; it could allow ∆ℓ to be slightly increased, but since we are windowing the cost
+would be the same unless ∆ℓ is increased by w. We could of course also reduce ς, but this has no effect since we cost
+the processing of the ς padding qubits as the cost of performing a single WPA; it is hence the same for 0 < ς ≤ w.
+
+
+                                                     III.     INDEPENDENT PRIMING
+
+  Independent priming runs Ekerå’s modified version of Shor’s algorithm, as described in Section II B 2, in parallel
+across n ≥ s classically networked machines, with each machine independently priming its own work register in the
+pre-key phase before the target public key arrives. Setting s = ⌈m/w⌉ then compresses the post-key phase to a single
+windowed group operation per machine, provided m is small enough in relation to w = ℓ to keep the number of
+machines n, and solving the CVP in the (n + 1)-dimensional lattice L0 in the post-processing, feasible.
+                                                                                                                          11
+
+ For the secp256k1 curve (for which m = 256), we use s = 16, ℓ = ⌈m/s⌉ = 16, ς = 13, w = 16, and a fleet of n = 37
+machines running independently, in parallel, to prepare the state in Eq. (2) and perform readouts:
+
+ 1. Pre-key priming phase (before the public key arrives): Each machine i ∈ {1, . . . , n} computes [a] G, requiring
+    ⌈(m + ς)/w⌉ − 1 = 16 WPAs, and applies an interleaved QFT of size 2m+ς and measures to obtain ji .
+ 2. Post-key phase (after the public key arrives): Upon learning the public key P , each machine computes [−b] P ,
+    requiring ⌈ℓ/w⌉ = 1 WPA, and then applies a QFT of size 2ℓ and measures to obtain ki .
+ 3. Classical post-processing: As soon as j1 , . . . , jn have been read out in the pre-key priming phase, these
+    frequencies are used to set up the (n + 1)-dimensional basis A0 (j1 , . . . , jn ) for the lattice L0 from Eq. (6), which
+    is then reduced with LLL [74], yielding an LLL-reduced basis for L0 and its Gram–Schmidt (GS) decomposition.
+    As soon as k1 , . . . , kn have been read out in the post-key phase, these frequencies are used to set up the
+    target vector vd = (−2m+ς−ℓ k1 , . . . , −2m+ς−ℓ kn , 0), which is then snapped to ud with Babai’s nearest-plane
+    algorithm [76] (in milliseconds) given the LLL-reduced basis for L0 and its GS decomposition, yielding d.
+
+  Since the n machines in the fleet operate independently, in parallel, each machine executes the full quantum circuit,
+resulting in n(⌈(m + ς)/w⌉ − 1 + ⌈ℓ/w⌉) = 37 · (16 + 1) = 629 WPAs being performed in total across the fleet.
+  As explained in the introduction, the cost of performing the comparatively expensive priming can be amortized
+over multiple target keys by re-using the primed state. When targeting multiple keys and re-using the primed state,
+the ji are the same for each key, as is the lattice basis, so it only has to be reduced once. Furthermore, the ηi are the
+same for each key, so in the unlikely event that the ηi are not all zero, and we have to perform a small search to find
+the correct ηi , we only have to perform this search for the first key: we then know the correct ηi for the primed state.
+
+
+                                              IV.   CLONED PRIMING
+
+   Whereas independent priming requires only classical communication between machines, and works by indepen-
+dently executing Ekerå’s multi-run version of Shor’s algorithm across n machines in parallel (see Section III), cloned
+priming uses quantum communication prior to the pre-key phase to distribute a single run of Eq. (2) across a fleet
+of n = ⌈ℓ/w⌉ machines. Because all n machines contribute to estimating a single frequency pair (j, k), single-run
+parameterizations apply (such as Section II B 1 for known-order groups [5], or Ekerå–Håstad’s algorithm [9] for short
+discrete logarithms) instead of multi-run tradeoffs (Section II B 2). Hence, a smaller fleet suffices to reach a post-key
+latency of 1 windowed group operation per machine, and the pre-key operations are divided across the fleet as well.
+   Distributing Eq. (2) across n machines while retaining control qubit recycling requires care. On a single machine,
+all windows of a and b act sequentially on one work register initialized to |[0] G⟩. If n machines instead initialized
+separate work registers to |[0] G⟩ and applied distinct windows locally, the work registers would record which machine
+applied which window and prevent interference in the QFTs; on the other hand, combining partial results quantumly
+in a binary tree prevents early measurement for control qubit recycling (see Section I A 3).
+   To see how separate machines can evaluate distinct windows without combining registers in the post-key phase,
+recall how Shor’s algorithm acts in the basis of orthonormal group-increment eigenstates of ⟨G⟩ [22] (termed χ-states
+in [39, 40]):
+                                     r−1
+                                 1 X −ux
+                         |ψu ⟩ = √      ω  |[x] G⟩,         ωr = e2πi/r ,     u ∈ {0, . . . , r − 1}.                    (7)
+                                   r x=0 r
+
+Adding [y] G to |ψu ⟩ shifts the summation index by y mod r and kicks back the phase ωruy while leaving |ψu ⟩ unchanged:
+                                                                                                               Pr−1
+|X⟩ 7→ |X + [y] G⟩ maps |ψu ⟩ 7→ ωruy |ψu ⟩. On a single machine, the initial work-register state |[0] G⟩ = √1r u = 0 |ψu ⟩
+is an equal superposition of all r eigenstates. In the idealized algorithm (Eq. (1)), computing [a] G, applying the
+first QFT, and measuring j collapses the work register onto the single random eigenstate |ψu ⟩ with u = (−j) mod r
+(and under the power-of-two QFT in Eq. (2), onto a narrow superposition of eigenstates |ψu ⟩ peaked near u ≈
+−rj/2m+ς mod r), after which subtracting [b] P = [bd] G in the post-key phase kicks back ωr−ubd onto the b register
+without altering |ψu ⟩. In independent priming (Fig. 2), each of the n unlinked machines runs this pre-key measurement
+independently and collapses onto an unrelated random eigenstate |ψui ⟩, which is why n ≥ s runs and lattice-based
+post-processing are required. If instead all n machines held n copies |ψu ⟩⊗n of the same eigenstate,Pmachine i could
+                                                                                      Qn                u n x
+add its window [xi ] G locally
+                         Pn      and the n local phase kickbacks would multiply to i=1 ωruxi = ωr i=1 i , matching
+sequential addition of [ i=1 xi ] G on a single machine while allowing each machine’s control window to be measured
+and recycled immediately.
+                                                                                                                         12
+
+                               A.    Eigenstate cloning and parent-group equivalence
+
+  How can n machines obtain copies of the same eigenstate |ψu ⟩ when u is random or in superposition? Although un-
+known quantum states cannot be cloned in general, van Dam [39] and van Dam–Seroussi [40] observed that subtracting
+                                                                            Pr−1
+a second register prepared in the uniform subgroup superposition |Φ⟩ = √1r y = 0 |[y] G⟩ copies any eigenstate |ψu ⟩
+via phase kickback:
+Lemma 1 (Eigenstate copying via group subtraction [35, 39]). Given register A in |ψu ⟩ and register B in |Φ⟩, the
+reversible in-place group subtraction A ← A − B produces
+                                                         A←A−B
+                                         |ψu ⟩A ⊗ |Φ⟩B −−−−−−→ |ψu ⟩A ⊗ |ψu ⟩B .                                        (8)
+
+Proof. Conditioned on register B holding |[y] G⟩B , subtracting B from A adds [−y] G to |ψu ⟩A , kicking back the phase
+ωr−uy onto |[y] G⟩B :
+                               r−1
+                                           !                    r−1
+                                                                                 !
+                            1 X                              1 X −uy
+                 |ψu ⟩A ⊗ √        |[y] G⟩B 7→ |ψu ⟩A ⊗ √           ω    |[y] G⟩B = |ψu ⟩A ⊗ |ψu ⟩B .
+                             r y=0                            r y=0 r
+
+   A natural first idea would be to execute the pre-key priming phase on machine 1 to collapse its work register onto a
+primed state, and then apply Lemma 1 to copy that state onto machines 2, . . . , n before P arrives. However, priming
+on one machine first would still force machine 1 to execute all pre-key group operations sequentially.
+   Instead, by linearity, the subtraction A ← A − B in Lemma 1 P       copies every branch of a superposition of eigenstates
+                                                                          r−1
+simultaneously. Since the unprimed initial state |[0] G⟩ = √1r u = 0 |ψu ⟩ is already an equal superposition of all
+r eigenstates, initializing machine 1 to |[0] G⟩ and machines 2, . . . , n to |Φ⟩ and applying n − 1 subtractions A ← A − B
+in a binary tree of ⌈log2 n⌉ parallel rounds (1 → 2 → 4 → · · · → n) entangles the fleet before priming into
+                                                          r−1
+                                                     1 X
+                                                     √       |ψu ⟩⊗n .                                                  (9)
+                                                       r u=0
+
+Distributing the pre-key windows of a across the n machines and measuring j via the semi-classical QFT now projects
+all n machines together onto the same primed eigenstate branch (just as measuring j did on a single machine), after
+which distributing the post-key windows of b reduces the post-key phase to 1 windowed operation per machine.
+   A subtlety arises when preparing the uniform superposition consumed by each copy step in general DLP settings.
+On prime-order elliptic curves such as secp256k1, ⟨G⟩ is the entire curve group E(Fp ). In many other settings,
+however, ⟨G⟩ is a proper subgroup of a larger finite abelian parent group G of order |G| = cr (c > 1) in which elements
+are represented and arithmetic is performed: examples include elliptic curves with cofactor c > 1 such as Curve25519
+and Ed25519 (with c = 8; see Sections I C 2 and I C 3), as well as Schnorr subgroups and safe-prime subgroups of
+F∗p (Section I D, where elements are represented modulo p, c = (p − 1)/r is exponentially large for Schnorr groups,
+and, in our additive notation, [x] G and A − B denote Gx mod p and A · B −1 mod p), respectively. Preparing |Φ⟩
+restricted to ⟨G⟩ can be costly: post-selecting onto ⟨G⟩ succeeds only with probability 1/c and requires a coherent
+subgroup-membership test, in general an exponentiation by r taking Ω(log r) sequential group operations per machine,
+exceeding the depth of priming itself. By contrast, preparing the uniform superposition over the full parent group,
+                                                           1 X
+                                                  |ΦG ⟩ = p           |Y ⟩,                                            (10)
+                                                            |G| Y ∈ G
+
+requires at most a few field operations (see Section IV B).
+  Subtracting elements of |ΦG ⟩ outside ⟨G⟩ during cloning shifts the work registers across cosets of ⟨G⟩ in G. Never-
+theless, replacing |Φ⟩ by |ΦG ⟩ still maps the subgroup eigenstates {|ψu ⟩} onto mutually orthonormal n-register states
+with the identical +G phase kickback, so any distributed sequence of controlled additions in ⟨G⟩ behaves identically
+to sequential evaluation on a single register:
+Theorem 1 (Parallelizing controlled group additions). Let ⟨G⟩ ⊆ G be a cyclic subgroup of order r in a finite abelian
+parent group G. Consider a set of control registers coupled to a single work register initialized to |[0] G⟩, on which
+a sequence of controlled additions +[x1 ] G, . . . , +[xK ] G is applied before discarding the work register. Initializing
+register 1 to |[0] G⟩ and registers 2, . . . , n to |ΦG ⟩, executing n − 1 tree subtractions A ← A − B, applying each
+controlled addition +[xt ] G to any chosen work register in {1, . . . , n}, and discarding all n work registers induces the
+identical reduced quantum state on the control registers.
+                                                                                                                               13
+
+Proof. Writing G ∼   = ZN1 × · · · × ZNk as a direct product of cyclic groups, Eq. (7) applied to each factor gives
+an orthonormal basis of group-increment eigenstates {|ψ̃v ⟩} of G (tensor products across the k factors) such that
+                                                   A←A−B
+Lemma 1 on each factor copies |ψ̃v ⟩A ⊗ |ΦG ⟩B −−−−−−→ |ψ̃v ⟩A ⊗ |ψ̃v ⟩B . Let λv denote the eigenvalue of |ψ̃v ⟩ under
+addition of G.
+  Since ⟨G⟩ ⊆ G, each unit vector |ψu ⟩ in Eq. (7) lies in the state space of G and expands in {|ψ̃v ⟩} as |ψu ⟩ =
+                                2                                                   u
+P                    P                                                       P                       P
+  v αu,v |ψ̃v ⟩ with   v |αu,v | = 1. Applying +G to both sides gives           v (ωr αu,v )|ψ̃v ⟩ =  v (λv αu,v )|ψ̃v ⟩; matching
+coefficients in the orthonormal basis {|ψ̃v ⟩} gives (ωru − λv )αu,v = 0, so αu,v = 0 whenever λv ̸= ωru .
+  Because each tree subtraction against |ΦG ⟩ copies |ψ̃v ⟩ 7→ |ψ̃v ⟩⊗n , linearity maps each |ψu ⟩ to
+                                                          X
+                                                |Ψ
+                                                 e u⟩ =         αu,v |ψ̃v ⟩⊗n ,
+                                                          λv = ωru
+
+                                                                                                                   u′
+                          Pr−1                Pr−1 e                  ′
+and maps |[0] G⟩ = √1r u = 0 |ψu ⟩ to √1r u = 0 |Ψ                                                          u
+                                                      u ⟩. For u ̸= u , the sums run over disjoint sets (ωr ̸= ωr ), so
+
+⟨Ψ    e u′ ⟩ = 0; for u = u′ , ⟨Ψ
+ eu | Ψ                              e u⟩ = P
+                                eu | Ψ                    2
+                                                 u |αu,v | = ⟨ψu | ψu ⟩ = 1. Moreover, every |ψ̃v ⟩ appearing in |Ψu ⟩ has
+                                                                                                                  e
+                                         λv = ωr
+                    u                                                           e u ⟩ by ωruxt .
++G-eigenvalue λv = ωr , so adding [xt ] G on any of the n registers multiplies |Ψ              Thus the orthonormal
+eigenstates {|ψu ⟩} of the single work register are simply replaced by mutually orthonormal n-register states {|Ψ e u ⟩}
+                                     uxt
+that kick back the identical phase ωr at every step, leaving the identical reduced state on the control registers once
+the work registers are discarded.
+  Because the n machines exchange no quantum states after tree cloning, executing the remaining circuit without
+further quantum communication requires the control windows to be prepared in a separable state across machines
+and read out using only local operations and classical communication. Ekerå’s algorithm (Eq. (2)) satisfies both
+requirements: each window is initialized locally (e.g., in |+⟩⊗w ), and the power-of-two QFT decomposes via the
+semi-classical QFT [20] into local single-qubit rotations, measurements, and classical feed-forward across machines,
+yielding the identical distribution Pr(j, k) as on a single machine (and across multiple target keys when re-using the
+primed state [5, Appendix A]).
+
+
+                                  B.   Preparing uniform parent-group superpositions
+
+  With Theorem 1 in hand, it suffices to prepare |ΦG ⟩ over a convenient parent group G ⊇ ⟨G⟩:
+    • Prime-field multiplicative groups F∗p (Schnorr and safe-prime FFDLP): Letting G = F∗p , the state |ΦG ⟩ =
+            Pp−1
+      √1
+       p−1    z=1 |z⟩ on mp = ⌈log2 p⌉ qubits can be prepared directly in O(mp ) Toffoli gates via inequality testing
+      and single-round amplitude amplification [80, Section III.D], without group exponentiations or post-selection.
+    • Composite-modulus groups Z∗N (short-DLP factoring): For an RSA modulus N = q1 q2 (a product of two
+      balanced primes), the parent group G = Z∗N is non-cyclic while the base G ∈ Z∗N generates a cyclic subgroup
+                                                                                                              PN −1
+      ⟨G⟩ ⊂ Z∗N . Once N is known, the same inequality-testing circuit with bound N prepares √N1−1 z=1 |z⟩
+                                                                                  √
+      within trace distance O(N −1/4 ) of |ΦZ∗N ⟩ (since only N − 1 − φ(N ) = O( N ) integers in {1, . . . , N − 1} are
+      not coprime to N ), allowing a single run of Ekerå–Håstad’s short-DLP factoring reduction [9] to be parallelized
+      across n machines, though cloning cannot precede learning N .
+    • Elliptic curves E(Fp ): Letting G = E(Fp ) handles curves of arbitrary cofactor c = |E(Fp )|/r ≥ 1. Starting
+                                                                        Pp−1
+      from two mp -qubit registers in the uniform field superposition p1 x, y = 0 |x⟩|y⟩ (prepared in O(mp ) Toffoli gates
+      per register [80, Section III.D], or via Hadamard gates |+⟩⊗mp when 1 − p/2mp is negligible), superposition
+      masking [41] and post-selection prepare a uniform superposition over affine curve points.
+Theorem 2 (Quadratic residue projection for general curves). For any non-singular elliptic curve E : y 2 = x3 +ax+b
+over Fp , there exists a quantum circuit using one modular squaring, one modular cubing, one modular inverse, one
+modular multiplication, and one quantum-classical modular multiplication that, starting from a uniform superposition
+over F2p , produces a uniform superposition over all affine points of E(Fp ) with y ̸= 0, succeeding with probability ≈ 1/2.
+                                                  −2
+Proof. Coherently compute t ≡ (x3 +ax+b)·y           mod p for y ̸= 0 (and t = 0 when y = 0) into an ancilla and measure t.
+                                     1
+                                            |x⟩|y⟩ over all (x, y) ∈ Fp × F∗p with y 2 = (x3 + ax + b)/t. If t is a quadratic
+                                         P
+For t ̸= 0, the state collapses to √N
+                                       t                          √
+residue in F∗p (probability ≈ 1/2), classically compute α = t mod p and apply y ← α · y mod p. The map y 7→ αy
+(with α2 = t, α ̸= 0) is a bijection on F∗p , and the rescaled coordinates satisfy (αy)2 = t · (x3 + ax + b)/t = x3 + ax + b,
+producing a uniform superposition over all affine curve points with y ̸= 0.
+                                                                                                                        14
+
+
+   x = init_uniform_mod(p) # (1/sqrt(p)) sum_{x=0}^{p-1} |x>
+   y = init_uniform_mod(p)
+   t = measure((x**3 + a*x + b) * inv(y**2) % p)
+   alpha = sqrt_mod(t, p)
+   if t == 0 or alpha is None:
+       retry # ~50% rejection (t == 0 or not a quadratic residue)
+   y = (y * alpha) % p
+   return x, y
+
+
+  The same quadratic-residue projection applies directly to Montgomery curves By 2 = x3 + Ax2 + x (such as
+Curve25519 [57], setting t ≡ B −1 (x3 + Ax2 + x)y −2 mod p) and, via birational equivalence (or setting t ≡ (1 −
+ax2 )(1 − dx2 )−1 y −2 mod p when d is a non-square), to complete twisted Edwards curves ax2 + y 2 = 1 + dx2 y 2 (such
+as Ed25519 [81]), with Theorem 1 accommodating their cofactor c = 8.
+  For j-invariant 0 curves (a = 0) with gcd(6, p − 1) = 6, including secp256k1 (E : y 2 = x3 + 7 over Fp with
+p = 2256 − 232 − 977, where c = 1 and 1 − p/2256 < 2−223 so |+⟩⊗256 prepares each uniform field register), a sixth-root
+scaling isomorphism eliminates the modular inversion in Theorem 2, reducing both the qubit count and the Toffoli
+count:
+
+Theorem 3 (Sixth-root isomorphism for j-invariant 0 curves). For any non-singular j-invariant 0 curve E : y 2 =
+x3 + b over Fp with gcd(6, p − 1) = 6, there exists a quantum circuit using one modular squaring, one modular
+cubing, and two quantum-classical modular multiplications (and zero modular inverses) that, starting from a uniform
+superposition over F2p , produces a uniform superposition over all |E(Fp )| − 1 affine points of E(Fp ), succeeding with
+probability ≈ 1/6. The output state is independent of the measurement outcome.
+
+Proof. Coherently compute b̃ ≡ y 2 −x3 mod p and measure b̃. For b̃ ̸= 0, the state collapses to a uniform superposition
+over the Nb̃ affine points of Eb̃ : y 2 = x3 + b̃. If b/b̃ is a sixth-power residue in F∗p (probability ≈ 1/6), classically
+compute λ = (b/b̃)1/6 mod p and apply (x, y) ← (λ2 x, λ3 y) mod p. The scaling maps Eb̃ to E since (λ3 y)2 −
+(λ2 x)3 = λ6 (y 2 − x3 ) = λ6 b̃ = b. Since this map is a bijection and isomorphic curves have the same group order
+                                                                                      ′   ′
+|Eb̃ (Fp )| = |E(Fp )|, the output state |Φaffine ⟩ = √ 1
+                                                                P
+                                                    |E(Fp )|−1    (x′ ,y ′ )∈E(Fp ) |x ⟩|y ⟩ is identical for all valid b̃.
+
+
+
+
+   x = init_uniform_mod(p) # (1/sqrt(p)) sum_{x=0}^{p-1} |x>
+   y = init_uniform_mod(p)
+   measured = measure((y**2 - x**3) % p)
+   if measured == 0:
+       retry
+
+   # Classically solve for S in (y * S**3)**2 == (x * S**2)**3 + b.
+   measured_s6 = b * pow(measured, -1, p) % p
+   measured_s = sixth_root_mod(measured_s6, p)
+   if measured_s is None:
+       retry # ~5/6 rejection (b/measured not a sixth-power residue)
+   measured_y_mult = pow(measured_s, 3, p)
+   measured_x_mult = pow(measured_s, 2, p)
+
+   # Scale the points onto the curve.
+   x = (x * measured_x_mult) % p
+   y = (y * measured_y_mult) % p
+
+   return x, y
+
+  For prime-order curves such as secp256k1 (|E(Fp )| = r > 2, where no affine point has y = 0), both Theorems 2
+and 3 omit only the point at infinity [0] G, while on even-cofactor curves such as Curve25519 and Ed25519, Theorem 2
+omits [0] G together with at most three
+                                     √    affine 2-torsion points having y = 0. In either case, the per-copy trace distance
+to |ΦE(Fp ) ⟩ is O(|E(Fp )|−1/2 ) (1/ r ≈ 2−128 for secp256k1), and because exceptional inputs (A = [0] G, B = [0] G,
+or Ax = Bx ) in affine Weierstrass subtraction carry amplitude norm O(|E(Fp )|−1/2 ) per subtraction just as in single-
+machine ECDLP circuitsp [11, 82], the total trace-distance deviation from Theorem 1 across at most n − 1 ≤ 15 tree
+subtractions is O(n/ |E(Fp )|) (≲ 2−121 for secp256k1), which is negligible compared to physical gate noise.
+                                                                                                                                                      15
+
+                                                                                      Public key P arrives
+
+               1. Tree cloning                       2. Parallel pre-key priming                                     3. Post-key         4. Solve
+            Seed   R1      R2       R3
+                                              |+⟩             MQFT   |+⟩             MQFT                      |+⟩             MQFT
+ M1   |Φ⟩                                     +[a17 2256 ]G          +[a13 2192 ]G                             −[b13 2192 ]P
+                                              |+⟩             MQFT   |+⟩             MQFT                      |+⟩             MQFT
+ M2   |0⟩     −y                              +[a16 2240 ]G          +[a12 2176 ]G                             −[b12 2176 ]P
+                                              |+⟩             MQFT   |+⟩             MQFT                      |+⟩             MQFT
+ M3   |Φ⟩                                     +[a15 2224 ]G          +[a11 2160 ]G                             −[b11 2160 ]P
+                                              |+⟩             MQFT   |+⟩             MQFT                      |+⟩             MQFT
+ M4   |Φ⟩                                     +[a14 2208 ]G          +[a10 2144 ]G                             −[b10 2144 ]P
+                                                                     |+⟩             MQFT                      |+⟩             MQFT
+ M5   |Φ⟩                                                            +[a9 2128 ]G                               −[b9 2128 ]P
+                                                                     |+⟩             MQFT                      |+⟩             MQFT
+
+
+
+
+                                                                                            Shared |ψu ⟩⊗13
+ M6   |Φ⟩                                                            +[a8 2112 ]G                               −[b8 2112 ]P
+                                                                     |+⟩             MQFT                      |+⟩             MQFT
+ M7   |Φ⟩                                                             +[a7 296 ]G                               −[b7 296 ]P
+                                                                     |+⟩             MQFT                      |+⟩             MQFT
+ M8   |Φ⟩                                                             +[a6 280 ]G                               −[b6 280 ]P
+                                                                     |+⟩             MQFT                      |+⟩             MQFT
+ M9   |Φ⟩                                                             +[a5 264 ]G                               −[b5 264 ]P
+                                                                     |+⟩             MQFT                      |+⟩             MQFT
+M10   |Φ⟩                                                             +[a4 248 ]G                               −[b4 248 ]P
+                                                                     |+⟩             MQFT                      |+⟩             MQFT
+M11   |Φ⟩                                                             +[a3 232 ]G                               −[b3 232 ]P             Pollard-λ
+                                                                     |+⟩             MQFT                      |+⟩             MQFT    on short DLP
+M12   |Φ⟩                                                             +[a2 216 ]G                               −[b2 216 ]P
+                                                                     |+⟩             MQFT                      |+⟩             MQFT
+M13   |Φ⟩                                                             +[a1 20 ]G                                 −[b1 20 ]P               Key d
+                                                                                                                               k
+                                                                           Shared j
+
+                                                                                                              May be repeated for multiple target keys
+
+
+FIG. 3. Cloned priming across a fleet of n = 13 machines (operating in parallel) with ∆ℓ = 48, ℓ = m − ∆ℓ = 208, ς = 13,
+w = 16. (1) Tree cloning: Machine M1 prepares the uniform curve superposition |Φ⟩ and entangles with M2 (|0⟩) via
+transversal CNOTs and modular y-negation (−y, 0 PAs). Three parallel rounds (R1–R3) of distributed point subtraction
+A ← AP   − B (Fig. 4; solid square denotes source A, bullseye denotes target B initialized in |Φ⟩) expand every eigenstate branch
+to √1r r−1u = 0 |ψu ⟩
+                      ⊗13
+                           across 2 → 4 → 8 → 13 machines (11 bare PAs). No quantum communication is used past the dotted
+line after R3. (2) Parallel priming: The m + ς = 269 qubits of a are split into 17 windows (13-bit a17 plus sixteen w-bit
+windows a16 , . . . , a1 ), each controlled by a short-lived |+⟩ window control stub above the work register wire and terminated
+by a semi-classical QFT measurement (MQFT ). Machines M1 , . . . , M4 first execute a17 , . . . , a14 , measure their control stubs
+(MQFT ), and recycle those control qubits while forwarding the classical QFT bits (double arrows) into the second wave, where
+all 13 machines execute a13 , . . . , a1 in parallel. Microsecond-scale classical feed-forward across MQFT assembles a single shared
+outcome j ∈ [0, 2269 ), leaving every branch in identical primed copies |ψu ⟩⊗13 . (3) Post-key: The ℓ = 208 qubits of b
+are split into thirteen w-bit windows (b13 , . . . , b1 ). When the public key P = [d] G arrives, all 13 machines execute 1 WPA
+(−[bi 2(i−1)16 ] P ) in parallel (requiring ∼ 21 s) followed by MQFT feed-forward to obtain k ∈ [0, 2208 ). (4) Solve: (j, k) yields
+a short DLP that can be solved with Pollard-λ in a fraction of a second (assuming some pre-computation that depends only
+on G, not on P ), yielding d with ≥ 99% success probability.
+
+
+                                     C.   Protocol and costs for the secp256k1 curve
+
+  To execute A ← A−B between a source machine holding A and a target machine holding B using minimal quantum
+communication in any finite abelian parent group G, the source machine can copy B into a |0⟩-initialized ancilla via
+transversal CNOT gates across the quantum channel, run a local reversible circuit for A ← A − B (keeping all Toffoli
+gates on the source machine), and uncompute the ancilla via an X-basis measurement (MX ) with classical Pauli-Z
+corrections on the target machine [83]. In F∗p , this local operation A ← A · B −1 mod p requires an in-place modular
+division, whereas Montgomery and twisted Edwards curves such as Curve25519 and Ed25519 can either use native
+addition formulas or be mapped classically into short Weierstrass form. On a short Weierstrass curve y 2 = x3 + ax + b,
+                                                                                                                                                      16
+       mp
+Bx                         Z                                            Z                                  Z                               Bx → Ax
+
+       mp
+By                                           Z                                                                                Z            By → Ay
+
+Target (|Φ⟩)
+Source (|ψu ⟩)
+
+       mp        input               input                      input                              input              input
+ |0⟩                      MX   |0⟩           MX           |0⟩           MX                   |0⟩           MX   |0⟩           MX
+                   a                   a                          a                                  a                  a
+       mp                                         input                              input
+Ax               −= a                                           += 3a        −= a2                 −= a                            ×= −1   (A − B)x → Ax
+                                                    a                                  a
+       mp                                                                    input
+Ay                                   += a         /= a                               ×= a                             += a                 (A − B)y → Ay
+                                                                               a
+
+
+FIG. 4. Distributed point subtraction A ← A − B across two machines during binary-tree cloning, adapting the single-machine
+in-place point-addition circuit of [27, Fig. 20]. The target machine (top) prepares the uniform superposition state |Φ⟩ in register
+B = (Bx , By ), where each coordinate wire has width mp = ⌈log2 p⌉ qubits (256 for secp256k1). The source machine (bottom)
+holds eigenstate branch |ψu ⟩ in register A = (Ax , Ay ) and executes all modular arithmetic locally: to add or subtract a target
+coordinate, a single mp -qubit ancilla register on the source machine is initialized in |0⟩, populated via transversal CNOT gates
+across the quantum channel, used as the read-only operand (input a), and uncomputed via X-basis measurement (MX ) with
+classical Pauli-Z corrections. Via phase kickback (Lemma 1), register B becomes a copy of |ψu ⟩ (B → A), while relabeling
+(A − B) → A preserves |ψu ⟩ on the source machine.
+
+
+using chord slope λ = (Ay + By )/(Ax − Bx ), the difference C = A − B = A + (Bx , −By ) has coordinates
+
+                                                  Cx = λ2 − Ax − Bx ,
+                                                                                                                                                     (11)
+                                                  Cy = λ(Ax − Cx ) − Ay = λ(Bx − Cx ) + By .
+
+  To evaluate Eq. (11) in place on (Ax , Ay ), we partition the single-machine point-addition sequence of [27, Fig. 20]
+(see also [82, Fig. 10], replacing By with −By to compute A − B instead of A + B) across the two machines (Fig. 4):
+
+                         1 (interact): Ax −= Bx , Ay += By                                   (Ax = Ax − Bx , Ay = Ay + By ),
+                          2 (source): Ay /= Ax                                               (Ay = λ = (Ay + By )/(Ax − Bx )),
+                         3 (interact): Ax += 3Bx                                             (Ax = Ax + 2Bx ),
+                          4 (source):    Ax −= A2y                                           (Ax = Ax + 2Bx − λ2 = Bx − Cx ),                        (12)
+                          5 (source): Ay ×= Ax                                               (Ay = λ(Bx − Cx )),
+                         6 (interact): Ax −= Bx ,           Ay += By                         (Ax = −Cx , Ay = Cy ),
+                          7 (source): Ax ×= −1                                               (Ax = Cx ).
+
+  Because in-place modular division (Step 2) already requires an extra mp -qubit ancilla register [4, 13, 84] on the
+source machine, copying both Bx and By at once and retaining them throughout the point subtraction would waste
+2mp qubits of ancilla space. Instead, streaming one coordinate at a time through a single mp -qubit ancilla and
+uncomputing it via MX frees that register for re-use during Step 2: five transversal CNOT coordinate copies cross
+between machines (Steps 1, 3, and 6), while all modular division (Step 2), squaring (Step 4), and multiplication
+(Step 5) run locally on the source machine and account for nearly all Toffoli gates (CPA ).
+  For secp256k1 with w = 16, ∆ℓ = 48 [3, 14] (ℓ = 208), and ς = 13 (Section II B 1), a fleet of n = ⌈ℓ/w⌉ = 13
+machines executes cloned priming as follows (Fig. 3):
+   1. Tree cloning (before the pre-key phase): The first subtraction [0] G − B = −B needs 0 bare PAs: Machine 1
+      prepares |Φ⟩ (Theorem 3), copies (x, y) into |0⟩ on machine 2 via transversal CNOTs, and machine 2 negates y mod
+      p. Machines 3, . . . , 13 independently prepare |Φ⟩, and 3 parallel rounds of Fig. 4 (2 → 4 → 8 → 13) entangle the
+      fleet using n − 2 = 11 bare PAs, ending all quantum communication.
+   2. Pre-key priming phase (before P arrives): The ⌈(m + ς)/w⌉ = 17 windows of a (13-bit a17 plus sixteen 16-bit
+      windows) execute in two waves (4 machines followed by all 13, i.e., 1–2 WPAs per machine) and read out j ∈
+      [0, 2269 ) via the semi-classical QFT; within each wave, the WPAs run in parallel while only the microsecond-scale
+      single-qubit QFT measurements serialize classically.
+   3. Post-key phase (after P arrives): All 13 machines execute 1 WPA of [−b] P in parallel (∼ 21 s, using classically
+      broadcast lookup tables for −P ) and read out k ∈ [0, 2208 ) via semi-classical QFT feed-forward.
+                                                                                                                             17
+
+                    Metric                       Single              Independent         Cloned
+                                                 machine             priming             priming
+                    Tradeoff (s or ∆ℓ )          ∆ℓ = 48 (ℓ = 208)   s = 16 (ℓ = 16)     ∆ℓ = 48 (ℓ = 208)
+                    Padding (ς)                  13                  13                  13
+                    Machines                     1                   37                  13
+                    Communication                None                Classical           Quantum
+                    Pre-key WPAs / machine       16                  16                  1–2
+                    Post-key WPAs / machine      13                  1                   1
+                    Cloning PAs (fleet total)    0                   0                   11 (depth 3)
+                    WPAs (fleet total)           29                  629                 ≤ 41
+                    Post-processing              Pollard-λ           Lattice CVP         Pollard-λ
+
+TABLE II. Comparison of ECDLP attack strategies on the secp256k1 curve (for which m = 256). All three strategies use
+w = 16 and achieve a success probability ≥ 99%. Single machine: Uses Ekerå’s modified version of Shor’s algorithm on a
+single machine with ∆ℓ = 48, ς = 13 to trim the sequential post-key work from 16 to 13 WPAs. Cloned priming: Uses
+∆ℓ = 48, ς = 13 and a fleet of 13 quantumly networked machines entangled via an initial CNOT pair and 3 rounds of point
+subtraction before priming (4 machines execute 2 pre-key WPAs via qubit recycling and 9 execute 1 pre-key WPA, followed
+by 1 post-key WPA on all 13 machines; for comparison, setting ∆ℓ = 0, ς = 0 instead uses 16 machines at 1 pre-key WPA
+each and ≤ 46 WPA-equivalents). Independent priming: Uses s = 16, ς = 13 and a fleet of n = 37 classically networked
+machines. “Pollard-λ” refers to solving Eq. (5) via Pollard’s λ-algorithm [72, 73] with pre-computed tame walks as explained
+in [5, 30] (see Section II B 1). “Lattice CVP” refers to solving a closest vector problem (CVP) in a lattice as explained in [5]
+(see Section II B 2). WPA = windowed point addition; PA = bare point addition.
+
+
+  4. Classical post-processing: With ς = 13, Bη = 0, and B∆ = 20, (j, k) is Bη -B∆ -good with probability
+     ≥ 99% [5, Theorem 2], reducing Eq. (5) to a short DLP [t] G = X over |t| ≤ Bt ≤ 2∆ℓ (B∆ + 1/2) of search size
+     2Bt + 1 ≈ 253.4 (Section II B 1; see also [5, 29]). Pollard-λ [72, 73] finds t and hence d in ≈ 226.7 group operations
+     (on a single classical processor; the algorithm parallelizes linearly in the number of classical processors, and the
+     cost may be further reduced by pre-computing tame walks [5, 30]) within a fraction of a second.
+For general finite abelian parent groups G ⊇ ⟨G⟩, the same four steps apply using |ΦG ⟩ in Step 1 and, for short discrete
+logarithms [9], m + ℓ pre-key control bits in Step 2 (where m is defined as the bit length of d in the short case, and
+ς = ℓ) and 2-dimensional lattice-based post-processing in Step 4.
+   If desired, one may instead let ∆ℓ = 0, ς = 0 and use a fleet of n = m/w = 16 machines: tree cloning then
+uses 14 bare PAs in 3 rounds, every machine executes 1 pre-key WPA and 1 post-key WPA, and the post-processing
+searches |η|, |t| ≤ B∆ = 100 directly in milliseconds. Choosing ∆ℓ = 48 trims the fleet from 16 to 13 machines at the
+same 1-WPA post-key latency while raising the pre-key depth from 1 to 2 WPAs (since 16 windows across 13 machines
+already require two waves, leaving 10 machines idle in the first wave); adding the ς = 13 padding window a17 onto
+one otherwise-idle machine therefore suppresses all subsidiary peaks for which η ̸= 0 and shrinks B∆ from 100 to
+20 without increasing pre-key latency or fleet size (whereas increasing ς beyond 13 neither reduces B∆ further nor
+noticeably increases the success probability).
+   Across n = 13 machines (∆ℓ = 48, ς = 13), the fleet performs 11 bare PAs during cloning, 17 pre-key WPAs, and
+13 post-key WPAs, for a total of 30 WPAs + 11 bare PAs. Because a bare PA omits the 3 · 2w QROM lookup Toffolis
+of a WPA, this amounts to ≤ 41 WPA-equivalents in total, excluding initial |Φ⟩ preparation in Theorem 3 (≤ 46 for
+n = 16 with ∆ℓ = ς = 0), which is more than 15× smaller than the 629 WPAs required by independent priming
+across 37 machines (Table II). Cloning before priming also keeps every machine in a shallow-circuit regime (at most
+3 bare PAs, 1–2 pre-key WPAs, and 1 post-key WPA), whereas cloning after priming would force a single machine to
+execute 16 sequential WPAs first.
+   As explained in the introduction, the primed state may be re-used to target multiple keys, in which case all
+13 machines execute 1 WPA in parallel for each key followed by classical recovery, amortizing the tree-cloning and
+pre-key priming costs over the targeted keys. Furthermore, j and η remain the same across all keys targeted with a
+given primed state, so in the unlikely event that η ̸= 0, a small search to find η is required only for the first key.
+
+
+                                                    V.   CONCLUSION
+
+  We have shown how to parallelize Shor’s algorithm for the DLP across a fleet of primed quantum computers to
+reduce the post-key latency down to a single windowed group operation. The primed state may be re-used over and
+over again, allowing many keys to be targeted at the cost of a single windowed group operation per key.
+                                                                                                                              18
+
+   For the ECDLP on the secp256k1 elliptic curve [6] (for which m = 256, and with w = 16), the cost of the post-key
+phase is thus reduced from 14 WPAs as in [4] (with ∆ℓ = 32; or from 13 WPAs with ∆ℓ = 48) to just one WPA,
+bringing the on-spend attack time down to the runtime of a single WPA. With the WPA circuit of Häner et al. [14], a
+single WPA takes ∼ 21 seconds to perform on a fast-clock superconducting architecture, which is fast enough to launch
+on-spend attacks against in-flight transactions in Bitcoin, Ethereum, Bitcoin Cash, and other major cryptocurrencies,
+and, for curves of comparable size such as Curve25519 and Ed25519, to hijack live TLS sessions that fail to employ
+post-quantum cryptography, and to interfere with real-time safety-critical environments of Internet of Things devices.
+   For arbitrary m, our cloned priming protocol first entangles a fleet of n = ⌈ℓ/w⌉ ≤ ⌈m/w⌉ quantumly networked
+machines via a depth-⌈log2 n⌉ binary tree of group subtractions (Lemma 1 and Theorem 1), and then divides up both
+the pre-key and post-key phases across the fleet with no further quantum communication needed during these phases.
+The cloned priming protocol is generic; it works for the ECDLP as well as for the general and short FFDLP.
+   On the secp256k1 elliptic curve (and a fleet of n = 13 machines; 11 cloning point subtractions of depth 3 during
+cloned priming), the 17 pre-key WPAs are first divided up across the fleet (1–2 WPAs per machine), followed by
+13 post-key WPAs (1 WPA per machine) once the public key appears, to effectively execute Ekerå’s single-run
+variation [5] of Shor’s algorithm (with parameters ∆ℓ = 48, ς = 13). Ekerå’s classical post-processing then recovers
+the logarithm in a fraction of a second with success probability ≥ 99%.
+   Quantum networking remains an unresolved technological challenge [85], especially for superconducting qubit ar-
+chitectures. For this reason, we also introduced and analyzed independent priming, which executes Ekerå’s multi-run
+variation [5] of Shor’s algorithm with tradeoff factor s = ⌈m/w⌉ across a fleet of n ≥ s classically networked machines
+(with parameters s = 16, ς = 13, and n = 37 for the secp256k1 curve). Ekerå’s classical post-processing then recovers
+the logarithm in milliseconds with success probability ≥ 99% by solving a CVP in an (n + 1)-dimensional lattice.
+   For secp256k1, both approaches achieve single-WPA latency in the post-key phase, offering a clear architectural
+tradeoff (see Table II). When quantum links are available between machines, cloned priming scales to arbitrary m
+and, on secp256k1, uses 2.8× fewer machines (13 vs. 37), cuts the fleet-wide number of point additions by more than
+15× (≤ 41 WPA-equivalents vs. 629 WPAs), and limits pre-key circuit depth on every machine to at most 3 bare
+point additions plus 2 WPAs. When quantum links are unavailable between machines, independent priming achieves
+the same single-WPA post-key latency using classical communication alone, provided m is small enough in relation
+to w = ℓ to keep the number of machines n, and solving the CVP in the (n + 1)-dimensional lattice, feasible.
+   Finally, for secp256k1, because the post-key phase now consists of a single WPA per machine, the on-spend attack
+latency tracks the runtime of one WPA directly, a quantity that has been steadily falling as better point-addition
+and modular inversion circuits have been found [14–19]. Any future speedup in the time required to perform a single
+WPA translates immediately into an equal speedup in the attack time.
+
+
+                                                 ACKNOWLEDGMENTS
+
+   The authors thank Sophie Schmieg for their comments on early versions of this manuscript. Martin Ekerå received
+funding and support from the Swedish NCSA, which is part of the Swedish Armed Forces. Part of the work that led
+up to this paper being written was conducted when Martin was a visiting researcher at the Simons Institute for the
+Theory of Computing at the University of California, Berkeley, USA, within the framework of the Summer Cluster on
+Quantum Computing 2026. Martin’s stay at the Simons Institute was supported in part by a grant from the National
+Science Foundation to the Simons Institute. Martin thanks Umesh Vazirani and the other organizers of the summer
+cluster for the invitation.
+
+
+
+
+ [1] P. W. Shor, Algorithms for quantum computation: Discrete logarithms and factoring, in Proceedings of the 35th Annual
+     Symposium on Foundations of Computer Science (FOCS 1994) (IEEE Computer Society, 1994) pp. 124–134.
+ [2] P. W. Shor, Polynomial-time algorithms for prime factorization and discrete logarithms on a quantum computer, SIAM
+     Journal on Computing 26, 1484 (1997).
+ [3] D. Litinski, How to compute a 256-bit elliptic curve private key with only 50 million Toffoli gates (2023), arXiv:2306.08585
+     [quant-ph].
+ [4] R. Babbush, A. Zalcman, C. Gidney, M. Broughton, T. Khattar, H. Neven, T. Bergamaschi, J. Drake, and D. Boneh, Se-
+     curing elliptic curve cryptocurrencies against quantum vulnerabilities: Resource estimates and mitigations, PRX Quantum
+     7, 031001 (2026), arXiv:2603.28846 [quant-ph].
+ [5] M. Ekerå, Revisiting Shor’s quantum algorithm for computing general discrete logarithms (2026), version 6, submitted
+     2026-11-16, arXiv:1905.09084 [cs.CR].
+                                                                                                                              19
+
+ [6] Certicom Research, SEC 2: Recommended elliptic curve domain parameters, Standards for Efficient Cryptography, Version
+     2.0, https://www.secg.org/sec2-v2.pdf (2010).
+ [7] S. Nakamoto, Bitcoin: A peer-to-peer electronic cash system, https://bitcoin.org/bitcoin.pdf (2008).
+ [8] G. Wood, Ethereum: A Secure Decentralised Generalised Transaction Ledger , Formal Specification Version: efc5f9a
+     (Ethereum Foundation, 2025) Shanghai Version. Accessed: 2026-11-09.
+ [9] M. Ekerå and J. Håstad, Quantum algorithms for computing short discrete logarithms and factoring RSA integers, in Post-
+     Quantum Cryptography — PQCrypto 2017 , Lecture Notes in Computer Science (LNCS), Vol. 10346, edited by T. Lange
+     and T. Takagi (Springer International Publishing, 2017) pp. 347–363.
+[10] J. Proos and C. Zalka, Shor’s discrete logarithm quantum algorithm for elliptic curves, Quantum Information and Com-
+     putation 3, 317 (2003), arXiv:quant-ph/0301141.
+[11] M. Roetteler, M. Naehrig, K. M. Svore, and K. Lauter, Quantum resource estimates for computing elliptic curve discrete
+     logarithms, in Advances in Cryptology — ASIACRYPT 2017 , Lecture Notes in Computer Science (LNCS), Vol. 10625,
+     edited by T. Takagi and T. Peyrin (Springer International Publishing, 2017) pp. 241–270, arXiv:1706.06752 [quant-ph].
+[12] C. Chevignard, P.-A. Fouque, and A. Schrottenloher, Reducing the number of qubits in quantum discrete logarithms on
+     elliptic curves, in Advances in Cryptology — EUROCRYPT 2026 , Lecture Notes in Computer Science (LNCS), Vol. 16541,
+     edited by J. Daemen and E. Thomé (Springer Nature Switzerland, 2026) pp. 371–401.
+[13] A. Schrottenloher, Optimized point addition circuits for elliptic curve discrete logarithms (2026), arXiv:2606.02235 [quant-
+     ph].
+[14] T. Häner, F. Tripier, J. Young, M. Naehrig, A. Maksymov, S. Alam, D. Maslov, M. Parrott, Y. de Sereville, J. Sullivan,
+     M. Webster, N. Delfosse, J. Gamble, and M. Roetteler, Computing 256-bit elliptic curve discrete logarithms in 26 days on
+     a fault-tolerant trapped-ion quantum computer with 20,000 qubits (2026), arXiv:2609.05625 [quant-ph].
+[15] ECDSA.fail contributors, ECDSA.fail: A benchmark arena for cracking ECDSA, https://www.ecdsa.fail/ (2026), Ac-
+     cessed: 2026-10-28.
+[16] J. Long, T. Pender, Z. Huang, M. B. Santos, S. K. Singh, B. Naskręcki, Bit Wonka, P.-L. Dallaire-Demers, F. Giannicola,
+     R. M. L. Paschoarelli, O. Freuler, J. C.-H. Lee, V. Gnuchev, G. Kannappan, J. Boyer, X. Butler, A. Balasubramani,
+     J. Newman, B. Dereje, A. Hertlein, R. Kodra, L. Levy, S. Patel, J. T. Rose, M. Zweil, O. Wisdom, T. El-Eter, E. Lee,
+     M. Dong, A. Li, A. Joseph, G. Naik, G. Anant, S. Deb, and J. Drake, ECDSA.Fail: Open autoresearch for optimizing
+     elliptic-curve point addition in Shor’s algorithm (2026), arXiv:2609.09582 [quant-ph].
+[17] doubleAI, WarpSpeed discovers record-breaking ECDSA cracking circuit, https://www.doubleai.com/research/
+     warpspeed-discovers-record-breaking-ecdsa-cracking-circuit (2026), Accessed: 2026-08-17.
+[18] J. Long, T. Pender, Z. Huang, M. B. Santos, S. K. Singh, B. Naskręcki, BitWonka, P.-L. Dallaire-Demers, F. Giannicola,
+     R. M. L. Paschoarelli, O. Freuler, J. C.-H. Lee, V. Gnuchev, G. Kannappan, J. Boyer, X. Butler, A. Balasubramani,
+     J. Newman, B. Dereje, A. Hertlein, R. Kodra, L. Levy, S. Patel, J. T. Rose, M. Zweil, O. Wisdom, T. El-Eter, E. Lee,
+     M. Dong, A. Li, A. Joseph, D. Nguyen, G. Naik, G. Anant, S. Deb, and J. Drake, Efficient record-and-replay arithmetic
+     for quantum elliptic-curve point addition (2026), arXiv:2609.28882 [quant-ph].
+[19] A. Gu, A. H. Kemeny, S. F. Yelin, and M. D. Lukin, Discovering state-of-the-art quantum circuits with large language
+     models (2026), arXiv:2610.22367 [quant-ph].
+[20] R. B. Griffiths and C.-S. Niu, Semiclassical Fourier transform for quantum computation, Physical Review Letters 76, 3228
+     (1996).
+[21] C. Zalka, Fast versions of Shor’s quantum factoring algorithm (1998), arXiv:quant-ph/9806084.
+[22] M. Mosca and A. Ekert, The hidden subgroup problem and eigenvalue estimation on a quantum computer, in Quantum
+     Computing and Quantum Communications — QCQC ’98 , Lecture Notes in Computer Science (LNCS), Vol. 1509, edited
+     by C. P. Williams (Springer Berlin Heidelberg, 1999) pp. 174–188.
+[23] S. Parker and M. B. Plenio, Efficient factorization with a single pure qubit and log N mixed qubits, Physical Review Letters
+     85, 3049 (2000).
+[24] R. Van Meter and K. M. Itoh, Fast quantum modular exponentiation, Physical Review A 71, 052320 (2005).
+[25] R. Van Meter, Architecture of a Quantum Multicomputer Optimized for Shor’s Factoring Algorithm, Ph.D. thesis, Keio
+     University (2006), arXiv:quant-ph/0607065.
+[26] C. Gidney, Windowed quantum arithmetic (2019), arXiv:1905.07682 [quant-ph].
+[27] É. Gouzien, D. Ruiz, F.-M. Le Régent, J. Guillaud, and N. Sangouard, Performance analysis of a repetition cat code
+     architecture: Computing 256-bit elliptic curve logarithm in 9 hours with 126,133 cat qubits, Physical Review Letters 131,
+     040602 (2023), arXiv:2302.06639 [quant-ph].
+[28] D.-E. Hopwood, S. Bowe, T. Hornby, and N. Wilcox, Zcash Protocol Specification Version v2026.9.1-75-g7ce1d6 [NU7] ,
+     Protocol Specification (2026) accessed 6 December 2026.
+[29] M. Ekerå, On factoring integers, and computing discrete logarithms and orders, quantumly, Ph.D. thesis, KTH Royal
+     Institute of Technology, Stockholm, Sweden (2024).
+[30] D. J. Bernstein and T. Lange, Computing small discrete logarithms faster, in Progress in Cryptology — INDOCRYPT 2012 ,
+     Lecture Notes in Computer Science (LNCS), Vol. 7668, edited by S. Galbraith and M. Nandi (Springer Berlin Heidelberg,
+     2012) pp. 317–338.
+[31] A. Yimsiriwattana and S. J. Lomonaco, Jr., Distributed quantum computing: a distributed Shor algorithm, in Quantum
+     Information and Computation II , Proceedings of SPIE, Vol. 5436, edited by E. Donkor, A. R. Pirich, and H. E. Brandt
+     (SPIE, 2004) pp. 360–372, arXiv:quant-ph/0403146.
+                                                                                                                               20
+
+[32] H. Jacinto, É. Gouzien, and N. Sangouard, Network requirements for distributed quantum computation, Physical Review
+     Research 8, 013205 (2026), arXiv:2504.08891 [quant-ph].
+[33] T. Xue and J. P. Covey, Factoring 2048 bit RSA integers with a half-million-qubit modular atomic processor (2026),
+     arXiv:2605.03951 [quant-ph].
+[34] L. Xiao, D. Qiu, L. Luo, and P. Mateus, Distributed Shor’s algorithm, Quantum Information and Computation 23, 27
+     (2023), arXiv:2207.05976 [quant-ph].
+[35] R. Cleve and J. Watrous, Fast parallel circuits for the quantum Fourier transform, in Proceedings of the 41st Annual
+     Symposium on Foundations of Computer Science (FOCS 2000) (IEEE Computer Society, 2000) pp. 526–536, arXiv:quant-
+     ph/0006004.
+[36] M. Rötteler and R. Steinwandt, A quantum circuit to find discrete logarithms on ordinary binary elliptic curves in depth
+     O(log2 n), Quantum Information and Computation 14, 888 (2014), arXiv:1306.1161 [quant-ph].
+[37] M. Hhan, T. Yamakawa, and A. Yun, Quantum complexity for discrete logarithms and related problems, in Advances in
+     Cryptology — CRYPTO 2024 , Lecture Notes in Computer Science (LNCS), Vol. 14925, edited by L. Reyzin and D. Stebila
+     (Springer Nature Switzerland, 2024) pp. 3–36.
+[38] M. Ekerå, The Qunundrum suite of MPI programs, Version 1.0.2, https://github.com/ekera/qunundrum (2024).
+[39] W. van Dam, Quantum computing discrete logarithms with the help of a preprocessed state (2003), arXiv:quant-ph/0311134
+     [quant-ph].
+[40] W. van Dam and G. Seroussi, Quantum algorithms for estimating Gauss sums and calculating discrete logarithms (2003),
+     manuscript. Available on van Dam’s homepage at UCSB; see https://sites.cs.ucsb.edu/~vandam/gausssumdlog.pdf.
+[41] S. Jaques and C. Gidney, Offloading quantum computation by superposition masking (2020), arXiv:2008.04577 [quant-ph].
+[42] A. Brownworth, J. Durfee, M. J. Lee, and A. Martin, Regulating Decentralized Systems: Evidence from Sanctions on
+     Tornado Cash, Staff Reports 1112 (Federal Reserve Bank of New York, 2024).
+[43] W. Ding, Y. Tang, and Y. Wang, Asymmetric mempool DoS security: Formal definitions and provable secure designs, in
+     2025 IEEE Symposium on Security and Privacy (SP) (IEEE, 2025) pp. 1584–1602.
+[44] C. Schwarz-Schilling, J. Neu, B. Monnot, A. Asgaonkar, E. N. Tas, and D. Tse, Three attacks on proof-of-stake Ethereum,
+     in Financial Cryptography and Data Security — FC 2022 , Lecture Notes in Computer Science (LNCS), Vol. 13411, edited
+     by I. Eyal and J. Garay (Springer International Publishing, 2022) pp. 560–576.
+[45] K. Qin and F. Zhang, DeFi ’23: Workshop on Decentralized Finance and Security, in Proceedings of the 2023 ACM SIGSAC
+     Conference on Computer and Communications Security (CCS 2023) (Association for Computing Machinery (ACM), 2023)
+     pp. 3660–3661.
+[46] P. Daian, S. Goldfeder, T. Kell, Y. Li, X. Zhao, I. Bentov, L. Breidenbach, and A. Juels, Flash Boys 2.0: Frontrunning,
+     transaction reordering, and consensus instability in decentralized exchanges (2019), arXiv:1904.05234 [cs.CR].
+[47] L. Zhou, K. Qin, C. F. Torres, D. V. Le, and A. Gervais, High-frequency trading on decentralized on-chain exchanges, in
+     2021 IEEE Symposium on Security and Privacy (SP) (IEEE, 2021) pp. 428–445.
+[48] K. Qin, L. Zhou, and A. Gervais, Quantifying blockchain extractable value: How dark is the forest?, in 2022 IEEE
+     Symposium on Security and Privacy (SP) (IEEE, 2022) pp. 198–214.
+[49] D. Mancino and H. O. Sevim, SoK: The evolution of maximal extractable value, from miners to cross-chain (2026),
+     arXiv:2603.07716 [cs.CR].
+[50] D. J. Bernstein, Introduction to post-quantum cryptography, in Post-Quantum Cryptography, edited by D. J. Bernstein,
+     J. Buchmann, and E. Dahmen (Springer Berlin Heidelberg, 2009) pp. 1–14.
+[51] D. J. Bernstein and T. Lange, Post-quantum cryptography — dealing with the fallout of physics success, Cryptology ePrint
+     Archive, Paper 2017/314 (2017).
+[52] E. Rescorla, The Transport Layer Security (TLS) protocol version 1.3, RFC 9846 (2026).
+[53] D. Cooper, S. Santesson, S. Farrell, S. Boeyen, R. Housley, and W. Polk, Internet X.509 public key infrastructure certificate
+     and certificate revocation list (CRL) profile, RFC 5280 (2008).
+[54] K. Kwiatkowski, P. Kampanakis, B. E. Westerbaan, and D. Stebila, Post-quantum traditional (PQ/T) hybrid key agreement
+     mechanisms for TLS 1.3, RFC 10024 (2026).
+[55] N. Williams, On the use of channel bindings to secure channels, RFC 5056 (2007).
+[56] S. Whited, Channel bindings for TLS 1.3, RFC 9266 (2022).
+[57] D. J. Bernstein, Curve25519: New Diffie-Hellman speed records, in Public Key Cryptography — PKC 2006 , Lecture
+     Notes in Computer Science (LNCS), Vol. 3958, edited by M. Yung, Y. Dodis, A. Kiayias, and T. Malkin (Springer Berlin
+     Heidelberg, 2006) pp. 207–228.
+[58] A. Langley, M. Hamburg, and S. Turner, Elliptic curves for security, RFC 7748 (2016).
+[59] S. Card, A. Wiethuechter, R. Moskowitz, and A. Gurtov, Drone Remote Identification Protocol (DRIP) requirements and
+     terminology, RFC 9153 (2022).
+[60] S. Card, A. Wiethuechter, R. Moskowitz, S. Zhao, and A. Gurtov, Drone Remote Identification Protocol (DRIP) architec-
+     ture, RFC 9434 (2023).
+[61] A. Wiethuechter, S. Card, and R. Moskowitz, DRIP Entity Tag (DET) authentication formats and protocols for broadcast
+     Remote Identification (RID), RFC 9575 (2024).
+[62] R. Moskowitz, T. Heer, P. Jokela, and T. Henderson, Host Identity Protocol version 2 (HIPv2), RFC 7401 (2015).
+[63] ASTM International, Standard Specification for Remote ID and Tracking, Standard ASTM F3411-22a (ASTM Interna-
+     tional, West Conshohocken, PA, 2022).
+[64] Federal Aviation Administration, Accepted means of compliance; remote identification of unmanned aircraft, Notice of
+     Availability, 87 Fed. Reg. 49520 (Aug. 11, 2022); corrected at 88 Fed. Reg. 77895–77896 (Nov. 14, 2023) (2022), Docket
+                                                                                                                             21
+
+     No. FAA-2022-0859; Tracking No. RID-ASTM-F3586-22-NOA-23-01.
+[65] ASTM International, Standard Practice for Remote ID Means of Compliance to Federal Aviation Administration Regulation
+     14 CFR Part 89 , Standard ASTM F3586-22 (ASTM International, West Conshohocken, PA, 2022).
+[66] R. Moskowitz, S. Card, A. Wiethuechter, and A. Gurtov, DRIP Entity Tag (DET) for Unmanned Aircraft System Remote
+     ID (UAS RID), RFC 9374 (2023).
+[67] A. Wiethuechter and J. Reid, DRIP Entity Tags (DETs) in the Domain Name System, RFC 9886 (2025).
+[68] S. Josefsson and I. Liusvaara, Edwards-Curve Digital Signature Algorithm (EdDSA), RFC 8032 (2017).
+[69] Flashbots, bloXroute, Chainbound, Eden, and Mempool Guru, Mempool Dumpster, https://mempool-dumpster.
+     flashbots.net/index.html (2023), dataset released under the CC0 1.0 Universal Public Domain Dedication. Accessed:
+     2026-11-08.
+[70] C. Chevignard, P.-A. Fouque, and A. Schrottenloher, Reducing the number of qubits in quantum factoring, in Advances in
+     Cryptology — CRYPTO 2025 , Lecture Notes in Computer Science (LNCS), Vol. 16001, edited by Y. Tauman Kalai and
+     S. F. Kamara (Springer Nature Switzerland, 2025) pp. 384–415.
+[71] A. May and L. Schlieper, Quantum period finding is compression robust, IACR Transactions on Symmetric Cryptology
+     2022, 183 (2022).
+[72] J. M. Pollard, Monte Carlo methods for index computation (mod p), Mathematics of Computation 32, 918 (1978).
+[73] P. C. van Oorschot and M. J. Wiener, Parallel collision search with cryptanalytic applications, Journal of Cryptology 12,
+     1 (1999).
+[74] A. K. Lenstra, H. W. Lenstra, Jr., and L. Lovász, Factoring polynomials with rational coefficients, Mathematische Annalen
+     261, 515 (1982).
+[75] C. P. Schnorr and M. Euchner, Lattice basis reduction: Improved practical algorithms and solving subset sum problems,
+     Mathematical Programming 66, 181 (1994).
+[76] L. Babai, On Lovász’ lattice reduction and the nearest lattice point problem, Combinatorica 6, 1 (1986).
+[77] Y. Guang, Y. Xiong, Y. Chen, and X. Gao, How small can a single Shor run be? Limits and constructions for secp256k1
+     (2026), arXiv:2611.31585 [quant-ph].
+[78] O. Regev, An efficient quantum factoring algorithm, J. ACM 72, 10 (2025).
+[79] M. Ekerå and J. Gärtner, Extending Regev’s factoring algorithm to compute discrete logarithms, in Post-Quantum Cryp-
+     tography — PQCrypto 2024 , Lecture Notes in Computer Science (LNCS), Vol. 14772, edited by M.-J. Saarinen and
+     D. Smith-Tone (Springer Nature Switzerland, 2024) pp. 211–242.
+[80] R. Babbush, C. Gidney, D. W. Berry, N. Wiebe, J. McClean, A. Paler, A. Fowler, and H. Neven, Encoding electronic
+     spectra in quantum circuits with linear T complexity, Physical Review X 8, 041015 (2018), arXiv:1805.03662 [quant-ph].
+[81] D. J. Bernstein, N. Duif, T. Lange, P. Schwabe, and B.-Y. Yang, High-speed high-security signatures, Journal of Crypto-
+     graphic Engineering 2, 77 (2012).
+[82] T. Häner, S. Jaques, M. Naehrig, M. Roetteler, and M. Soeken, Improved quantum circuits for elliptic curve discrete
+     logarithms, in Post-Quantum Cryptography — PQCrypto 2020 , Lecture Notes in Computer Science (LNCS), Vol. 12100,
+     edited by J. Ding and J.-P. Tillich (Springer International Publishing, 2020) pp. 425–444, arXiv:2001.09580 [quant-ph].
+[83] C. Gidney, Verifying measurement based uncomputation — Algassert (2019), Accessed: 2026-03-22.
+[84] H. Luo, Z. Yang, J. Luo, Z. Wang, Y. Su, X. Sun, L. Li, and T. Li, Quantum algorithm for elliptic curve discrete logarithms
+     with space-efficient point addition (2026), arXiv:2607.13816 [quant-ph].
+[85] N. Lauk, N. Sinclair, S. Barzanjeh, J. P. Covey, M. Saffman, M. Spiropulu, and C. Simon, Perspectives on quantum
+     transduction, Quantum Science and Technology 5, 020501 (2020).
+
