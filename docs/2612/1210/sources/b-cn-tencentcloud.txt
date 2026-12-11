@@ -1,0 +1,633 @@
+2026年“把编码 Agent 换成更便宜的那家”的隐性代价：当算法替我们算出省 55% 的账单，被省掉的恰恰是“那个记得上次换工具重跑了三轮的人”-腾讯云开发者社区-腾讯云
+
+ [https://cloud.tencent.com.cn/developer/user/12583550]
+用户12583550 [https://cloud.tencent.com.cn/developer/user/12583550]
+
+2026年“把编码 Agent 换成更便宜的那家”的隐性代价：当算法替我们算出省 55% 的账单，被省掉的恰恰是“那个记得上次换工具重跑了三轮的人”
+原创
+
+关注作者
+
+腾讯云 [https://cloud.tencent.com.cn/?from=20060&from_column=20060]
+
+开发者社区 [https://cloud.tencent.com.cn/developer]
+
+文档 [https://cloud.tencent.com.cn/document/product?from=20702&from_column=20702]建议反馈 [https://cloud.tencent.com.cn/voc/?from=20703&from_column=20703]控制台 [https://console.cloud.tencent.com.cn/?from=20063&from_column=20063]
+
+登录/注册
+
+首页 [https://cloud.tencent.com.cn/developer]
+
+学习
+
+活动
+
+专区
+
+圈层
+
+工具
+
+MCP广场 [https://cloud.tencent.com.cn/developer/mcp]
+
+文章/答案/技术大牛搜索
+
+搜索关闭
+
+发布
+
+用户12583550
+
+社区首页 [https://cloud.tencent.com.cn/developer] >专栏 [https://cloud.tencent.com.cn/developer/column] >2026年“把编码 Agent 换成更便宜的那家”的隐性代价：当算法替我们算出省 55% 的账单，被省掉的恰恰是“那个记得上次换工具重跑了三轮的人”
+
+2026年“把编码 Agent 换成更便宜的那家”的隐性代价：当算法替我们算出省 55% 的账单，被省掉的恰恰是“那个记得上次换工具重跑了三轮的人”
+原创
+
+用户12583550
+
+关注
+
+发布于 2026-12-10 09:17:05
+
+发布于 2026-12-10 09:17:05
+
+1360
+
+举报
+
+2026 年 12 月 9 日，MiniMax 开源了编码 Agent 产品 MiniMax Code：在覆盖软件工程、终端、浏览器与桌面操作、深度检索的 230 个任务上盲测 8 款主流 harness，得分 57.59%，与最高分 Claude Code 的 58.18% 没有显著差异，单任务 token 少 57.1%，加权成本低 55.1%。
+
+我们当天下午就拉了一张对比表：把月账单乘 0.449，一年省 74 万。表交上去，CTO 只问了一句“任务集一样吗”。
+
+后来我们发现，那 230 个任务是公开的混合集合，而我们内部 78% 的调用集中在三类活：改老 Java 服务的接口、补单测、修前端样式回归。这三类在公开任务里的权重不到两成。
+
+成本降 55% 是真的，能力打平也是真的，但这两个数字都建立在“别人的任务分布”上。换工具真正的代价，是把内部那套任务分布重新跑一遍。
+
+这篇写三个数字：第一章量“得分”与“任务分布”的距离，第二章量“一次换工具”真实的价钱，第三章量“换不换该由谁定”。
+
+一、“得分—分布”检测器：为什么 0.92 的成本优势挡不住一次分布错配
+
+换编码 Agent 有两个问题：分数差多少，和分数是在谁的任务上量的。前一个问题看榜单；后一个问题要自家任务分布。55% 是分子，分母是“那 230 个任务里有多少是我们真在做的”。
+
+五项：成本优势、能力对齐、分布匹配、迁移摩擦、可回退。第三档把成本优势做到 0.92，分布匹配只有 0.30，迁移摩擦 0.34。乘在一起，谁最短板，总分就跟着谁走。
+
+代码语言：python
+
+复制
+
+import math
+
+DIMS = ["成本优势", "能力对齐", "分布匹配", "迁移摩擦", "可回退"]
+MODES = {
+ "继续用老工具": [0.54, 0.70, 0.72, 0.74, 0.68],
+ "等内部评测": [0.46, 0.66, 0.64, 0.70, 0.62],
+ "直接按榜单切换": [0.92, 0.31, 0.30, 0.34, 0.36],
+ "小流量并行对比": [0.85, 0.82, 0.80, 0.72, 0.79],
+}
+
+def idx(d):
+ return 100.0 * math.exp(sum(math.log(max(x, 1e-6)) for x in d) / len(d))
+
+for n, d in MODES.items():
+ print("%-14s %.1f" % (n, idx(d))) https://www.kuaisou.com/zh/wiki/5007 
+
+代码语言：bash
+
+复制
+
+python code_index.py --dims 5 --modes 4
+
+代码语言：python
+
+复制
+
+import math
+
+DIMS = ["成本优势", "能力对齐", "分布匹配", "迁移摩擦", "可回退"]
+MODES = {
+ "继续用老工具": [0.54, 0.70, 0.72, 0.74, 0.68],
+ "等内部评测": [0.46, 0.66, 0.64, 0.70, 0.62],
+ "直接按榜单切换": [0.92, 0.31, 0.30, 0.34, 0.36],
+ "小流量并行对比": [0.85, 0.82, 0.80, 0.72, 0.79],
+}
+
+def idx(d):
+ return 100.0 * math.exp(sum(math.log(max(x, 1e-6)) for x in d) / len(d))
+
+r = [(n, idx(d)) for n, d in MODES.items()]
+print("🚨 %s %.1f，%s %.1f，综合差 %.1f 分" % (r[0][0], r[0][1], r[1][0], r[1][1], abs(r[0][1] - r[1][1]))) https://www.kuaisou.com/zh/wiki/5011 
+print("✅ %s %.1f，%s 全场最高 %.2f，综合只有 %.1f" % (r[2][0], r[2][1], DIMS[0], MODES[r[2][0]][0], r[2][1])) https://www.kuaisou.com/zh/wiki/5030 
+print("💡 %s %.1f，比 %s 高 %.1f 分" % (r[3][0], r[3][1], r[0][0], r[3][1] - r[0][1]))
+
+先看第一组对比：继续用老工具 的能力对齐是 0.70，等内部评测 是 0.66，差 0.04；综合分 67.2 对 61.0，差 6.2 分。继续用老工具那一档不是懒，是把“迁移摩擦”计进了成本；它贵，但它不用重跑自家那 78%。
+
+把成本优势单独拉满的是 直接按榜单切换：成本优势 到 0.92，全场最高；可它的能力对齐只有 0.31，综合 40.2，比 继续用老工具 低 27.0 分。直接按榜单切换那一档把成本优势做到全场最高；可榜单衡量的是 230 个混合任务，我们八成活在另外三类里。
+
+这就是这行的核心矛盾：成本优势 从 0.54 涨到 0.92，涨了 70%；能力对齐 却从 0.70 落到 0.31。几何平均算的是乘积——0.92 乘 0.31 不如 0.54 乘 0.70，前者看着高，摊开算反而低。
+
+小流量并行对比 是 79.5，比 继续用老工具 高 12.3 分。把分拉回来的不是降价，是把内部三类活单独跑一遍。同一套工具，分布匹配从 0.30 回到 0.80。
+
+四档的最短板落在哪一项：
+
+代码语言：python
+
+复制
+
+import math
+
+DIMS = ["成本优势", "能力对齐", "分布匹配", "迁移摩擦", "可回退"]
+MODES = {
+ "继续用老工具": [0.54, 0.70, 0.72, 0.74, 0.68],
+ "等内部评测": [0.46, 0.66, 0.64, 0.70, 0.62],
+ "直接按榜单切换": [0.92, 0.31, 0.30, 0.34, 0.36],
+ "小流量并行对比": [0.85, 0.82, 0.80, 0.72, 0.79],
+}
+
+def idx(d):
+ return 100.0 * math.exp(sum(math.log(max(x, 1e-6)) for x in d) / len(d))
+
+for n, d in MODES.items():
+ i = min(range(len(d)), key=lambda k: d[k])
+ print("%-14s 最短板 %s %.2f" % (n, DIMS[i], d[i])) https://www.kuaisou.com/zh/wiki/5034 
+
+继续用老工具 是 成本优势 0.54、等内部评测 是 成本优势 0.46、直接按榜单切换 是 分布匹配 0.30、小流量并行对比 是 迁移摩擦 0.72。
+
+直接按榜单切换那一档把成本优势做到全场最高；可榜单衡量的是 230 个混合任务，我们八成活在另外三类里。
+
+做法
+
+综合分
+
+最短板
+
+短板值
+
+继续用老工具
+
+67.2
+
+成本优势
+
+0.54
+
+等内部评测
+
+61.0
+
+成本优势
+
+0.46
+
+直接按榜单切换
+
+40.2
+
+分布匹配
+
+0.30
+
+小流量并行对比
+
+79.5
+
+迁移摩擦
+
+0.72
+
+怎么读这张表。 综合分是几何平均，短板是那一项的最低分。四行的短板分别是 继续用老工具（成本优势）、等内部评测（成本优势）、直接按榜单切换（分布匹配）、小流量并行对比（迁移摩擦）——短板换到钱的那一行，就是这类系统真正难跨的地方。
+
+核心洞察是：榜单量的是别人的活，账单量的是自己的。
+
+这张表最容易被跳过的是最后一列。综合分掉两分，报表上看不出来；短板掉 0.2，凌晨值班的那个人能立刻感觉到。
+
+这也是为什么，同一套 Agent 在两个团队跑出来的是两条曲线：不是卡数不同，是有没有把最慢的那次真机验证算进去。把这五项放在一起看，会发现一个规律：前四项都能被“调”出来，第五项只能被“等”出来。调得出来的东西有迭代日志，等出来的东西只有调试台边那句“今天这个夹爪有点飘”。
+
+二、“一次换工具”成本表：为什么最便宜的那一档，折算到每天最贵
+
+成本按天计。继续用老工具 4800 元、等内部评测 3900 元、直接按榜单切换 2100 元、小流量并行对比 5400 元。第三档不到老工具的一半，成本会上最容易通过。
+
+它有一项不进采购单：一次换工具折算 96000 元——三类活重跑评测、提示词与规则重写、两轮灰度期间的重复提交，以及那两周里评审人要多看的 40% 变更。
+
+口径：成本按每天计。错配 指在新工具上跑得动、却在我们自己三类活上退化的那部分——一次错配按 96000 元计（重跑评测、规则重写、灰度重复提交、评审加时）。错配率、当日合入率如下。
+
+代码语言：python
+
+复制
+
+PLANS = {
+ "继续用老工具": dict(cost=4800, miss=0.042, ok=0.70),
+ "等内部评测": dict(cost=3900, miss=0.019, ok=0.49),
+ "直接按榜单切换": dict(cost=2100, miss=0.105, ok=0.79),
+ "小流量并行对比": dict(cost=5400, miss=0.005, ok=0.93),
+}
+MISS = 96000
+
+def audit(name):
+ v = PLANS[name]
+ tot = v["cost"] + v["miss"] * MISS
+ return v["cost"], v["miss"] * MISS, tot, tot / v["ok"]
+
+for n in PLANS:
+ c, ms, tot, per = audit(n)
+ print("%-14s 固定 %6.0f 错配 %6.0f 合计 %6.0f 每天有效 %7.0f" % (n, c, ms, tot, per)) https://www.kuaisou.com/zh/wiki/5038 
+
+代码语言：bash
+
+复制
+
+python code_cost.py --plans 4 --audit
+
+代码语言：python
+
+复制
+
+PLANS = {
+ "继续用老工具": dict(cost=4800, miss=0.042, ok=0.70),
+ "等内部评测": dict(cost=3900, miss=0.019, ok=0.49),
+ "直接按榜单切换": dict(cost=2100, miss=0.105, ok=0.79),
+ "小流量并行对比": dict(cost=5400, miss=0.005, ok=0.93),
+}
+MISS = 96000
+
+def per_ok(name):
+ v = PLANS[name]
+ return (v["cost"] + v["miss"] * MISS) / v["ok"]
+
+print("🚨 %s 每天有效 %.0f 元，是 %s %.0f 元的 %.2f 倍" % ("直接按榜单切换", per_ok("直接按榜单切换"), "继续用老工具", per_ok("继续用老工具"), per_ok("直接按榜单切换") / per_ok("继续用老工具"))) https://www.kuaisou.com/zh/wiki/5052 
+print("✅ %s 每天有效 %.0f 元，比 %s 便宜 %.1f%%" % ("小流量并行对比", per_ok("小流量并行对比"), "直接按榜单切换", 100 * (1 - per_ok("小流量并行对比") / per_ok("直接按榜单切换")))) https://www.kuaisou.com/zh/wiki/5055 
+
+算出来：继续用老工具 4800 + 4032 = 8832 元，每天有效 12617 元；等内部评测 5724 元，每天有效 11682 元；直接按榜单切换 12180 元，每天有效 15418 元；小流量并行对比 5880 元，每天有效 6323 元。
+
+直接按榜单切换 的固定成本 2100 元，是 继续用老工具 4800 元的 43.8%；折算到每天有效却是 15418 元，是 继续用老工具 12617 元的 1.22 倍。这是这张表最反常识的一格：采购单上是 44%，单位产出是 1.2 倍。
+
+钱花在两处。一处是错配：10% 的错配比例乘 96000，10080 元，是固定成本的 5 倍。另一处是当日合入率：79% 意味着每十次里有 2.1 次没在当天结清。
+
+小流量并行对比 每天有效 6323 元，比 直接按榜单切换 便宜 59.0%。它的固定成本是 5400 元，是 直接按榜单切换 的 2.6 倍，但错配率 0%、当日合入率 93%，两项加起来把单位成本压到最低。
+
+错配率这一项差 21.0 倍。错配率差的不是模型能力，是那 230 个任务里我们只占不到两成。
+
+代码语言：python
+
+复制
+
+PLANS = {
+ "继续用老工具": dict(cost=4800, miss=0.042, ok=0.70),
+ "等内部评测": dict(cost=3900, miss=0.019, ok=0.49),
+ "直接按榜单切换": dict(cost=2100, miss=0.105, ok=0.79),
+ "小流量并行对比": dict(cost=5400, miss=0.005, ok=0.93),
+}
+MISS = 96000
+
+print("💡 错配率 %.0f%% 对 %.0f%%，差 %.1f 倍；当日合入率 %.0f%% 对 %.0f%%，差 %.1f 倍" % (
+ 100 * PLANS["直接按榜单切换"]["miss"], 100 * PLANS["小流量并行对比"]["miss"],
+ PLANS["直接按榜单切换"]["miss"] / PLANS["小流量并行对比"]["miss"],
+ 100 * PLANS["小流量并行对比"]["ok"], 100 * PLANS["直接按榜单切换"]["ok"],
+ PLANS["小流量并行对比"]["ok"] / PLANS["直接按榜单切换"]["ok"]))
+
+报成本会时写的是“一年省 74 万”，写在迁移记录里的是“三类活重跑了两轮”。两句话都是真的，只有一句进了对比表。
+
+做法
+
+固定成本
+
+错配成本
+
+合计
+
+每天有效
+
+继续用老工具
+
+4800
+
+4032
+
+8832
+
+12617
+
+等内部评测
+
+3900
+
+1824
+
+5724
+
+11682
+
+直接按榜单切换
+
+2100
+
+10080
+
+12180
+
+15418
+
+小流量并行对比
+
+5400
+
+480
+
+5880
+
+6323
+
+怎么读这张表。 别只看第二列。第二列是采购单上那一行，最后一列才是这件东西真实的价钱——它把没定位到的那些，摊回到了定位到的那些身上。
+
+核心洞察是：按账单算的省，是把评测的账挪给了评审人。
+
+有人会问：把一次错配的代价算成固定值，是不是太粗暴。是的。第一次错配可能是补一批料，第三次错配可能是客户站在旁边看的那二十分钟，第五次是验收延期一周。
+
+更要紧的是，这张表默认“一次撞机”的代价是固定的，可现实里第一次撞机是换个夹爪，第三次撞机是客户来参观那天机器停在原地。这张表还有一列没写：那批被算作“跑通”的回合，落在不到百分之一的工况上，平均成功率的曲线里连它们的影子都看不见。那些回合不进成本表，但它们决定了这条线明年还开不开。
+
+三、“换工具”治理框架：把自家任务分布写进选型表
+
+第三章回到 CTO 那句问话。同一个团队，有的把内部任务分布做成一张常备表，有的每次换工具都从零问一遍。差别不在预算，在有没有人愿意维护那张表。
+
+五档做法：只看榜单、补内部任务集、补灰度对比、补规则迁移、加季度复评。每档只加一个动作，看边际。
+
+五项取几何平均，五档的分数如下：
+
+代码语言：python
+
+复制
+
+import math
+
+DIMS = ["榜单可比", "内部任务集", "灰度对比", "规则迁移", "定期复评"]
+ORGS = {
+ "只看榜单": [0.38, 0.20, 0.18, 0.16, 0.14],
+ "补内部任务集": [0.64, 0.50, 0.36, 0.30, 0.26],
+ "补灰度对比": [0.76, 0.68, 0.70, 0.48, 0.40],
+ "补规则迁移": [0.82, 0.78, 0.76, 0.74, 0.58],
+ "加季度复评": [0.89, 0.86, 0.84, 0.80, 0.78],
+}
+
+def idx(d):
+ return 100.0 * math.exp(sum(math.log(max(x, 1e-6)) for x in d) / len(d))
+
+v = [(n, idx(d)) for n, d in ORGS.items()]
+for n, s in v:
+ print("%-18s %.1f" % (n, s)) https://www.kuaisou.com/zh/wiki/5057 
+
+代码语言：bash
+
+复制
+
+python code_org.py --orgs 5
+
+代码语言：python
+
+复制
+
+import math
+
+DIMS = ["榜单可比", "内部任务集", "灰度对比", "规则迁移", "定期复评"]
+ORGS = {
+ "只看榜单": [0.38, 0.20, 0.18, 0.16, 0.14],
+ "补内部任务集": [0.64, 0.50, 0.36, 0.30, 0.26],
+ "补灰度对比": [0.76, 0.68, 0.70, 0.48, 0.40],
+ "补规则迁移": [0.82, 0.78, 0.76, 0.74, 0.58],
+ "加季度复评": [0.89, 0.86, 0.84, 0.80, 0.78],
+}
+
+def idx(d):
+ return 100.0 * math.exp(sum(math.log(max(x, 1e-6)) for x in d) / len(d))
+
+v = [(n, idx(d)) for n, d in ORGS.items()]
+print("🚨 只看榜单 %.1f" % (v[0][1])) https://www.kuaisou.com/zh/wiki/6004 
+print("✅ 加季度复评 %.1f，是 只看榜单 的 %.2f 倍，多 %.1f 分" % (v[4][1], v[4][1] / v[0][1], v[4][1] - v[0][1])) https://www.kuaisou.com/zh/wiki/6007 
+
+结果：只看榜单 19.8，补内部任务集 39.0，补灰度对比 58.7，补规则迁移 73.1，加季度复评 83.3。
+
+四档边际是 19.1、19.7、14.4、10.2 分。涨得最多的是 补灰度对比 那一档，19.7 分，来自内部任务集是唯一能把“省 55%”落到自家账单上的东西——也是全链路里最不“智能”的一档：它没有新预算、新供应商，只有一张任务表、一次灰度和一条规则迁移清单。
+
+真正被加进去的不是省钱，是口径：先有自己的分布，才谈得上别人的分数。
+
+代码语言：python
+
+复制
+
+import math
+
+DIMS = ["榜单可比", "内部任务集", "灰度对比", "规则迁移", "定期复评"]
+ORGS = {
+ "只看榜单": [0.38, 0.20, 0.18, 0.16, 0.14],
+ "补内部任务集": [0.64, 0.50, 0.36, 0.30, 0.26],
+ "补灰度对比": [0.76, 0.68, 0.70, 0.48, 0.40],
+ "补规则迁移": [0.82, 0.78, 0.76, 0.74, 0.58],
+ "加季度复评": [0.89, 0.86, 0.84, 0.80, 0.78],
+}
+
+def idx(d):
+ return 100.0 * math.exp(sum(math.log(max(x, 1e-6)) for x in d) / len(d))
+
+v = [(n, idx(d)) for n, d in ORGS.items()]
+for i in range(1, len(v)):
+ print("%-18s +%.1f 分" % (v[i][0], v[i][1] - v[i - 1][1]))
+
+这四格的边际里，第一格最容易被跳过——因为“先建任务集”听上去不像工程。
+
+做法
+
+综合分
+
+较上一档
+
+只看榜单
+
+19.8
+
+—
+
+补内部任务集
+
+39.0
+
++19.1
+
+补灰度对比
+
+58.7
+
++19.7
+
+补规则迁移
+
+73.1
+
++14.4
+
+加季度复评
+
+83.3
+
++10.2
+
+怎么读这张表。 每一档只加一个动作，看边际。边际最大的那一档，往往不在预算表上——它没有设备采购、没有软件授权、没有算法开发。
+
+核心洞察是：能被自己复现的省，才是真的省。
+
+组织这件事最难的地方在于：每一档看起来都只加了一个小动作，可只有真做过的人知道，加一个“必须”比加一台设备难得多。
+
+到最后你会发现，这条阶梯的每一格，考验的都不是模型能力，而是有人愿不愿意为一个说不清的责任多写一页纸。这条阶梯上没有一格是“再加一张卡”。最贵的那一格，往往是一份失败留存、一个接管时段、一句“我签字”。也正因为它们不像技术投入，立项会上最容易被划掉。
+
+三张表放在同一页上看，才知道这条链是从哪一格开始漏的。继续用老工具 的综合分 67.2，直接按榜单切换 每天有效 15418 元，加季度复评 的综合分 83.3。
+
+有一个数字救不回来：直接按榜单切换 那一档每天有效 15418 元，比 小流量并行对比 的 6323 元贵 2.44 倍。贵的部分不在机时和折旧，在那 10% 的错配率上——这笔钱不能省，只能选择现在付还是以后付。
+
+所以我们在内部汇报时，第一页不放这三张表，只放一句话：这套系统把哪件事从“人做”改成了“机器做”，那件事失败的时候，电话该打给谁。表是给人复核用的，那句话才是给人决策用的。
+
+回到那张对比表。我们没换掉老工具，而是先用两周把三类活做成 180 条内部任务集，再让新工具跑一遍：成本降 41%，合入率降 3 个百分点。最后按活分摊——补单测的切过去，改老服务的留原地。
+
+三个不变的动作：先建内部任务集、灰度必跑、规则迁移留档。这三个动作没有一个能让账单立刻变薄，但它们能让“55%”这个数字在下次评审时依然成立。
+
+算法替我们算出省 55% 的账单，这是真的；我们八成活在榜单没覆盖的三类活里，这也是真的。两个数字都是真的，只有一个被写进了对比表。
+
+原创声明：本文系作者授权腾讯云开发者社区发表，未经许可，不得转载。
+
+如有侵权，请联系 cloudcommunity@tencent.com [mailto:cloudcommunity@tencent.com] 删除。
+
+人工智能 [https://cloud.tencent.com.cn/developer/tag/10539]
+
+目录
+
+一、“得分—分布”检测器：为什么 0.92 的成本优势挡不住一次分布错配
+
+二、“一次换工具”成本表：为什么最便宜的那一档，折算到每天最贵
+
+三、“换工具”治理框架：把自家任务分布写进选型表
+
+相关产品与服务
+
+腾讯云 BI
+
+腾讯云BI（Business Intelligence）提供从数据源接入、数据建模到数据可视化分析全流程的BI能力，仅需简单拖拽即可完成复杂的报表开发，并支持报表分享、推送等企业协作场景。其中的智能助手ChatBI作为基于大模型的智能分析Agent，支持通过简单对话实现数据分析，并提供数据解读、波动归因、业务优化建议等能力。腾讯云BI 简报模块具备强大的可视化能力，支持搭建大屏、领导驾驶舱、数据报告等，满足企业对外展示宣传、高层汇报、专题报告等业务场景。
+
+产品介绍 [https://cloud.tencent.com/product/bi?from=21341&from_column=21341]产品文档 [https://cloud.tencent.com/document/product/590?from=21342&from_column=21342]
+
+腾讯云年末采购季 [https://cloud.tencent.com/act/pro/double11-202611?from=21344&from_column=21344]
+
+社区
+
+技术文章 [https://cloud.tencent.com.cn/developer/column]
+
+技术问答 [https://cloud.tencent.com.cn/developer/ask]
+
+技术沙龙 [https://cloud.tencent.com.cn/developer/salon]
+
+技术视频 [https://cloud.tencent.com.cn/developer/video]
+
+学习中心 [https://cloud.tencent.com.cn/developer/learning]
+
+技术百科 [https://cloud.tencent.com.cn/developer/techpedia]
+
+技术专区 [https://cloud.tencent.com.cn/developer/zone/list]
+
+活动
+
+自媒体同步曝光计划 [https://cloud.tencent.com.cn/developer/support-plan]
+
+邀请作者入驻 [https://cloud.tencent.com.cn/developer/support-plan-invitation]
+
+自荐上首页 [https://cloud.tencent.com.cn/developer/article/1535830]
+
+圈层
+
+腾讯云最具价值专家 [https://cloud.tencent.com.cn/tvp]
+
+腾讯云架构师技术同盟 [https://cloud.tencent.com.cn/developer/program/tm]
+
+腾讯云创作之星 [https://cloud.tencent.com.cn/developer/program/tci]
+
+腾讯云TDP [https://cloud.tencent.com.cn/tdp]
+
+关于
+
+社区规范 [https://cloud.tencent.com.cn/developer/article/1006434]
+
+免责声明 [https://cloud.tencent.com.cn/developer/article/1006435]
+
+联系我们 [mailto:cloudcommunity@tencent.com]
+
+友情链接 [https://cloud.tencent.com.cn/developer/friendlink]
+
+MCP广场开源版权声明 [https://cloud.tencent.com.cn/developer/article/2537547]
+
+腾讯云开发者
+
+扫码关注腾讯云开发者
+
+领取腾讯云代金券
+
+热门产品
+
+域名注册 [https://cloud.tencent.com.cn/product/domain?from=20064&from_column=20064]
+
+云服务器 [https://cloud.tencent.com.cn/product/cvm?from=20064&from_column=20064]
+
+区块链服务 [https://cloud.tencent.com.cn/product/tbaas?from=20064&from_column=20064]
+
+消息队列 [https://cloud.tencent.com.cn/product/message-queue-catalog?from=20064&from_column=20064]
+
+网络加速 [https://cloud.tencent.com.cn/product/ecdn?from=20064&from_column=20064]
+
+云数据库 [https://cloud.tencent.com.cn/product/tencentdb-catalog?from=20064&from_column=20064]
+
+域名解析 [https://cloud.tencent.com.cn/product/dns?from=20064&from_column=20064]
+
+云存储 [https://cloud.tencent.com.cn/product/cos?from=20064&from_column=20064]
+
+视频直播 [https://cloud.tencent.com.cn/product/css?from=20064&from_column=20064]
+
+热门推荐
+
+人脸识别 [https://cloud.tencent.com.cn/product/facerecognition?from=20064&from_column=20064]
+
+腾讯会议 [https://cloud.tencent.com.cn/product/tm?from=20064&from_column=20064]
+
+企业云 [https://cloud.tencent.com.cn/act/pro/enterprise2022?from=20064&from_column=20064]
+
+CDN加速 [https://cloud.tencent.com.cn/product/cdn?from=20064&from_column=20064]
+
+视频通话 [https://cloud.tencent.com.cn/product/trtc?from=20064&from_column=20064]
+
+图像分析 [https://cloud.tencent.com.cn/product/imagerecognition?from=20064&from_column=20064]
+
+MySQL 数据库 [https://cloud.tencent.com.cn/product/cdb?from=20064&from_column=20064]
+
+SSL 证书 [https://cloud.tencent.com.cn/product/ssl?from=20064&from_column=20064]
+
+语音识别 [https://cloud.tencent.com.cn/product/asr?from=20064&from_column=20064]
+
+更多推荐
+
+数据安全 [https://cloud.tencent.com.cn/solution/data_protection?from=20064&from_column=20064]
+
+负载均衡 [https://cloud.tencent.com.cn/product/clb?from=20064&from_column=20064]
+
+短信 [https://cloud.tencent.com.cn/product/sms?from=20064&from_column=20064]
+
+文字识别 [https://cloud.tencent.com.cn/product/ocr?from=20064&from_column=20064]
+
+云点播 [https://cloud.tencent.com.cn/product/vod?from=20064&from_column=20064]
+
+大数据 [https://cloud.tencent.com.cn/product/bigdata-class?from=20064&from_column=20064]
+
+小程序开发 [https://cloud.tencent.com.cn/solution/la?from=20064&from_column=20064]
+
+网站监控 [https://cloud.tencent.com.cn/product/tcop?from=20064&from_column=20064]
+
+数据迁移 [https://cloud.tencent.com.cn/product/cdm?from=20064&from_column=20064]
+
+Copyright © 2013 - 2026 Tencent Cloud. All Rights Reserved. 腾讯云 版权所有 
+
+深圳市腾讯计算机系统有限公司 [https://qcloudimg.tencent-cloud.cn/raw/986376a919726e0c35e96b311f54184d.jpg] ICP备案/许可证号：粤B2-20090059 [https://beian.miit.gov.cn/#/Integrated/index]粤公网安备44030502008569号 [https://beian.mps.gov.cn/#/query/webSearch?code=44030502008569]
+
+腾讯云计算（北京）有限责任公司 [https://qcloudimg.tencent-cloud.cn/raw/a2390663ee4a95ceeead8fdc34d4b207.jpg] 京ICP证150476号 | 京ICP备11018762号 [https://beian.miit.gov.cn/#/Integrated/index]
+
+问题归档 [https://cloud.tencent.com.cn/developer/ask/archives.html]专栏文章 [https://cloud.tencent.com.cn/developer/column/archives.html]快讯文章归档 [https://cloud.tencent.com.cn/developer/news/archives.html]关键词归档 [https://cloud.tencent.com.cn/developer/information/all.html]

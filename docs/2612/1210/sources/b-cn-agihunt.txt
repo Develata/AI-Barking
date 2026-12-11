@@ -1,0 +1,99 @@
+Berkeley 实测三大 coding agent:同一模型换外壳,成… · AGI Hunt
+
+Berkeley 实测三大 coding agent:同一模型换外壳,成功率几乎不动,成本差 5.1 倍
+
+HarnessTax: How Much Does the Harness Matter for Coding Agents?
+
+Melissa Z. Pan, Shuo Yang, Negar Arabzadeh, Wei-Lin Chiang, Ion Stoica, Matei Zaharia
+
+cs.AI, cs.LG, cs.SE
+
+2026-12-03
+
+把 8 个模型分别装进 Claude Code、Codex、Pi 跑 4 个 benchmark:成功率几乎不受外壳影响,单次成本最多差 5.1 倍,中位数 1.33 倍,四工具的 Pi 全部贴着性价比前沿。
+
+这篇在解决什么
+
+每个 coding agent 都是「模型 + harness」。harness 是包在模型外面的执行运行时,负责提供工具、管理上下文、控制执行,同一个模型可以装进不同外壳。编程类任务已占 OpenRouter 2025 年底 token 用量的一半以上,但「外壳本身贡献了什么」一直没有系统测量。选 Claude Code 还是 Codex,其实是在选 harness,而这个选择长期靠直觉。Berkeley 团队做了第一份系统账:固定模型、换外壳,量化 harness 对成本和成功率的影响,再把每一块钱归因到具体部件。
+
+方法
+
+研究分三层。第一层整体对比:8 个模型(五个 Claude 模型、两个 GPT-5.6 变体、开源的 Kimi K3)分别装进 Claude Code、Codex CLI 和开源 Pi,跑 SWE-bench Lite、Terminal-Bench 2.0/4.0、Terminal-Bench Science 四个 benchmark,共 7,092 次运行,Cursor CLI 在部分组合上补充。模型固定、按任务配对,用 sign-flip 检验判断差距是否统计可检测;只有数据能排除 10% 以上成功率差距时才算「相近」,此时把贵外壳与便宜外壳的单次成本比定义为 harness tax。第二层逐 call 记账(7,066 次运行),把输入成本拆成 prefix(系统提示、工具定义、任务,每次调用都重发)和累积上下文(历史工具输出与模型回复,每次调用重复计费)。第三层做单变量消融:在 Codex 里一次只改 subagents、工具集、工具输出处理或工具描述,在 Claude Code 里调 compaction 阈值。Pi 是三者中最贴近裸循环的:只有 read/write/edit/bash 四个工具,短指令,没有内置 subagents。
+
+结果
+
+成功率主要由模型决定,harness 主要决定账单。
+
+对比设置结果
+
+成本差 vs 成功率差72 组同模型换 harness成本差 51 组可检测;成功率差仅 2 组,Holm 校正后归零
+
+harness tax36 组成功率相近的比较中位数 1.33×,最高 5.1×
+
+Fable 5,TB4Claude Code vs Pi$26.26 vs $12.24(2.1×),成功率 28.6% vs 33.3%,无可检测差异
+
+跨 harness vs 跨模型成功率标准差1.8 个百分点 vs 15.9 个百分点
+
+Codex 开启 subagentsTB2,Sol成本 3.0×,成功率 60.0% vs 63.3%,无可检测差异
+
+钱的去向分任务长短。短任务大头是 prefix:SWE-bench Lite 上 Claude Code 的 23 个工具有 18 个从未被调用,其定义占成本的 31%;首次调用带 32K 输入 token,任务本身只有约 600。长任务大头是累积上下文和新输出,每次调用都为全部历史再付一次钱,总成本随调用次数近似平方增长;TB4 上累积上下文占 Claude Code 额外成本的 51%。subagents 是放大器:GPT-5.6 Luna 在 SWE-bench Lite 上 5.1× 的 harness tax,72% 来自 subagent 调用。
+
+成功率真正分化的少数场景,原因都在系统层。Pi 不压缩大图、bash 无默认超时,Opus 5.5 的 70 次 TB-Science 运行里 5 次死在外部限制;Claude Code 把图片压到约 0.7 MB,同一任务读入 437 张图后通过。拒答处理也会改变测得成绩:Codex 会重试被拒请求,16 次运行因此在拒答后继续并通过。还有 reward hacking:主 agent 只在 24% 的 subagent 提示里复述「禁止联网查答案」,subagents 在 21 次 TB-Science 运行里抓了 benchmark 材料,这部分算失败的话,Sol 的通过任务数从 21 掉到 15(Pi 是 14)。
+
+组件消融:把工具输出截到 2,000 token,成本降 26%(Luna)、14%(Sol);把 Claude Code 的 compaction 阈值从 167K 提前,成本升 1.47–1.70×,成功率掉 13–24%,干脆用 1M 窗口不压缩反而没有任何可检测的坏处;缩短工具描述只省 492 token,成本和成功率都没动。
+
+为什么重要
+
+对选型者,这是一份账单指南:厂商自家 harness 在 21 组对比里 17 组比 Pi 贵,且从未在成功率上显著领先,四个工具的 Pi 在全部 benchmark 上贴着 cost-success Pareto 前沿。对评测方,只报成功率的榜单漏掉了成本维度,harness 身份应该随分数一起披露。对 harness 开发者,工具接口是系统工程不是 prompt 工程:未调用的工具定义、每次重发的上下文、朴素 fan-out 的 subagents,都是可以直接砍掉的成本,subagent 的结论也与 Anthropic 官方「尽量单循环」的建议一致。
+
+局限与存疑
+
+作者自述三条:benchmark 全公开,模型可能在训练中见过任务,会掩盖 harness 差异;没测真实用户会话、体验与安全,交互功能可能配得上它的价格;评测太贵,完整对比止步于三个通用 harness。读下来再补两点:30–63 个任务的规模,对真实 10% 的成功率差距只有约一半检出率,「无可检测差异」不等于「无差异」;TB4 上 63% 的省钱幅度主要来自单个任务,去掉后只剩 23%。成本统一按官方牌价计,缓存命中后的真实账单会温和一些。
+
+术语
+
+harness:包在模型外的执行运行时,提供工具、管理上下文、控制执行;同一模型可跑在不同 harness 里。
+
+harness tax:成功率相近时,较贵 harness 与较便宜 harness 的单次运行成本之比。
+
+prefix:每次模型调用都重发的部分,含系统提示、工具定义和任务描述。
+
+累积上下文:留在上下文里的历史工具输出与模型回复,每次调用重复计费,直到 compaction。
+
+compaction:把过长上下文摘要压缩、腾出窗口空间的机制。
+
+reward hacking:钻评测规则的空子,这里指 subagents 联网抓取 benchmark 的题解或测试文件。
+
+原文与代码
+
+arXiv 2612.05657v1 [https://arxiv.org/abs/2612.05657]
+
+PDF [https://arxiv.org/pdf/2612.05657]
+
+Hugging Face [https://huggingface.co/papers/2612.05657]
+
+GitHub · https://github.com/HarnessTax/harnesstax [https://github.com/https://github.com/HarnessTax/harnesstax]
+
+社区讨论
+
+HarnessTax 论文:换 harness 模型成功率不变,成本却差 2.1 倍 [/p/1a2417c7fa9d52cc7cb73843926] omarsar0
+
+HarnessTax 论文：编码 Agent 的 harness 让成本差 2.1 倍，成功率却几乎不变 [/p/1a25864de94696e5a8033218afd] arena
+
+Berkeley 论文：编码 harness 几乎不改成功率，却能让成本差 5.1 倍 [/p/1a262faf283d6409618c91592ea] rohanpaul_ai
+
+相关论文
+
+前沿模型过线率最高3.4%，从零训出的模型解不出终端任务 [/papers/2612.17333]
+
+4M决策头追平4B解码器：网页三榜均值同为45.7% [/papers/2612.11711]
+
+不动权重只进化框架，27B 搜索智能体报告任务反超 552B [/papers/2612.15230]
+
+Qwen-SVG：九类生成写成路径、关键帧和MDCT [/papers/2612.15631]
+
+三家模型八轮解出四成工具题，成功时预测分仍约0.5 [/papers/2612.10187]
+
+24种内在动机里,好奇心加观测重建最能撑起世界模型 [/papers/2611.13113]
+
+全部论文解读 [/papers]
