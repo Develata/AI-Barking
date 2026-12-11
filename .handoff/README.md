@@ -2,6 +2,7 @@
 
 本目录随仓库保存，供回看制作过程。文件中的任务要求、路径、模型安排与“未完成”状态属于当时的工作上下文，不自动代表当前状态。
 
+- [取证任务：1210 期（A Anthropic风险报告更新｜B HarnessTax｜C 微软60天警告｜D 速览）](2026-12-10-1210-evidence.md)
 - [取证任务：1209 期（A Anthropic 49万份AI访谈｜B Google Quantum AI量子破比特币私钥论文｜C DeepMind AlphaFold Kinome｜D 速览）](2026-12-09-1209-evidence.md)
 - [取证任务：1208 期（A Knuth 暂停审新勘误｜B Nano Banana 3 模型卡｜C OpenRouter State of AI 2026 年度报告｜D 速览）](2026-12-08-1208-evidence.md)
 - [取证任务：1207 期（A Meta Mini-Frontier-Lab｜B Anthropic 社科RCT｜C Vidu S3｜D 速览）](2026-12-07-1207-evidence.md)

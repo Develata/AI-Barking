@@ -89,6 +89,7 @@ AI 吠点是由 **[Develata](https://github.com/Develata)** 主理的独立内�
 | 2026 / 1207 | [AI自己开实验室，464次只达标5次](docs/2612/1207/doc_1207_publish.txt) | [配图说明](docs/2612/1207/images/README.md) | [来源入口](docs/2612/1207/sources/README.md) |
 | 2026 / 1208 | [读者用AI挑书错，Knuth读不过来](docs/2612/1208/doc_1208_publish.txt) | [配图说明](docs/2612/1208/images/README.md) | [来源入口](docs/2612/1208/sources/README.md) |
 | 2026 / 1209 | [49万人谈AI，全来自Claude平台](docs/2612/1209/doc_1209_publish.txt) | [配图说明](docs/2612/1209/images/README.md) | [来源入口](docs/2612/1209/sources/README.md) |
+| 2026 / 1210 | [微软称60天内可能打瘫电网，白皮书没写](docs/2612/1210/doc_1210_publish.txt) | [配图说明](docs/2612/1210/images/README.md) | [来源入口](docs/2612/1210/sources/README.md) |
 
 正文采用可直接复制的纯文本，图片单独保存。阅读或发布时不需要依赖 Markdown 插图。
 
