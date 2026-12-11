@@ -254,7 +254,7 @@ pub fn run(args: &[String]) -> ExitCode {
     });
     rows.push(tool(
         "ffmpeg",
-        "封面角标叠图",
+        "批注底图 OCR 放大、往期封面角标",
         false,
         "ffmpeg",
         &["-version"],

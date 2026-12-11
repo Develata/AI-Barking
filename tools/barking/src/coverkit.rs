@@ -1,4 +1,4 @@
-//! Cover chores from templates/codex-cover.md §4, as commands:
+//! Cover comparison and the legacy avatar overlay:
 //! - `barking cover-badge <候选.png> <输出.png> [--corner br|bl|tr|tl]` lays the
 //!   round avatar (common_images/profile_picture.png, diameter = short side / 6,
 //!   margin = short side / 30) on the corner the draw left free.

@@ -12,34 +12,59 @@ cargo run --release --manifest-path tools/barking/Cargo.toml -- cover-draw docs/
 
 ## 2. 写提示词
 
-每组写一段竖版提示词。提示词分两部分：
+A、B 各写一段。先写当期新闻里能体现反差的具体物件、它在做什么以及标题落在哪里，再把本组的画风细化到一种画法，写出底色和光源。涉及公众人物时用编辑插画。给生图工具的 `prompt.md` 只放本组的画面描述与适用的提示词段。
 
-- **画面**：每组从头写，不从上一期或另一组复制句子。先定主体：当期新闻里的具体物件或场景（不是通用玩具机器人），优先画“说法 vs 实际”里能画出来的那个东西，占画面大头，可左右分屏。然后把抽到的五个值逐个落到画面上：画风在桶里挑最贴主题的细分；底色；标题放在哪里、写成什么字；看板娘怎么出镜、在干什么（只作配角：探头、小人至多占画面一成；抽到角标时画面里不画她，动作不画）。
-- **硬性要求**：下面这段逐字照抄，只填 `{…}`。看板娘只作配角（1117 期起）：
-  - 抽到“探头”“小人”：照抄整段，并在末尾加一句「看板娘只占画面很小一部分，不超过画面面积的十分之一；画面主体是{主体}」。
-  - 抽到“角标”：删去这段里“看板娘胸前圆牌上的「AI 吠点」”和从“看板娘必须和附带的参考图是同一个角色”到“一条尾巴。”的句子，换成「画面里不画本号看板娘（蓝发、垂耳、鲸尾的女仆少女）。{右下｜左下｜右上｜左上}角留出直径约为画面短边六分之一的圆形空位，不放文字或物件」，选一个不压标题和主体的角。生成时不附参考图：下面两条命令都删掉 `-i …mascot-reference.png` 那一项。新闻里的人物与模型吉祥物按封面口径画成编辑插画。角标由主执行方选定后叠加（第 4 步）。
+**通用段**（每组都用）。把获准出现的文字逐项写进清单，主标题必填，副标题与关键数字按需加入。只有出镜且胸牌可见时，清单才加上胸牌的「AI 吠点」。
 
-> 画面里只允许出现这些文字：主标题，逐字为「{主标题}」；{副标题，逐字为「…」；关键数字，逐字为「…」；——按封面口径决定加不加，不加就删掉这半句}看板娘胸前圆牌上的「AI 吠点」。不要其他文字、数字、字母、logo、国旗、品牌标志或真人。看板娘必须和附带的参考图是同一个角色、同一种画法：Q版二头身到二头半身的萌系二次元少女，大头、大圆眼、脸颊红晕，赛璐璐平涂上色和清晰描边，不要写实或半写实、不要成人身材比例。外形照参考图：深蓝到浅蓝渐变长卷发、头顶一根呆毛、白色荷叶边女仆头饰、浅蓝蝴蝶结发饰；两只向下垂的深蓝色鲸鱼鳍状垂耳（内侧白色绒边），不是竖起的猫耳或狼耳；深蓝白色女仆装、白围裙上有小鲸鱼图案；一条带白色圆点的深蓝鲸鱼尾巴；胸前「AI 吠点」圆牌；两只正常的人手（不戴手套）。抽到的画风只用于场景与标题，看板娘本人保持参考图画风（2026-10-27 起）。她只有两只手、两只耳朵、一条尾巴。主标题在手机缩略图下清楚可读。3:4 竖版，1080×1440 或同等比例。
+> 主体是{新闻物件或场景}。{写明构图、画风、底色、光源和标题位置}。画面文字限于{逐项列出用途和引号内的原文}，逐字排印，主标题在手机缩略图上清楚可读。避开国旗、品牌标志和真人照片。3:4 竖版，1080×1440 或同等比例。
 
-两组的提示词都记进 `images/README.md`（选中组在前，落选组注明“落选”）。
+接下来按本组的签决定画面和附件。
+
+- **无出镜**。只用通用段，交代新闻主体、标题与四周背景如何衔接。五轴照常记入抽签行，送去生图的文字省去抽签行、动作签、角色描述和角落占位说明。用纯文字生成，选定图直接交付。
+- **探头**。选定一件现场物品作为遮挡，例如让她从仪表盘后探看读数，一只手搭在表壳上，身体仍被表壳挡住。按本期动作签写具体动作，再加出镜段。
+- **小人**。交代她站或坐在哪个支撑面上，如何按动作签与道具互动。例如她踩在工作台上拉开抽屉，脚下有接触阴影，抽屉前沿遮住半截裙摆。再加出镜段。
+
+**出镜段**仅供探头、小人使用。
+
+> 附图只用于识别角色的五官、发型、衣着与比例。按刚才的现场关系和动作重新画她，占画面面积至多十分之一。保留二头身到二头半身的萌系二次元造型、大圆眼、脸颊红晕、清晰描边与赛璐璐色块。蓝色渐变长卷发、呆毛、白色女仆头饰、浅蓝蝴蝶结、向下垂的深蓝鳍状双耳及内侧白绒、深蓝白女仆装和鲸鱼图案白围裙依参考图。胸前有「AI 吠点」圆牌，两只正常人手，一条带白点的深蓝鲸尾，只画视角和遮挡关系下可见的部分。受光面、环境反光和落影跟随现场，手脚接触物件处有贴合的阴影。禁止把参考图裁成悬浮头像、四角贴纸、头像徽章或画中画。
+
+把实际发送的两份提示词记入 `images/README.md`，选中组在前，另一组注明“落选”。
 
 ## 3. 运行
 
-两组各用一个库外草稿目录 `{OUT}`，先保存 `prompt.md`。仓库根取自 `git rev-parse --show-toplevel`。用支持参考图的生图工具时，将候选存到 `{OUT}/00-cover.png`。默认 Codex CLI 可在两个独立目录同时执行。探头与小人附参考图，抽到角标时移除 `-i` 参数及其路径。
+每组用独立的新会话和库外草稿目录，先保存本组的 `prompt.md`。无出镜的调用附件为空。探头、小人都只附 `common_images/mascot-reference.png` 全身设定图。两组可并行。
 
-macOS 与 Linux 示例，替换两个路径后执行。
+在仓库根目录执行。将 `{OUT}` 换成本组草稿目录的绝对路径，`{看板娘签}` 换成这一组的实际取值。
+
+macOS 与 Linux
 
 ```sh
-codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="medium"' -s workspace-write --skip-git-repo-check --ephemeral -C "{OUT}" -i "<仓库根>/common_images/mascot-reference.png" -o "{OUT}/report.md" - < "{OUT}/prompt.md"
+(
+  out='{OUT}'
+  case '{看板娘签}' in
+    无出镜) set -- ;;
+    探头|小人) set -- -i "$(git rev-parse --show-toplevel)/common_images/mascot-reference.png" ;;
+    *) echo '请填本组的看板娘签' >&2; exit 2 ;;
+  esac
+  codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="medium"' -s workspace-write --skip-git-repo-check --ephemeral -C "$out" "$@" -o "$out/report.md" - < "$out/prompt.md"
+)
 ```
 
-Windows PowerShell 示例，在仓库根目录执行。
+Windows PowerShell
 
 ```powershell
-$coverDir = (Resolve-Path "{OUT}").Path
-$repoRoot = git rev-parse --show-toplevel
+$coverDir = (Resolve-Path -LiteralPath '{OUT}').Path
+$refArgs = @()
+switch ('{看板娘签}') {
+    '无出镜' {}
+    { $_ -in '探头','小人' } {
+        $repoRoot = git rev-parse --show-toplevel
+        $refArgs = @('-i', (Join-Path $repoRoot 'common_images/mascot-reference.png'))
+    }
+    default { throw '请填本组的看板娘签' }
+}
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
-Get-Content -Raw -Encoding utf8 "$coverDir/prompt.md" | codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="medium"' -s workspace-write --skip-git-repo-check --ephemeral -C "$coverDir" -i "$repoRoot/common_images/mascot-reference.png" -o "$coverDir/report.md" -
+Get-Content -Raw -Encoding utf8 -LiteralPath "$coverDir/prompt.md" | codex exec -m gpt-6.2-sol -c 'model_reasoning_effort="medium"' -s workspace-write --skip-git-repo-check --ephemeral -C "$coverDir" @refArgs -o "$coverDir/report.md" -
 ```
 
 ### prompt.md
@@ -48,8 +73,7 @@ Get-Content -Raw -Encoding utf8 "$coverDir/prompt.md" | codex exec -m gpt-6.2-so
 
 你是图像生成执行者。用你的图像生成能力生成一张封面图。
 
-输出：
-- `{OUT}/00-cover.png`（竖版 3:4）。
+- 保存竖版 3:4 封面到 `{OUT}/00-cover.png`。
 - 生成工具若存到别处，复制到上述路径。只写入 `{OUT}/`，不改动其他文件，不 commit。
 - 回报图的实际像素尺寸与保存路径。
 
@@ -60,14 +84,7 @@ Get-Content -Raw -Encoding utf8 "$coverDir/prompt.md" | codex exec -m gpt-6.2-so
 
 ## 4. 挑选与验收（主执行方）
 
-1. 逐字核对画面里的每个字与数字：必须与提示词引号内文字、正文一致；多字、漏字、错字、乱码、logo、真人脸即淘汰。小字裁出放大约 4 倍再看。
-2. 看板娘（出镜时）：数手、耳朵、尾巴；看她是不是保持二次元可爱风（2026-10-27 起 Develata 决定，不再随场景画风重画），且姿势、动作按本期抽签重新画，不是参考图原样贴进来；估一下她占画面多大，超过一成就淘汰（1117 期起）。抽到角标的，看留出的那个角是否空着。
-3. 与前几期比：`barking cover-compare docs/<YYMM>/<MMDD> <候选A.png> <候选B.png>` 把前 3 期封面与候选拼成一张带编号的联系表，读这一张图比较。缩略图一眼像同一系列（同样的底色、同样的标题字和位置、同样的看板娘姿势）就淘汰。
-4. 手机缩略图下主标题可读，主体不拥挤。
-5. 抽到角标时，用新文件名保存带头像的候选，确认角标没有压住标题和主体。
-
-   ```bash
-   barking cover-badge "{候选}" "{输出}" --corner br   # 角：br 右下、bl 左下、tr 右上、tl 左上
-   ```
-
-6. 选中的图复制为本期 `images/publish/00-cover.png`（1029 期起；`images/publish/` 不存在就先建；1028 及更早期次是 `images/00-cover.png`）。`{OUT}` 草稿目录里的候选与落选图不放进 `publish/`。在 `images/README.md` 封面节记录：`封面抽签：…` 一行（选中组，整行照抄）、抽签种子、生成方式、候选数、选中哪组及理由、落选原因、逐字核对结果。
+1. 逐字核对文字与数字。多字、漏字、错字、乱码、logo、真人脸即淘汰。小字裁出放大约 4 倍再看。
+2. 出镜时，检查身体比例和可见的手、耳、尾巴。看得出哪件物体挡住她、她站在哪里或碰着什么，光向和投影与现场一致。角色超过一成、姿势照搬参考图或出现悬浮贴片的候选淘汰。无出镜时检查四边是否自然延续，出现账号头像、圆章或刻意空出的圆框即淘汰。
+3. 用 `barking cover-compare docs/<YYMM>/<MMDD> <候选A.png> <候选B.png>` 与前三期封面并排看。手机缩略图里主标题要清楚、新闻主体要突出。底色、标题位置与角色姿势都雷同的候选淘汰。
+4. 建好本期的 `images/publish/`，把选中图直接复制为 `00-cover.png`（1028 及更早期次在 `images/`），落选图留在草稿目录。在 `images/README.md` 记录选中组的整行抽签、种子、生成方式、候选数、选中与落选理由及逐字核对结果。
