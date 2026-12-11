@@ -51,7 +51,7 @@ const USAGE: &str = "\
   barking digest <期次目录> <组前缀> [\"词;别名\"]... [--width 60] [--brief]  写 sources/<组前缀>-digest.md；--brief 只回显路径与统计
   barking html2txt <in> <out> [--force]     把保存的网页转成纯文本：去 script/style，保留链接目标
   barking heat <期次目录> <组前缀> [选项]   取 HN / Reddit 热度存入 sources/<组前缀>-heat.json（--hn --reddit --item --since）
-  barking review <期次目录> --visual|--reverse [--full]|--style [--reviewer codex|claude|print-only] [--executor 家族] [--effort 档位] [--run]  拼出跨模型复核的提示词与命令（默认 codex；--reviewer claude 调本机 claude -p；print-only 仅生成提示词）；--reverse 默认只审正文、卡片、清单及清单点名的存档，--full 全量；--style 读者稿检查（无工具）；--run 同步执行，须声明 --executor（或 BARKING_EXECUTOR）且与复核方不同家族
+  barking review <期次目录> --draft|--visual|--reverse|--style [--full] [--reviewer codex|claude|print-only] [--executor 家族] [--effort 档位] [--run [--brief]]  起草后用 --draft 并发读者稿检查与反向核验，成图后用 --visual。--full 展开反查范围。--run 要求异家族；--draft 默认精简回显，单项可加 --brief，详见报告和运行日志。print-only 可导出提示词
 
 退出码：0 无错误；1 有错误；2 用法错误";
 

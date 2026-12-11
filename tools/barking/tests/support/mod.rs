@@ -65,9 +65,24 @@ pub fn exercise(name: &str, scenario: impl FnOnce(&mut Case)) {
         scenario(&mut case);
     }));
     if result.is_err() || destination.is_some() {
-        let fixtures: Value = PAGES
-            .into_iter()
-            .map(|(page, bytes)| (page, json!(sha256(bytes))))
+        let inputs: &[(&str, &[u8])] = match name {
+            "cards" => &[("card.html", include_bytes!("../fixtures/card.html"))],
+            "draft-review" => &[
+                ("reviewer.sh", include_bytes!("../fixtures/reviewer.sh")),
+                (
+                    "style-review.md",
+                    include_bytes!("../../../../templates/style-review.md"),
+                ),
+                (
+                    "reverse-review.md",
+                    include_bytes!("../../../../templates/reverse-review.md"),
+                ),
+            ],
+            _ => &PAGES,
+        };
+        let fixtures: Value = inputs
+            .iter()
+            .map(|&(page, bytes)| (page, json!(sha256(bytes))))
             .collect();
         let failure = result.as_ref().err().map(|e| {
             e.downcast_ref::<String>()
@@ -117,6 +132,10 @@ impl Case {
     }
 
     pub fn cli(&mut self, args: &[&str], expected: i32) -> String {
+        self.cli_env(args, expected, &[])
+    }
+
+    pub fn cli_env(&mut self, args: &[&str], expected: i32, paths: &[(&str, &Path)]) -> String {
         let log_name = format!("command-{:02}.log", self.calls.len() + 1);
         let log_path = self.root.join(&log_name);
         let log = File::create(&log_path).unwrap();
@@ -145,10 +164,13 @@ impl Case {
         ] {
             command.env_remove(key);
         }
+        for (key, path) in paths {
+            command.env(key, path);
+        }
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command.spawn().unwrap();
         let start = Instant::now();
+        let mut child = command.spawn().unwrap();
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
                 break Some(status);
@@ -159,8 +181,13 @@ impl Case {
             }
             thread::sleep(Duration::from_millis(25));
         };
-        self.calls.push(json!({"args": args, "expected_exit": expected, "exit": status.and_then(|s| s.code()), "timed_out": status.is_none(), "log": log_name}));
+        let elapsed = start.elapsed();
         let output = fs::read_to_string(log_path).unwrap();
+        self.calls.push(json!({
+            "args": args, "expected_exit": expected, "exit": status.and_then(|s| s.code()),
+            "timed_out": status.is_none(), "elapsed_ms": elapsed.as_millis(),
+            "output_bytes": output.len(), "log": log_name,
+        }));
         assert_eq!(
             status.and_then(|s| s.code()),
             Some(expected),

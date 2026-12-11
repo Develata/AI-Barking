@@ -50,9 +50,9 @@ use std::fs;
 use std::io;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1349,6 +1349,11 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
     fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let mut failed = Vec::new();
     let mut rendered = 0;
+    let mut renderer = CardRenderer {
+        chrome,
+        work: &work,
+        page: None,
+    };
     for (out, job, fp, planned) in todo {
         let result = render_one(&mut cache, cache_file.as_deref(), &out, fp, || {
             let (html, size, used) = job_html(&spec, job, &images, &work, avatar.as_deref())?;
@@ -1358,13 +1363,16 @@ fn render_issue(dir: &Path, only: &[&str], all: bool) -> Result<Outcome, String>
             if used != planned {
                 return Err("渲染期间底图的文字层变了：这张不记缓存，重跑一次".into());
             }
-            render(&chrome, &work, &html, size, &images.join(&out))?;
+            renderer.render(&html, size, &images.join(&out))?;
             Ok(())
         });
         match result {
             Ok(()) => rendered += 1,
             Err(e) => failed.push(format!("{out}：{e}")),
         }
+    }
+    if let Some(page) = renderer.page.take() {
+        page.close();
     }
     if !failed.is_empty() {
         return Err(format!(
@@ -2299,12 +2307,16 @@ fn is_file_name(s: &str) -> bool {
 /// carries a correct header, and these sizes are what gates a hand-over.
 pub(crate) fn png_size(path: &Path) -> Result<(u32, u32), String> {
     let bytes = fs::read(path).map_err(|e| format!("底图 {}: {e}", path.display()))?;
+    png_bytes_size(path, &bytes)
+}
+
+fn png_bytes_size(path: &Path, bytes: &[u8]) -> Result<(u32, u32), String> {
     if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
         return Err(format!("{} 不是 PNG", path.display()));
     }
     let broken =
         |e: png::DecodingError| format!("{} 无法解码（文件损坏或不完整）：{e}", path.display());
-    let mut reader = png::Decoder::new(std::io::Cursor::new(&bytes))
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
         .read_info()
         .map_err(broken)?;
     let size = reader.info().size();
@@ -2357,101 +2369,65 @@ pub(crate) fn find_chrome() -> Result<PathBuf, String> {
     .ok_or_else(|| "找不到 Chrome / Edge；用环境变量 BARKING_CHROME 指定可执行文件".into())
 }
 
-pub(crate) fn chrome_cmd(chrome: &Path, work: &Path, (w, h): (u32, u32)) -> Command {
-    let mut cmd = Command::new(chrome);
-    cmd.args([
-        "--headless=new",
-        "--disable-gpu",
-        "--hide-scrollbars",
-        "--force-device-scale-factor=1",
-        "--allow-file-access-from-files",
-    ])
-    .arg(format!("--window-size={w},{h}"))
-    // Own profile: never hand the job to a running Chrome.
-    .arg(format!(
-        "--user-data-dir={}",
-        work.join("profile").display()
-    ))
-    .stderr(Stdio::null());
-    cmd
+struct CardRenderer<'a> {
+    chrome: PathBuf,
+    work: &'a Path,
+    page: Option<crate::cdp::Page>,
 }
 
-fn render(
-    chrome: &Path,
-    work: &Path,
-    html: &str,
-    size: (u32, u32),
-    out: &Path,
-) -> Result<(), String> {
-    let name = out.file_stem().and_then(|n| n.to_str()).unwrap_or("card");
-    let page = work.join(format!("{name}.html"));
-    fs::write(&page, html).map_err(|e| format!("{}: {e}", page.display()))?;
-    let url = file_url(&page)?;
-
-    // The page script records `data-layout` on <body>: "ok" or "overflow:…".
-    let dom = chrome_cmd(chrome, work, size)
-        .arg("--dump-dom")
-        .arg(&url)
-        .output()
-        .map_err(|e| format!("无法运行 {}: {e}", chrome.display()))?;
-    let dom = String::from_utf8_lossy(&dom.stdout);
-    match layout_state(&dom) {
-        Some("ok") => {}
-        Some(bad) => {
-            return Err(format!(
-                "{}：版面溢出（{}）。HTML 留在 {}",
-                out.display(),
-                bad.trim_start_matches("overflow:"),
-                page.display()
-            ));
+impl CardRenderer<'_> {
+    fn render(&mut self, html: &str, size: (u32, u32), out: &Path) -> Result<(), String> {
+        let name = out.file_stem().and_then(|n| n.to_str()).unwrap_or("card");
+        let doc = self.work.join(format!("{name}.html"));
+        fs::write(&doc, html).map_err(|e| format!("{}: {e}", doc.display()))?;
+        let bytes = self
+            .capture(&doc, size)
+            .map_err(|e| format!("{e}（HTML 留在 {}）", doc.display()))?;
+        if png_bytes_size(out, &bytes)? != size {
+            return Err(format!("截图尺寸与布局不符（HTML 留在 {}）", doc.display()));
         }
-        None => {
-            return Err(format!(
-                "{}：读不到版面检查结果（HTML 留在 {}）",
-                out.display(),
-                page.display()
-            ));
-        }
+        crate::repo::replace_bytes(out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+        println!("{}  （HTML：{}）", out.display(), doc.display());
+        Ok(())
     }
 
-    // Shoot into the scratch dir and replace the output only once the shot
-    // exists, so a failed render never touches the previous image.
-    let shot = std::path::absolute(work.join(format!("{name}.png")))
-        .map_err(|e| format!("{}: {e}", out.display()))?;
-    let _ = fs::remove_file(&shot);
-    let started = SystemTime::now();
-    let status = chrome_cmd(chrome, work, size)
-        .arg(format!("--screenshot={}", shot.display()))
-        .arg(&url)
-        .stdout(Stdio::null())
-        .status()
-        .map_err(|e| format!("无法运行 {}: {e}", chrome.display()))?;
-    // Chrome may exit 0 without writing; require a file newer than the launch.
-    let fresh = fs::metadata(&shot)
-        .and_then(|m| m.modified())
-        .is_ok_and(|t| t >= started);
-    if !status.success() || !fresh {
-        return Err(format!(
-            "渲染 {} 失败（HTML 留在 {}）",
-            out.display(),
-            page.display()
-        ));
+    fn capture(&mut self, doc: &Path, (w, h): (u32, u32)) -> Result<Vec<u8>, String> {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        // Protocol errors drop this connection. A layout rejection can reuse it for the next card.
+        let mut page = match self.page.take() {
+            Some(mut page) => {
+                page.set_deadline(deadline);
+                page
+            }
+            None => crate::cdp::launch(
+                &self.chrome,
+                &self.work.join("profile"),
+                &[
+                    "--allow-file-access-from-files".into(),
+                    "--force-device-scale-factor=1".into(),
+                ],
+                (w, h),
+                &self.work.join("chrome.log"),
+                deadline,
+            )?,
+        };
+        page.viewport(w, h, 1.0)?;
+        if !page.navigate(&file_url(doc)?)? {
+            return Err("卡片页面未加载完成".into());
+        }
+        let layout = page.eval("Promise.all([document.fonts.ready, ...Array.from(document.images, img => img.decode())]).then(() => document.body.dataset.layout, () => 'asset-error')")?;
+        let result = match layout.as_str() {
+            Some("ok") => crate::cdp::base64_decode(&page.screenshot_data()?),
+            Some("asset-error") => Err("卡片的字体或图片未能加载".into()),
+            Some(bad) => Err(format!(
+                "版面溢出（{}）",
+                bad.trim_start_matches("overflow:")
+            )),
+            None => Err("读不到版面检查结果".into()),
+        };
+        self.page = Some(page);
+        result
     }
-    // Rename within a volume; the scratch dir is often on another drive, so
-    // fall back to copying. An interrupted copy can leave a broken PNG, which
-    // is safe because the caller has already dropped this card's cache entry.
-    fs::rename(&shot, out)
-        .or_else(|_| fs::copy(&shot, out).map(|_| ()))
-        .map_err(|e| format!("{}: {e}", out.display()))?;
-    println!("{}  （HTML：{}）", out.display(), page.display());
-    Ok(())
-}
-
-/// The `data-layout` value on the dumped <body>, if present.
-fn layout_state(dom: &str) -> Option<&str> {
-    let start = dom.find("data-layout=\"")? + "data-layout=\"".len();
-    let len = dom[start..].find('"')?;
-    Some(&dom[start..start + len])
 }
 
 /// A Tesseract word with its box in raw-image pixels (or one from a text
@@ -3472,11 +3448,6 @@ mod tests {
             esc("{{NOTES}} <b>"),
             "&#123;&#123;NOTES&#125;&#125; &lt;b&gt;"
         );
-        assert_eq!(
-            layout_state(r#"<body data-layout="overflow:x">"#),
-            Some("overflow:x")
-        );
-        assert_eq!(layout_state("<body>"), None);
     }
 
     /// Words of one line, with explicit confidences.

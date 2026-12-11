@@ -28,7 +28,7 @@ const VISUAL_TEMPLATE: &str = "cards/visual-review.md";
 const REVERSE_TEMPLATE: &str = "reverse-review.md";
 /// Read at run time from the repository's template directory.
 const STYLE_TEMPLATE: &str = "style-review.md";
-const USAGE: &str = "用法：barking review <期次目录> (--visual | --reverse [--full] | --style) [--reviewer codex|claude|print-only] [--executor claude|gpt|gemini|deepseek] [--effort medium|high|xhigh|max] [--run]";
+const USAGE: &str = "用法：barking review <期次目录> (--draft | --visual | --reverse | --style) [--full] [--reviewer codex|claude|print-only] [--executor claude|gpt|gemini|deepseek] [--effort medium|high|xhigh|max] [--run [--brief]]";
 
 /// Default GPT model for `--reviewer codex` (override via `BARKING_CODEX_MODEL`);
 /// the reviewer must be a different model family from the main executor
@@ -180,16 +180,23 @@ fn family_gate(reviewer: Reviewer, executor: Option<Family>, run: bool) -> Resul
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Selection {
+    One(Mode),
+    Draft,
+}
+
 #[derive(Debug)]
 struct Opts {
     dir: PathBuf,
-    mode: Mode,
+    selection: Selection,
     reviewer: Reviewer,
     effort: String,
     run: bool,
+    brief: bool,
     /// `--executor`; `None` falls back to `BARKING_EXECUTOR` in [`execute`].
     executor: Option<Family>,
-    /// `--reverse` only: list every tracked text file instead of the focused
+    /// For the reverse review: list every tracked text file instead of the focused
     /// set (see [`focus_files`]).
     full: bool,
 }
@@ -224,7 +231,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
 fn parse_args(args: &[String]) -> Result<Opts, String> {
     let (mut visual, mut reverse, mut run, mut full) = (false, false, false, false);
-    let mut style = false;
+    let (mut style, mut draft, mut brief) = (false, false, false);
     let mut executor: Option<Family> = None;
     let mut reviewer = Reviewer::Codex;
     let mut effort: Option<String> = None;
@@ -235,6 +242,8 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--visual" => visual = true,
             "--reverse" => reverse = true,
             "--style" => style = true,
+            "--draft" => draft = true,
+            "--brief" => brief = true,
             "--run" => run = true,
             // An empty value counts as not given, here and below.
             "--executor" => {
@@ -277,15 +286,18 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             }
         }
     }
-    let mode = match (visual, reverse, style) {
-        (true, false, false) => Mode::Visual,
-        (false, true, false) => Mode::Reverse,
-        (false, false, true) => Mode::Style,
-        (false, false, false) => return Err("须指定 --visual、--reverse、--style 之一".into()),
-        _ => return Err("--visual、--reverse、--style 只能选一个，分几次运行".into()),
+    let selection = match (visual, reverse, style, draft) {
+        (true, false, false, false) => Selection::One(Mode::Visual),
+        (false, true, false, false) => Selection::One(Mode::Reverse),
+        (false, false, true, false) => Selection::One(Mode::Style),
+        (false, false, false, true) => Selection::Draft,
+        _ => return Err("须指定且只选 --draft、--visual、--reverse、--style 之一".into()),
     };
-    if full && mode != Mode::Reverse {
-        return Err("--full 只用于 --reverse".into());
+    if full && !(reverse || draft) {
+        return Err("--full 只用于 --reverse 或 --draft 中的反向核验".into());
+    }
+    if brief && !run {
+        return Err("--brief 只用于 --run".into());
     }
     if reviewer == Reviewer::PrintOnly && run {
         return Err("--reviewer print-only 只生成提示词文件，不能与 --run 同用".into());
@@ -315,10 +327,11 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     let dir = dir.ok_or("缺少期次目录")?;
     Ok(Opts {
         dir,
-        mode,
+        selection,
         reviewer,
         effort,
         run,
+        brief: run && (brief || draft),
         executor,
         full,
     })
@@ -372,11 +385,61 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
         family_gate(opts.reviewer, executor, opts.run)?
     };
     let issue = Issue::resolve(&opts.dir)?;
-    let review = match opts.mode {
-        Mode::Visual => plan_visual(&config, &issue)?,
-        Mode::Reverse => plan_reverse(&config, &issue, opts.full)?,
-        Mode::Style => plan_style(&config, &issue)?,
+    let execute = |mode, review| execute_review(opts, &config, &issue, mode, review, &gate);
+    let plan = |mode| match mode {
+        Mode::Visual => plan_visual(&config, &issue),
+        Mode::Reverse => plan_reverse(&config, &issue, opts.full),
+        Mode::Style => plan_style(&config, &issue),
     };
+    // Keep the style review out of the issue until the reverse reviewer has finished reading.
+    let finish = |(code, style): (ExitCode, Option<PathBuf>)| -> Result<ExitCode, String> {
+        if let Some(report) = style {
+            println!("{}", save_style_report(&issue, &report)?);
+        }
+        Ok(code)
+    };
+    if let Selection::One(mode) = opts.selection {
+        return execute(mode, plan(mode)?).and_then(finish);
+    }
+    // Freeze both inputs before starting either reviewer. Visual review depends on final images.
+    let style = plan(Mode::Style)?;
+    let reverse = plan(Mode::Reverse)?;
+    let (style, reverse) = if opts.run {
+        std::thread::scope(|s| {
+            let style = s.spawn(|| execute(Mode::Style, style));
+            let reverse = execute(Mode::Reverse, reverse);
+            (
+                style
+                    .join()
+                    .unwrap_or_else(|_| Err("读者稿复核线程异常退出".into())),
+                reverse,
+            )
+        })
+    } else {
+        (execute(Mode::Style, style), execute(Mode::Reverse, reverse))
+    };
+    let mut code = ExitCode::SUCCESS;
+    for (mode, result) in [(Mode::Style, style), (Mode::Reverse, reverse)] {
+        match result.and_then(finish) {
+            Ok(c) if c == ExitCode::SUCCESS => {}
+            Ok(_) => code = ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("error: {}：{e}", mode.heading());
+                code = ExitCode::FAILURE;
+            }
+        }
+    }
+    Ok(code)
+}
+
+fn execute_review(
+    opts: &Opts,
+    config: &Config,
+    issue: &Issue,
+    mode: Mode,
+    review: Review,
+    gate: &str,
+) -> Result<(ExitCode, Option<PathBuf>), String> {
     for img in &review.images {
         if !safe_arg(img) {
             return Err(format!(
@@ -389,22 +452,31 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     // fact-check.md "未入库"); a finished report is never overwritten.
     let work = config.scratch("review").join(&issue.mmdd);
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-    let (prompt_path, report_path) = claim_serial(&work, opts.mode, &review.prompt)?;
+    let (prompt_path, report_path) = claim_serial(&work, mode, &review.prompt)?;
 
     // Shown before any path conversion: when WSL or Codex is unavailable the
     // prompt still goes to the fallback reviewer (templates/cards/README.md
     // step 5).
-    println!("== {}：{}", opts.mode.heading(), issue.rel());
     for w in &review.warnings {
-        println!("warn: {w}");
+        println!("warn: {}：{w}", mode.heading());
     }
-    println!(
-        "提示词：{}（{} 字符）",
-        prompt_path.display(),
-        review.prompt.chars().count()
-    );
-    println!("报告：{}", report_path.display());
-    println!("{}", review.scope);
+    if opts.brief {
+        println!(
+            "{} · {} · 提示词 {}",
+            mode.heading(),
+            review.scope,
+            prompt_path.display()
+        );
+    } else {
+        println!("== {}：{}", mode.heading(), issue.rel());
+        println!(
+            "提示词：{}（{} 字符）",
+            prompt_path.display(),
+            review.prompt.chars().count()
+        );
+        println!("报告：{}", report_path.display());
+        println!("{}", review.scope);
+    }
 
     if opts.reviewer == Reviewer::PrintOnly {
         println!("工作目录：{}", review.cwd.display());
@@ -416,14 +488,14 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
         }
         println!("-- 仅生成提示词（--reviewer print-only）：输出原样保存至上述报告路径");
         println!("{gate}");
-        println!("{}", verdict_hint(&issue, opts.mode));
-        return Ok(ExitCode::SUCCESS);
+        println!("{}", verdict_hint(issue, mode));
+        return Ok((ExitCode::SUCCESS, None));
     }
 
     let secs = timeout_secs(&opts.effort);
     let invocation = match opts.reviewer {
         Reviewer::Codex => {
-            let model = model_name(&config, "BARKING_CODEX_MODEL", DEFAULT_CODEX_MODEL)?;
+            let model = model_name(config, "BARKING_CODEX_MODEL", DEFAULT_CODEX_MODEL)?;
             let (host, binary, timeout_bin) = if cfg!(windows) {
                 let distro = config
                     .get("BARKING_WSL_DISTRO")
@@ -460,12 +532,12 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
             }
         }
         Reviewer::Claude => {
-            let model = model_name(&config, "BARKING_CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)?;
+            let model = model_name(config, "BARKING_CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)?;
             let binary = config
                 .get("BARKING_CLAUDE")
                 .unwrap_or_else(|| DEFAULT_CLAUDE.into());
             let host = Host::Native;
-            let tools = match opts.mode {
+            let tools = match mode {
                 Mode::Reverse => CLAUDE_REVERSE_TOOLS,
                 Mode::Visual => CLAUDE_VISUAL_TOOLS,
                 Mode::Style => "",
@@ -501,19 +573,19 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
             (s, Some(t)) => format!("限时 {s} 秒（{t}）"),
         }
     );
-    println!("命令（可直接粘到 {} 运行）：", invocation.host.shell());
-    println!("{}", invocation.display());
+    if !opts.brief {
+        println!("命令（可直接粘到 {} 运行）：", invocation.host.shell());
+        println!("{}", invocation.display());
+        println!("{}", verdict_hint(issue, mode));
+    }
     println!("{gate}");
-    println!("{}", verdict_hint(&issue, opts.mode));
 
     if !opts.run {
-        return Ok(ExitCode::SUCCESS);
+        return Ok((ExitCode::SUCCESS, None));
     }
-    let code = run_and_report(&invocation, &report_path)?;
-    if opts.mode == Mode::Style && code == ExitCode::SUCCESS {
-        println!("{}", save_style_report(&issue, &report_path)?);
-    }
-    Ok(code)
+    let code = run_and_report(&invocation, &report_path, opts.brief)?;
+    let style = (mode == Mode::Style && code == ExitCode::SUCCESS).then_some(report_path);
+    Ok((code, style))
 }
 
 /// Where the main executor records its verdict on the report.
@@ -568,16 +640,33 @@ fn write_new(path: &Path, body: &str) -> Result<bool, String> {
     }
 }
 
-/// Run the command in the foreground (the reviewer's own output passes through),
-/// then show how it ended and the head of the report.
-fn run_and_report(inv: &Invocation, report: &Path) -> Result<ExitCode, String> {
+/// In brief mode the parent sees a receipt; the backend transcript and the
+/// unabridged report remain separately available on disk.
+fn run_and_report(inv: &Invocation, report: &Path, brief: bool) -> Result<ExitCode, String> {
     let who = inv.backend.label();
-    println!("-- 开始运行（同步等待；{who} 通常需要数分钟）");
+    if !brief {
+        println!("-- 开始运行（同步等待；{who} 通常需要数分钟）");
+    }
     let started = Instant::now();
     let program = inv.host.program();
     let mut cmd = Command::new(program);
     if matches!(inv.host, Host::Wsl { .. }) {
         cmd.env("MSYS_NO_PATHCONV", "1");
+    }
+    if brief {
+        let trace = report.with_extension("log");
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let log = options
+            .open(&trace)
+            .map_err(|e| format!("{}: {e}", trace.display()))?;
+        let stderr = log
+            .try_clone()
+            .map_err(|e| format!("{}: {e}", trace.display()))?;
+        cmd.stdout(log).stderr(stderr);
+        println!("运行日志：{}", trace.display());
     }
     let status = cmd
         .args(inv.argv())
@@ -586,11 +675,11 @@ fn run_and_report(inv: &Invocation, report: &Path) -> Result<ExitCode, String> {
         .map_err(|e| format!("无法运行 {program}：{e}"))?;
     let code = status.code().unwrap_or(-1);
     println!(
-        "-- 退出码 {code}{}，用时 {}",
+        "-- 退出码 {code}{}，用时 {}，报告 {}",
         if code == 124 { "（超时）" } else { "" },
-        format_elapsed(started.elapsed().as_secs())
+        format_elapsed(started.elapsed().as_secs()),
+        report.display(),
     );
-    println!("-- 报告：{}", report.display());
 
     let text = fs::read(report)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -599,12 +688,16 @@ fn run_and_report(inv: &Invocation, report: &Path) -> Result<ExitCode, String> {
         println!("报告不存在或为空：{who} 不可用或未完成，没有做成独立复核");
         return Ok(ExitCode::FAILURE);
     }
-    let total = text.lines().count();
-    for line in text.lines().take(REPORT_PREVIEW_LINES) {
-        println!("{line}");
-    }
-    if total > REPORT_PREVIEW_LINES {
-        println!("…（共 {total} 行，其余见报告文件）");
+    if brief {
+        println!("报告 {} 字节，请打开全文逐条核实。", text.len());
+    } else {
+        let total = text.lines().count();
+        for line in text.lines().take(REPORT_PREVIEW_LINES) {
+            println!("{line}");
+        }
+        if total > REPORT_PREVIEW_LINES {
+            println!("…（共 {total} 行，其余见报告文件）");
+        }
     }
     Ok(if code == 0 {
         ExitCode::SUCCESS
@@ -1167,7 +1260,7 @@ fn claim_serial(dir: &Path, mode: Mode, prompt: &str) -> Result<(PathBuf, PathBu
     for n in 1..=MAX_SERIAL {
         let (p, r) = artifact_names(mode, n);
         let (p, r) = (dir.join(p), dir.join(r));
-        if r.exists() {
+        if r.exists() || r.with_extension("log").exists() {
             continue;
         }
         let mut file = match OpenOptions::new().write(true).create_new(true).open(&p) {
@@ -1538,13 +1631,13 @@ gloss = "g"
     fn args_need_exactly_one_mode_and_one_directory() {
         let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         let ok = a(&["docs/2610/1009", "--visual"]).unwrap();
-        assert_eq!(ok.mode, Mode::Visual);
+        assert_eq!(ok.selection, Selection::One(Mode::Visual));
         assert_eq!(ok.effort, "medium");
         assert!(!ok.run);
         let ok = a(&["--reverse", "d", "--effort", "max", "--run"]).unwrap();
         assert_eq!(
-            (ok.mode, ok.effort.as_str(), ok.run),
-            (Mode::Reverse, "max", true)
+            (ok.selection, ok.effort.as_str(), ok.run),
+            (Selection::One(Mode::Reverse), "max", true)
         );
         assert_eq!(
             a(&["d", "--visual", "--effort=high"]).unwrap().effort,
@@ -1591,7 +1684,16 @@ gloss = "g"
         assert!(a(&["d", "--reverse", "--reviewer"]).is_err());
 
         // --style is a third mode; --executor names the executor family.
-        assert_eq!(a(&["d", "--style"]).unwrap().mode, Mode::Style);
+        assert_eq!(
+            a(&["d", "--style"]).unwrap().selection,
+            Selection::One(Mode::Style)
+        );
+        let draft = a(&["d", "--draft", "--full", "--run"]).unwrap();
+        assert_eq!(draft.selection, Selection::Draft);
+        assert!(draft.brief && draft.full);
+        assert!(a(&["d", "--draft", "--style"]).is_err());
+        assert!(a(&["d", "--style", "--brief"]).is_err());
+        assert!(a(&["d", "--visual", "--run", "--brief"]).unwrap().brief);
         assert!(a(&["d", "--style", "--reverse"]).is_err());
         assert_eq!(
             a(&["d", "--style", "--executor", "Claude"])

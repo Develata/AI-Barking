@@ -2,7 +2,7 @@
 
 `barking` 即 `cargo run --release --manifest-path tools/barking/Cargo.toml --`。开新一期先跑 `barking dedup "关键词;别名" …`，用它报出的期号与目录。接手已有期次先跑 `barking status <期次目录>`。
 
-1. 主执行方按[编辑规范](EDITORIAL.md)选题，用 `handoff` 按组派工。验收一手材料后起草，读者稿检查与反向核验可以并行。
+1. 主执行方按[编辑规范](EDITORIAL.md)选题，用 `handoff` 按组派工。验收一手材料后起草，用 `review --draft` 并行做读者稿检查和反向核验。
 2. 标题与正文冻结后出封面、截图和卡片。异家族独立复核方看成图，核对图上的事实。主执行方处理意见并记入 `sources/fact-check.md`。
 3. `lint` 通过后用 `scan-rows` 补索引，手写主帖摘要，`ship` 预演通过再 `ship --go` 交付终审。阶段之间连续推进；换会话时按磁盘产物续接。各阶段操作见[制作流程](docs/workflow/harness.md)。
 

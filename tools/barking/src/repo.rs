@@ -5,6 +5,8 @@
 //! Dates are plain civil arithmetic (no chrono): issue numbers are days, and
 //! the 三天 window of daily-scan.md is computed on them.
 
+use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,6 +14,44 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Older checkouts and other table-based publishers still use the root README.
 pub(crate) const CATALOG: &str = "docs/INDEX.md";
 pub(crate) const LEGACY_CATALOG: &str = "README.md";
+
+/// Writes next to `path` and renames over it, so a run cut short leaves the
+/// old file whole.
+pub(crate) fn replace_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let (temp, mut file) = exclusive_temp(path)?;
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(&temp, path));
+    if written.is_err() {
+        // Created by this call, so it is ours to remove.
+        let _ = fs::remove_file(&temp);
+    }
+    written
+}
+
+/// A new file next to `path`, never one that already exists (a leftover or a
+/// link): `create_new`, trying further names on a clash.
+pub(crate) fn exclusive_temp(path: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let pid = std::process::id();
+    for n in 0..100 {
+        let temp = path.with_file_name(format!(".{name}.{pid}.{n}.tmp"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(f) => return Ok((temp, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "临时文件名都已被占用",
+    ))
+}
 
 /// One issue directory, resolved against the repository it lives in.
 #[derive(Clone, Debug)]

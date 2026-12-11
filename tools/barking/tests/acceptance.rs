@@ -5,6 +5,146 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use support::{Case, ISSUE, PAGES, exercise, png_pixels, sha256};
 
+#[cfg(unix)]
+#[test]
+fn draft_review_overlaps_isolated_reviewers_and_preserves_both_results() {
+    use std::os::unix::fs::PermissionsExt;
+    exercise("draft-review", |c| {
+        let templates = c.repo.join("templates");
+        fs::create_dir(&templates).unwrap();
+        fs::write(
+            templates.join("style-review.md"),
+            include_bytes!("../../../templates/style-review.md"),
+        )
+        .unwrap();
+        fs::write(
+            templates.join("reverse-review.md"),
+            include_bytes!("../../../templates/reverse-review.md"),
+        )
+        .unwrap();
+        fs::write(c.file("doc_0102_publish.txt"), "标题\n\nPUBLIC_BODY\n").unwrap();
+        fs::write(c.file("sources/titles.md"), "| 1 | PUBLIC_TITLE |\n").unwrap();
+        fs::write(c.file("sources/fact-check.md"), "INTERNAL_FACT\n").unwrap();
+        let runner = c.root.join("reviewer.sh");
+        fs::write(&runner, include_bytes!("fixtures/reviewer.sh")).unwrap();
+        fs::set_permissions(&runner, fs::Permissions::from_mode(0o700)).unwrap();
+        let env = [("BARKING_CODEX", runner.as_path())];
+        let same = ["review", ISSUE, "--draft", "--executor", "gpt", "--run"];
+        c.cli_env(&same, 1, &env);
+        assert!(!c.root.join("reverse.started").exists() && !c.root.join("style.started").exists());
+
+        let draft = ["review", ISSUE, "--draft", "--executor", "claude", "--run"];
+        let receipt = c.cli_env(&draft, 0, &env);
+        assert!(
+            !receipt.contains("BACKEND_") && !receipt.contains("COMPLETE_REPORT"),
+            "{receipt}"
+        );
+        let work = c.root.join("tmp/barking-review/0102");
+        for mode in ["style", "reverse"] {
+            let report = fs::read_to_string(work.join(format!("{mode}-report.md"))).unwrap();
+            assert_eq!(report.trim(), format!("COMPLETE_REPORT_{mode}"));
+            let log = fs::read_to_string(work.join(format!("{mode}-report.log"))).unwrap();
+            assert!(log.contains("BACKEND_STDOUT 511") && log.contains("BACKEND_STDERR"));
+            let cwd = fs::read_to_string(c.root.join(format!("{mode}.cwd"))).unwrap();
+            let expected = if mode == "style" {
+                work.join("style-empty")
+            } else {
+                c.repo.clone()
+            };
+            assert_eq!(
+                fs::canonicalize(cwd.trim()).unwrap(),
+                fs::canonicalize(expected).unwrap()
+            );
+        }
+        let style = fs::read_to_string(c.root.join("style.input")).unwrap();
+        assert!(style.contains("PUBLIC_BODY") && style.contains("PUBLIC_TITLE"));
+        assert!(!style.contains("INTERNAL_FACT") && !style.contains("sources/fact-check.md"));
+        let reverse = fs::read_to_string(c.root.join("reverse.input")).unwrap();
+        assert!(reverse.contains("sources/fact-check.md"));
+        let saved = c.read("sources/style-review.md");
+        assert!(saved.contains("COMPLETE_REPORT_style"));
+
+        fs::write(c.root.join("fail-reverse"), "").unwrap();
+        let failed = c.cli_env(&draft, 1, &env);
+        assert!(
+            failed.contains("退出码 9") && failed.contains("退出码 0"),
+            "{failed}"
+        );
+        for mode in ["style", "reverse"] {
+            assert!(work.join(format!("{mode}-report-2.md")).is_file());
+        }
+        assert_eq!(c.read("sources/style-review.md"), saved);
+        fs::remove_file(c.root.join("fail-reverse")).unwrap();
+        fs::write(c.root.join("empty-reverse"), "").unwrap();
+        let single = [
+            "review",
+            ISSUE,
+            "--reverse",
+            "--executor",
+            "claude",
+            "--run",
+            "--brief",
+        ];
+        assert!(c.cli_env(&single, 1, &env).contains("报告不存在或为空"));
+    });
+}
+
+#[test]
+#[ignore = "需要真实 Chrome/Chromium；完整验收加 --include-ignored"]
+fn cards_use_the_checked_document_and_recover_per_output() {
+    exercise("cards", |c| {
+        let templates = c.repo.join("templates/cards");
+        fs::create_dir_all(&templates).unwrap();
+        for name in ["tldr.html", "roundup.html"] {
+            fs::write(templates.join(name), include_bytes!("fixtures/card.html")).unwrap();
+        }
+        fs::write(
+            c.repo.join("barking.toml"),
+            "[cards]\ncover = \"none\"\npost_cards = []\nroundup_min = 1\n",
+        )
+        .unwrap();
+        let spec = r#"date = "1月2日"
+[[tldr]]
+tag = "样张"
+fact = "基线"
+[[roundup]]
+tag = "样张"
+text = "初稿"
+main = true
+"#;
+        let spec_path = c.file("images/cards.toml");
+        fs::write(&spec_path, spec).unwrap();
+        c.cli(&["card", ISSUE], 0);
+        let tldr = c.file("images/publish/01-tldr.png");
+        let roundup = c.file("images/publish/02-roundup.png");
+        let check = |path: &std::path::Path, color: [u8; 4]| {
+            let (w, h, pixels) = png_pixels(path);
+            assert_eq!((w, h), (1080, 1440));
+            assert_eq!(pixels[..4], color);
+        };
+        check(&tldr, [24, 102, 90, 255]);
+        check(&roundup, [144, 78, 24, 255]);
+        let original = fs::read(&tldr).unwrap();
+        assert!(c.cli(&["card", ISSUE], 0).contains("跳过 2 张"));
+
+        let revision = spec.replace("初稿", "二稿");
+        fs::write(&spec_path, revision.replace("基线", "溢出")).unwrap();
+        let failed = c.cli(&["card", ISSUE], 1);
+        assert!(
+            failed.contains("样张溢出") && failed.contains("另有 1 张已渲染"),
+            "{failed}"
+        );
+        assert_eq!(fs::read(&tldr).unwrap(), original);
+        check(&roundup, [54, 83, 138, 255]);
+        fs::write(&spec_path, revision.replace("基线", "缺图")).unwrap();
+        c.cli(&["card", ISSUE], 1);
+        assert_eq!(fs::read(&tldr).unwrap(), original);
+        fs::write(spec_path, revision).unwrap();
+        let fixed = c.cli(&["card", ISSUE], 0);
+        assert!(fixed.contains("已渲染 1 张，跳过 1 张"), "{fixed}");
+    });
+}
+
 #[test]
 fn fetch_archives_the_response_and_digest_cites_the_right_line() {
     exercise("archive", |c| {

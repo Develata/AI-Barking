@@ -354,7 +354,7 @@ pub(crate) struct Page {
     session: String,
     next_id: u64,
     events: VecDeque<Value>,
-    /// Everything, from launch to close, must finish before this.
+    /// Current operation deadline, shared with the socket.
     deadline: Instant,
 }
 
@@ -525,7 +525,7 @@ impl Page {
                 }
                 return Ok(v["result"].clone());
             }
-            if v.get("method").is_some() {
+            if v["method"] == "Page.lifecycleEvent" && v["params"]["name"] == "load" {
                 self.events.push_back(v);
             }
         }
@@ -541,11 +541,16 @@ impl Page {
         self.reply(id, method)
     }
 
-    /// Waits for event `name` on the page until `until` (or the overall
-    /// deadline). `Ok(false)` if it did not come in time.
-    pub(crate) fn wait_event(&mut self, name: &str, until: Instant) -> Result<bool, String> {
-        if let Some(i) = self.events.iter().position(|e| e["method"] == name) {
-            self.events.remove(i);
+    // A prior document or child frame in a reused tab can fire load after a new navigation.
+    fn wait_load(&mut self, nav: &Value, until: Instant) -> Result<bool, String> {
+        let loaded = |v: &Value| {
+            v["method"] == "Page.lifecycleEvent"
+                && v["sessionId"] == self.session
+                && v["params"]["name"] == "load"
+                && v["params"]["loaderId"] == nav["loaderId"]
+                && v["params"]["frameId"] == nav["frameId"]
+        };
+        if self.events.iter().any(loaded) {
             return Ok(true);
         }
         loop {
@@ -557,7 +562,7 @@ impl Page {
                 Some(text) => {
                     let v: Value = serde_json::from_str(&text)
                         .map_err(|e| format!("Chrome 的消息不是 JSON：{e}"))?;
-                    if v["method"] == name {
+                    if loaded(&v) {
                         return Ok(true);
                     }
                 }
@@ -588,6 +593,11 @@ impl Page {
         self.deadline
     }
 
+    pub(crate) fn set_deadline(&mut self, deadline: Instant) {
+        self.deadline = deadline;
+        self.ws.deadline = deadline;
+    }
+
     pub(crate) fn viewport(&mut self, width: u32, height: u32, scale: f64) -> Result<(), String> {
         self.call(
             "Emulation.setDeviceMetricsOverride",
@@ -600,14 +610,20 @@ impl Page {
     /// a partial load is acceptable for the kind of screenshot being made.
     pub(crate) fn navigate(&mut self, url: &str) -> Result<bool, String> {
         self.call("Page.enable", json!({}))?;
+        self.call("Page.setLifecycleEventsEnabled", json!({"enabled": true}))?;
+        self.events.clear();
         let nav = self.call("Page.navigate", json!({"url": url}))?;
         if let Some(e) = nav["errorText"].as_str().filter(|e| !e.is_empty()) {
             return Err(format!("页面打不开：{e}"));
         }
-        self.wait_event(
-            "Page.loadEventFired",
-            Instant::now() + Duration::from_secs(30),
-        )
+        if nav["isDownload"] == true {
+            return Ok(false);
+        }
+        // Same-document navigation has no new loader or load event.
+        if nav["loaderId"].is_null() {
+            return Ok(true);
+        }
+        self.wait_load(&nav, Instant::now() + Duration::from_secs(30))
     }
 
     /// Keep the base64 payload until the caller has verified its page is stable.
