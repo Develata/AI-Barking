@@ -3,6 +3,8 @@
 仓库：`E:\gitclone\AI-Barking`（2026-11-01 起主力主机为 Linux：`/home/develata/gitclone/AI-Barking`，差异见 `docs/workflow/hosts.md`；主工作树，只读参考；你的工作树路径见派工消息）。crate：`tools/barking`（Rust 2024，`cargo build --release`）。
 背景：每期制作流程见 `AGENTS.md`、`EDITORIAL.md`、`docs/workflow/publish.md`、`templates/`。这些命令把其中**纯机械**的步骤收进 `barking`；编辑判断（已发过摘要、封面挑选、取证内容）不自动化。
 
+固定网页的自动化验收入口见[网页取证验收](tests/README.md)。用合成期次检查抓取、摘要、截图、文字层和联系表。
+
 ## 共享约定（所有模块必须遵守）
 
 - 每个子命令一个模块 `src/<name>.rs`，入口 `pub fn run(args: &[String]) -> ExitCode`；用法错误退出码 2 并打印用法；失败 1；成功 0。内部函数返回 `Result<T, String>`，错误信息中文、可直接读；代码注释英文，风格对齐现有 `card.rs` / `offsite.rs` / `lint.rs`（doc comment 写 why，不写 what）。
@@ -237,7 +239,7 @@ barking shot <期次目录> <组前缀> stack   <out.png> --part <png>:<x0>,<y0>
 - `cropbox` / `stack`：像素框裁切；`stack` 纵向拼接各段，段间留 `gap` 像素、填 `bg`（`auto` = 第一段来源图 (5,5) 像素色；默认 auto），宽取各段最大，不足处填 bg。
 - PNG 读写用 `png` crate：解码时 `Transformations::EXPAND`（调色板→RGB），16 位图报错“不支持 16 位 PNG”；EXPAND 后灰度图仍是 Gray/GrayAlpha：裁切时按原 color type 原样写出；`stack` 遇到灰度段且 `bg` 为彩色时把灰度提升为 RGB（每通道取同一灰度值，像素值不变）或各段 color type 不一致时统一提升到 RGBA，不能悄悄丢通道；带 ICC 的灰度段不提升为彩色（灰度 ICC 用在 RGB 图上不合规），报错让各段分别出图。含 cICP / mDCV / cLLI 块的 PNG（`png` crate 无法带到输出）解码前即拒绝。写出时 bit depth 8、color type 与上面的规则一致。像素值不变（单元测试：构造小图，裁切后逐像素比对）。
 - 工具字符串：`headless Chrome <width> CSS px, DPR <scale>; Tesseract anchor crop` / `pdftoppm -r <dpi> + pdftotext -bbox-layout crop` / `pixel-box crop` / `vertical stack`。
-- 验收：对主工作树 `docs/2610/1009/images/02-report-forms-philly.png` 做 `cropbox --from` 到临时输出（把期次目录指到你工作树里的 `docs/2610/1009`，输出会写到你工作树的 `images/`，测完删除并把 jsonl 复原）；对一个真实 PDF（主工作树 `docs/2610/1008/sources/a-oai-ns-paper.pdf` 若存在，否则任一 PDF）跑 `pdf` + `lines`；`render` 用 `https://example.com`。
+- 网页截图与联系表使用[固定 HTML 和 Rust 验收入口](tests/README.md)。单独验证 PDF 或历史图时，在临时期次的副本上运行对应的 `pdf`、`lines` 或 `cropbox`。
 
 ### 5.1 `page` / `blocks` / `block` 与文字层（模块 `cdp.rs`、`page.rs`、`textlayer.rs`，2026-12-09 起）
 
@@ -275,7 +277,7 @@ barking heat <期次目录> <组前缀> [--hn "<查询>"]... [--reddit "<查询>
 ```
 - `html2txt`：复现 `docs/2610/1007/sources/a-html2txt.py` 的行为（纯 Rust，无依赖）：去掉 `<script|style|noscript|svg>…</…>` 与注释（找这些元素时整段跳过注释与其他标签，所以注释里或属性值里的 `<script>` 不算元素；找注释时同样整段跳过其他标签，所以属性值里的 `<!--`（如 `<p title="<!--">`）不算注释起点、不吞正文；未闭合的元素与注释不吞后文）；`<a href="…">文字</a>` → `文字 [href]`；块级标签（p、div、br、li、h1–h6、tr、section、article、ul、ol、table、header、footer、main、blockquote、figure、figcaption，以及 pre、hr、nav、aside、dt、dd、title）换行；去其余标签；解码 HTML 实体（命名实体：amp/lt/gt/quot/apos、Latin-1 全块 U+00A0–U+00FF 共 96 个（nbsp…yuml，含 eacute/euml/ntilde 等）、mdash/ndash/hellip/ldquo/rdquo/lsquo/rsquo/trade/bull/euro/dagger/Dagger/larr/rarr/uarr/darr/minus/equiv，区分大小写，其余原样保留；数字实体 `&#NNN;`/`&#xHH;`，C1 段按 Windows-1252）；输入与解码结果中的 `\r\n`、`\r` 一律变 `\n`；空白折叠（空格、`\t`、U+00A0），多个空行折成一个；末尾加换行。输入开头的 BOM 去掉，非法 UTF-8 变 U+FFFD。每一遍只向前扫描，对“从某处起找不到”的 `>`、`-->`、闭合标签做记忆，缺终止符的输入也是线性时间。输出已存在且无 `--force` 则拒绝；`--force` 用 `offsite::write_if_changed`（内容未变不写）。单元测试覆盖每条规则。
 - `heat`：HN Algolia `https://hn.algolia.com/api/v1/search?query=…&tags=story&numericFilters=created_at_i>SINCE&hitsPerPage=20`（`--since` 缺省为 7 天前）、条目 `https://hn.algolia.com/api/v1/items/<id>`（原样存为 `sources/<组>-hn-<id>.json`）、Reddit `https://old.reddit.com/search.json?q=…&sort=relevance&t=week&limit=25`（UA 用桌面 Chrome 字符串，仿 a-heat.py）。用 `ureq`（已在依赖；用法参考 `offsite.rs` 的 Agent 构造）。汇总写 `sources/<组>-heat.json`：`{"fetched_bj", "hn": {查询: [{id, points, comments, time_bj, title, url}]}, "reddit": {查询: [{sub, score, comments, time_bj, title, permalink, url}]}, "items": [id…], "errors": [...]}`；API 缺的计数与时间（`points`、`comments`、`score`、`time_bj`）写 `null`，不补 0；单个请求失败记入 `errors` 不中断，错误信息带 HTTP 状态与最终 URL，响应不是 JSON 时再带 Content-Type（Reddit 被拦时常重定向到 HTML 页）；终端打印摘要（每条一行）。条目响应正文以 `{` 开头（忽略前导空白）即原样保存，解析只用于摘要行，解析失败仍保留文件并打印 warn。全部请求失败时仍写出汇总文件（hn/reddit 为空、errors 保留），退出码 1；重跑须改组前缀或先删除该文件。文件已存在则拒绝（提示改组前缀或删除）。
-- 验收：`html2txt` 对主工作树任一 `sources/*.html` 跑一遍，与同名 `.txt` 比对（允许有差异，但要在回报里说明差异性质）；`heat` 对 `--hn "Claude Haiku 5.5"` 跑一次（联网）。
+- `fetch`、`html2txt` 与 `digest` 的同源对照见[网页取证验收](tests/README.md)。`heat` 的热度接口另需联网验证。
 
 ## 7. `review`（模块 `review.rs` + 模板 `templates/reverse-review.md`）
 

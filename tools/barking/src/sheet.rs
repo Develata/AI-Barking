@@ -2,15 +2,16 @@
 //! executor (or reviewer) checks a batch of crops or cards with one image
 //! read instead of one read per file. Each image keeps its aspect ratio
 //! inside its cell; the label is `#N 文件名` so findings can cite it.
-//! Rendering goes through the same headless Chrome as `barking card`.
+//! Rendering uses the headless Chrome capture shared with `barking shot page`.
 
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, Stdio};
-use std::time::SystemTime;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
-use crate::card::{chrome_cmd, file_url, find_chrome, png_size};
+use crate::card::{file_url, find_chrome, png_size};
+use crate::cdp;
 
 const USAGE: &str = "用法：barking sheet <输出.png> <图片.png>... [--cols N] [--width 像素]\n  把多张 PNG 拼成带编号的联系表；过高时自动分成 输出-1.png、输出-2.png …";
 const DEFAULT_COLS: u32 = 3;
@@ -257,18 +258,22 @@ fn make(o: &Opts) -> Result<(), String> {
         fs::write(&page, html(tiles, &o.images, o.width, *height)?)
             .map_err(|e| format!("{}: {e}", page.display()))?;
         let shot = work.join(format!("sheet-{}.png", n + 1));
-        let started = SystemTime::now();
-        let status = chrome_cmd(&chrome, &work, (o.width, *height))
-            .arg(format!("--screenshot={}", shot.display()))
-            .arg(file_url(&page)?)
-            .stdout(Stdio::null())
-            .status()
-            .map_err(|e| format!("无法运行 Chrome：{e}"))?;
-        let fresh = fs::metadata(&shot)
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| t >= started);
-        if !status.success() || !fresh {
-            return Err(format!("渲染联系表失败（HTML 留在 {}）", page.display()));
+        let size = (o.width, *height);
+        let mut browser = cdp::launch(
+            &chrome,
+            &work.join("profile"),
+            &["--allow-file-access-from-files".into()],
+            size,
+            &work.join("chrome.log"),
+            Instant::now() + Duration::from_secs(120),
+        )?;
+        let pixels = capture_sheet(&mut browser, &page, size, tiles.len());
+        browser.close();
+        let pixels =
+            pixels.map_err(|e| format!("联系表截图失败：{e}（HTML 留在 {}）", page.display()))?;
+        fs::write(&shot, pixels).map_err(|e| format!("{}: {e}", shot.display()))?;
+        if png_size(&shot)? != size {
+            return Err(format!("联系表截图尺寸与布局不符：{}", shot.display()));
         }
         let out = &targets[n];
         write_new(&shot, out)?;
@@ -282,6 +287,23 @@ fn make(o: &Opts) -> Result<(), String> {
     }
     let _ = fs::remove_dir_all(&work);
     Ok(())
+}
+
+fn capture_sheet(
+    page: &mut cdp::Page,
+    html: &Path,
+    (width, height): (u32, u32),
+    count: usize,
+) -> Result<Vec<u8>, String> {
+    page.viewport(width, height, 1.0)?;
+    if !page.navigate(&file_url(html)?)? {
+        return Err("联系表页面未加载完成".into());
+    }
+    let ready = page.eval("Promise.all([document.fonts.ready, ...Array.from(document.images, img => img.decode())]).then(() => document.images.length)")?;
+    if ready.as_u64() != Some(count as u64) {
+        return Err("解码的缩略图数量与输入不符".into());
+    }
+    cdp::base64_decode(&page.screenshot_data()?)
 }
 
 /// Creates `wanted`, or `wanted-1`, `wanted-2`, …: the directory is removed

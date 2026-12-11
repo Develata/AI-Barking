@@ -588,6 +588,40 @@ impl Page {
         self.deadline
     }
 
+    pub(crate) fn viewport(&mut self, width: u32, height: u32, scale: f64) -> Result<(), String> {
+        self.call(
+            "Emulation.setDeviceMetricsOverride",
+            json!({"width": width, "height": height, "deviceScaleFactor": scale, "mobile": false}),
+        )?;
+        Ok(())
+    }
+
+    /// Some evidence sites never finish loading. The caller decides whether
+    /// a partial load is acceptable for the kind of screenshot being made.
+    pub(crate) fn navigate(&mut self, url: &str) -> Result<bool, String> {
+        self.call("Page.enable", json!({}))?;
+        let nav = self.call("Page.navigate", json!({"url": url}))?;
+        if let Some(e) = nav["errorText"].as_str().filter(|e| !e.is_empty()) {
+            return Err(format!("页面打不开：{e}"));
+        }
+        self.wait_event(
+            "Page.loadEventFired",
+            Instant::now() + Duration::from_secs(30),
+        )
+    }
+
+    /// Keep the base64 payload until the caller has verified its page is stable.
+    pub(crate) fn screenshot_data(&mut self) -> Result<String, String> {
+        let mut frame = self.call(
+            "Page.captureScreenshot",
+            json!({"format": "png", "fromSurface": true}),
+        )?;
+        match frame.get_mut("data").map(Value::take) {
+            Some(Value::String(data)) => Ok(data),
+            _ => Err("Chrome 没有返回截图".into()),
+        }
+    }
+
     /// Asks Chrome to quit; `Drop` kills it if it does not.
     pub(crate) fn close(mut self) {
         let _ = self.send("Browser.close", json!({}), false);

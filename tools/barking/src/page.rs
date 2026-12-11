@@ -243,7 +243,6 @@ pub(crate) struct Capture {
     pub(crate) notes: Vec<String>,
 }
 
-const LOAD_WAIT: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_millis(1500);
 const ATTEMPTS: usize = 3;
 
@@ -271,22 +270,14 @@ pub(crate) fn capture(
 
 fn run(page: &mut cdp::Page, o: &Opts) -> Result<Capture, String> {
     let mut notes = Vec::new();
-    page.call(
-        "Emulation.setDeviceMetricsOverride",
-        json!({"width": o.width, "height": o.height, "deviceScaleFactor": o.scale, "mobile": false}),
-    )?;
+    page.viewport(o.width, o.height, o.scale)?;
     // Light, as most visitors see a page; headless Chrome otherwise follows
     // the host's dark mode.
     page.call(
         "Emulation.setEmulatedMedia",
         json!({"features": [{"name": "prefers-color-scheme", "value": "light"}]}),
     )?;
-    page.call("Page.enable", json!({}))?;
-    let nav = page.call("Page.navigate", json!({"url": o.url}))?;
-    if let Some(e) = nav["errorText"].as_str().filter(|e| !e.is_empty()) {
-        return Err(format!("页面打不开：{e}"));
-    }
-    if !page.wait_event("Page.loadEventFired", Instant::now() + LOAD_WAIT)? {
+    if !page.navigate(o.url)? {
         notes.push("注意：30 秒内页面没有触发 load，按当前状态截图".to_string());
     }
     thread::sleep(SETTLE);
@@ -303,10 +294,7 @@ fn run(page: &mut cdp::Page, o: &Opts) -> Result<Capture, String> {
             break;
         }
         let before = page.eval(PROBE)?;
-        let shot = page.call(
-            "Page.captureScreenshot",
-            json!({"format": "png", "fromSurface": true}),
-        )?;
+        let data = page.screenshot_data()?;
         let after = page.eval(PROBE)?;
         if before != after {
             if attempt + 1 < ATTEMPTS {
@@ -314,8 +302,7 @@ fn run(page: &mut cdp::Page, o: &Opts) -> Result<Capture, String> {
             }
             continue;
         }
-        let data = shot["data"].as_str().ok_or("Chrome 没有返回截图")?;
-        let png = cdp::base64_decode(data)?;
+        let png = cdp::base64_decode(&data)?;
         let size = png_dims(&png)?;
         return convert(&before, png, size, o, notes);
     }
