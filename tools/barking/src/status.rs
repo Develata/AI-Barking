@@ -16,8 +16,6 @@ use crate::lint::{self, Level};
 use crate::repo::{self, Issue};
 
 const USAGE: &str = "用法：barking status <期次目录>";
-/// Repository-level files of batch 1 (publish.md 提交约定).
-const SHARED: [&str; 3] = ["README.md", "daily-scan.md", ".handoff"];
 
 /// What the disk says about one issue. Gathered once, judged by [`steps`].
 #[derive(Default)]
@@ -32,7 +30,7 @@ struct Facts {
     digest_missing: Vec<char>,
     /// `cards.toml` says `kind = "roundup"` (速览专帖: template cover, no 已发过 row).
     roundup_only: bool,
-    /// README.md 内容目录 has this issue's row: `scan-rows` ran, 收尾 began.
+    /// The issue index has this issue's row: `scan-rows` ran, 收尾 began.
     index_row: bool,
     /// Draft files (relative to the issue) and whether each exists.
     draft: Vec<(String, bool)>,
@@ -52,7 +50,7 @@ struct Facts {
     /// Card outputs only recorded in offsite.tsv (not on this disk).
     cards_offsite: usize,
     lint_errors: usize,
-    /// publish-check's marker problems (README index, 已发过, 速览已收).
+    /// publish-check's marker problems (issue index, 已发过, 速览已收).
     marker_problems: Vec<String>,
     /// Uncommitted paths under the issue directory and in the shared files.
     dirty: usize,
@@ -146,7 +144,7 @@ fn report(dir: &Path) -> Result<String, String> {
                 .filter(|x| x.stage < s.stage && x.state == State::Confirm)
                 .map(|x| x.name)
                 .collect();
-            out.push_str(&stage_note(s.stage, entered(&facts, s.stage), &unconfirmed));
+            out.push_str(&stage_note(s.stage, &unconfirmed));
         }
         None => out.push_str("\n没有未做的步骤：本期已提交，本地 origin/main 已含全部提交。\n"),
     }
@@ -168,42 +166,15 @@ const STAGES: [(&str, &str); 4] = [
     ("④ 收尾", "6.4"),
 ];
 
-/// Whether work of `stage` has visibly begun, judged from its outputs. A
-/// stage not yet begun whose predecessors are done is a session boundary.
-fn entered(f: &Facts, stage: usize) -> bool {
-    match stage {
-        2 => f
-            .draft
-            .iter()
-            .any(|(name, ok)| *ok && name != "sources/README.md"),
-        3 => f.style_review || f.reverse_reports > 0 || f.cover || f.card_spec,
-        4 => f.index_row,
-        _ => true,
-    }
-}
-
-/// The stage line under 下一步: which card to read, and at a boundary the
-/// reminder to continue in a fresh session (harness.md §6). `unconfirmed`
-/// are earlier steps only the executor can close (reviews): a report file is
-/// not a pass, so they are listed whenever they lie behind, and the boundary
-/// is then conditional on confirming them.
-fn stage_note(stage: usize, entered: bool, unconfirmed: &[&str]) -> String {
+/// Keep outstanding editorial decisions visible as the executor advances.
+fn stage_note(stage: usize, unconfirmed: &[&str]) -> String {
     let (name, card) = STAGES[stage.clamp(1, 4) - 1];
-    let mut s = format!(
-        "阶段：{name}（{stage}/4）。只读 docs/workflow/harness.md {card} 这张卡片及它点名的文件。\n"
-    );
+    let mut s = format!("阶段：{name}（{stage}/4）。按 docs/workflow/harness.md {card} 接着做。\n");
     if !unconfirmed.is_empty() {
         s.push_str(&format!(
-            "先人工确认：{} 的结论都已记入 sources/fact-check.md、BLOCKER 已改完（工具只看到报告文件，不判断通过）。\n",
+            "主执行方核对 {} 的结论已记入 sources/fact-check.md，BLOCKER 已处理。\n",
             unconfirmed.join("、")
         ));
-    }
-    if stage > 1 && !entered {
-        s.push_str(if unconfirmed.is_empty() {
-            "上一阶段的步骤已做完，这是新阶段的第一步：本会话若做过上一阶段，先结束它，到新会话里接着做（新会话先跑 barking status）。\n"
-        } else {
-            "确认上面几项后，上一阶段才算做完：本会话若做过上一阶段，确认后结束它，到新会话里接着做（新会话先跑 barking status）。\n"
-        });
     }
     s
 }
@@ -328,13 +299,7 @@ fn gather(issue: &Issue) -> Result<Facts, String> {
         .any(|p| p.contains("内容目录没有") || p.contains("缺少“## 内容目录”"));
 
     let git = |args: &[&str]| repo::git(&issue.root, args);
-    let porcelain = |paths: &[&str]| -> Result<usize, String> {
-        let mut args = vec!["--no-optional-locks", "status", "--porcelain", "--"];
-        args.extend_from_slice(paths);
-        Ok(git(&args)?.lines().filter(|l| !l.trim().is_empty()).count())
-    };
-    f.dirty = porcelain(&[&rel])?;
-    f.shared_dirty = porcelain(&SHARED)?;
+    (f.dirty, f.shared_dirty) = crate::publish::pending_counts(issue)?;
     f.commits = count_out(&git(&["rev-list", "--count", "HEAD", "--", &rel])?);
     // No origin/main (clone without remote): count every commit as unpushed.
     f.unpushed = git(&["rev-list", "--count", "origin/main..HEAD", "--", &rel])
@@ -419,7 +384,7 @@ fn steps(f: &Facts, rel: &str, mmdd: &str) -> Vec<Step> {
     out.push(Step {
         stage: 1,
         name: "取证",
-        // Some groups in: the rest arrive in ①'s session while ② drafts.
+        // Draft delivered groups while waiting for the others.
         // Only until the draft files exist: ③ needs every group in.
         waiting: !missing.is_empty() && missing.len() < f.groups.len() && !drafted,
         state: state(!f.groups.is_empty() && missing.is_empty()),
@@ -431,7 +396,7 @@ fn steps(f: &Facts, rel: &str, mmdd: &str) -> Vec<Step> {
             format!("{} 组未交付 sources/evidence-<组>.md", missing.join(" "))
         },
         next: format!(
-            "barking handoff {rel} --slices 后按组派工；等 {} 组交付（① 的会话收卷与催交，已交回的组在 ② 起草）",
+            "barking handoff {rel} --slices 后按组派工，等 {} 组交付，先起草已交回的组",
             if missing.is_empty() {
                 all.join(" ")
             } else {
@@ -465,7 +430,7 @@ fn steps(f: &Facts, rel: &str, mmdd: &str) -> Vec<Step> {
             "等取证组交付".into()
         } else {
             format!(
-                "按组跑 barking digest {rel} <组前缀，小写> \"关键词;别名\" …（缺：{}），起草时先读索引、只开命中的存档",
+                "按组跑 barking digest {rel} <组前缀，小写> \"关键词;别名\" …（缺：{}），起草时先读索引，再核对所引用的原件",
                 no_digest.join(" ").to_lowercase()
             )
         },
@@ -602,7 +567,7 @@ fn steps(f: &Facts, rel: &str, mmdd: &str) -> Vec<Step> {
             State::Todo
         },
         detail: match f.marker_problems.first() {
-            None => "README 索引、已发过与速览已收都齐".into(),
+            None => "期次索引、已发过与速览已收都齐".into(),
             Some(p) if f.marker_problems.len() > 1 => {
                 format!("{p}（另有 {} 项）", f.marker_problems.len() - 1)
             }
@@ -793,40 +758,16 @@ mod tests {
     }
 
     #[test]
-    fn a_new_stage_asks_for_a_fresh_session() {
+    fn stages_continue_and_surface_pending_reviews() {
         let s = steps(&finished(), "docs/2612/1208", "1208");
         let stages: Vec<usize> = s.iter().map(|x| x.stage).collect();
         assert!(stages.windows(2).all(|w| w[0] <= w[1]), "{stages:?}");
         assert_eq!((stages[0], *stages.last().unwrap()), (1, 4));
-        let fresh = stage_note(2, false, &[]);
-        assert!(fresh.contains("② 起草") && fresh.contains("6.2") && fresh.contains("新会话"));
-        assert!(!stage_note(2, true, &[]).contains("新会话"));
-        assert!(!stage_note(1, false, &[]).contains("新会话"));
-        let tail = stage_note(4, false, &["反向核验", "视觉复核"]);
-        assert!(tail.contains("先人工确认：反向核验、视觉复核") && tail.contains("确认后结束"));
-        assert!(!tail.contains("上一阶段的步骤已做完"));
-        // Past the boundary the reviews still show until the issue ships.
-        assert!(stage_note(4, true, &["反向核验"]).contains("先人工确认"));
-        // Stage 3 begins with any review or image output.
-        let drafted = Facts {
-            draft: vec![("doc_1208_publish.txt".into(), true)],
-            ..Facts::default()
-        };
-        assert!(entered(&drafted, 2) && !entered(&drafted, 3));
-        assert!(entered(&finished(), 3));
-        // ① may write sources/README.md (the topic decision): not ②'s work.
-        let topic = Facts {
-            draft: vec![("sources/README.md".into(), true)],
-            ..Facts::default()
-        };
-        assert!(!entered(&topic, 2));
-        // 收尾 begins with scan-rows' index row, not with any commit.
-        let committed = Facts {
-            index_row: false,
-            ..finished()
-        };
-        assert!(!entered(&committed, 4));
-        assert!(entered(&finished(), 4));
+        let draft = stage_note(2, &[]);
+        assert!(draft.contains("② 起草") && draft.contains("6.2"));
+        assert!(!draft.contains("新会话"));
+        let tail = stage_note(4, &["反向核验", "视觉复核"]);
+        assert!(tail.contains("反向核验、视觉复核") && tail.contains("BLOCKER"));
     }
 
     #[test]

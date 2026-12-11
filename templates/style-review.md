@@ -1,6 +1,6 @@
 # 读者稿检查模板
 
-规则见 `EDITORIAL.md`“文风”与“核验流程”第 4 步。正文定稿后、与第一轮反向核验并行跑一次。检查者与主执行方不同模型家族、不带本期上下文、不开工具；只读，不改稿，不核事实；采纳与否由主执行方逐条判断。
+规则见 `EDITORIAL.md`“文风”与docs/workflow/harness.md 6.3 节。正文定稿后、与第一轮反向核验并行跑一次。检查者与主执行方不同模型家族、不带本期上下文、不开工具；只读，不改稿，不核事实；采纳与否由主执行方逐条判断。
 
 ```bash
 barking review docs/<YYMM>/<MMDD> --style --reviewer <codex|claude> --executor <主执行方家族> --run

@@ -1,5 +1,5 @@
 //! `barking scan-rows`: the purely mechanical rows that publishing an issue
-//! adds to `README.md` (内容目录) and `daily-scan.md` (近 3 天速览已收, 已发过);
+//! adds to the issue index (内容目录) and `daily-scan.md` (近 3 天速览已收, 已发过);
 //! step 1 of docs/workflow/publish.md.
 //!
 //! Run it when the issue goes to Develata for final review, then commit and
@@ -25,7 +25,6 @@ use crate::repo::{Date, Issue};
 const USAGE: &str = "用法：barking scan-rows <期次目录> [--dry-run]\n\
 交付终审时运行，提交后即推送（2026-11-04 起不等“已发布”）；--dry-run 只打印将要添加或删除的行，不写文件";
 
-const README: &str = "README.md";
 const DAILY_SCAN: &str = "daily-scan.md";
 const H_README: &str = "## 内容目录";
 const H_ROUNDUP: &str = "## 近 3 天速览已收";
@@ -34,13 +33,13 @@ const H_POSTED: &str = "## 已发过";
 /// are dropped (publishing 1008 drops 1005 and keeps 1006).
 const WINDOW_DAYS: i64 = 3;
 /// What the tool can say about an issue's 已发过 row: nothing editorial.
-const PENDING: &str = "待填（选题与口径摘要，由 Claude 按最终发布版填写）";
+const PENDING: &str = "待填（选题与口径摘要，由主执行方按最终发布版填写）";
 
 type Lines = Vec<String>;
 
 /// The rows one issue should have, rendered exactly like the existing ones.
 pub(crate) struct Rows {
-    /// README.md 内容目录.
+    /// 内容目录.
     pub(crate) readme: String,
     /// daily-scan.md 近 3 天速览已收: one row per non-main `[[roundup]]`.
     pub(crate) roundup: Vec<String>,
@@ -108,7 +107,7 @@ fn scan_rows(dir: &Path, dry_run: bool) -> Result<(), String> {
     for (sub, what) in [("images", "配图说明"), ("sources", "来源入口")] {
         if !issue.dir.join(sub).join("README.md").is_file() {
             println!(
-                "warn: {}/{sub}/README.md 不存在，README 行里的「{what}」链接会失效",
+                "warn: {}/{sub}/README.md 不存在，目录行里的「{what}」链接会失效",
                 issue.rel()
             );
         }
@@ -116,13 +115,17 @@ fn scan_rows(dir: &Path, dry_run: bool) -> Result<(), String> {
 
     let read = |name: &str| {
         let path = issue.root.join(name);
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return Err(format!("{name} 必须是已有的普通文件"));
+        }
         fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
     };
-    let (readme_text, readme_change) = apply_readme(&read(README)?, date, &rows)?;
+    let catalog = issue.catalog();
+    let (readme_text, readme_change) = apply_readme(&read(catalog)?, date, &rows)?;
     let (scan_text, roundup_change, posted_change) =
         apply_daily_scan(&read(DAILY_SCAN)?, date, &rows)?;
 
-    report(README, H_README, &readme_change);
+    report(catalog, H_README, &readme_change);
     report(DAILY_SCAN, H_ROUNDUP, &roundup_change);
     report(DAILY_SCAN, H_POSTED, &posted_change);
 
@@ -137,7 +140,7 @@ fn scan_rows(dir: &Path, dry_run: bool) -> Result<(), String> {
         return Ok(());
     }
     if !readme_change.is_empty() {
-        write_if_changed(&issue.root.join(README), &readme_text, "内容目录")?;
+        write_if_changed(&issue.root.join(catalog), &readme_text, "内容目录")?;
     }
     if !roundup_change.is_empty() || !posted_change.is_empty() {
         write_if_changed(&issue.root.join(DAILY_SCAN), &scan_text, "速览已收与已发过")?;
@@ -201,10 +204,10 @@ pub(crate) fn wanted_rows(issue: &Issue, spec: &Spec) -> Result<Rows, String> {
     cell_ok(&title, "标题")?;
     if title.contains(['[', ']']) {
         return Err(format!(
-            "标题「{title}」含方括号，无法写成 README 链接，请手工添加"
+            "标题「{title}」含方括号，无法写成 目录链接，请手工添加"
         ));
     }
-    let rel = issue.rel();
+    let rel = issue.catalog_issue_dir();
     let readme = format!(
         "| {} / {mmdd} | [{title}]({rel}/doc_{mmdd}_publish.txt) | [配图说明]({rel}/images/README.md) | [来源入口]({rel}/sources/README.md) |",
         date.y
@@ -339,6 +342,56 @@ fn split_lines(text: &str) -> Lines {
         .split('\n')
         .map(str::to_string)
         .collect()
+}
+
+/// Only rows of this issue may change. The rolling table also permits
+/// deleting expired rows. Keep every other row and all surrounding prose
+/// byte-for-byte (modulo checkout line endings), including their order.
+pub(crate) fn check_table_edits(
+    before: &str,
+    after: &str,
+    date: Date,
+    catalog: bool,
+) -> Result<(), String> {
+    let mut before = split_lines(before);
+    let mut after = split_lines(after);
+    let headings: &[&str] = if catalog {
+        &[H_README]
+    } else {
+        &[H_POSTED, H_ROUNDUP]
+    };
+    for &heading in headings {
+        let row_date = |line: &str| {
+            let cell = first_cell(line);
+            if catalog {
+                readme_date(cell)
+            } else {
+                scan_date(cell, date)
+            }
+        };
+        let old_rows = table_rows(&before, heading)?;
+        let new_rows = table_rows(&after, heading)?;
+        let others = |line: &String| row_date(line) != Some(date);
+        let mut new = after.drain(new_rows).filter(others).peekable();
+        for old in before.drain(old_rows).filter(others) {
+            if new.next_if_eq(&old).is_some() {
+                continue;
+            }
+            if heading == H_ROUNDUP
+                && row_date(&old).is_some_and(|d| d <= date.plus_days(-WINDOW_DAYS))
+            {
+                continue;
+            }
+            return Err(format!("{heading} 含非本期行的改动：{}", brief(&old)));
+        }
+        if let Some(extra) = new.next() {
+            return Err(format!("{heading} 引入非本期行：{}", brief(&extra)));
+        }
+    }
+    if before != after {
+        return Err("表头或表外文字有改动".into());
+    }
+    Ok(())
 }
 
 /// Line indices of the body rows of the first table under `heading`: after
@@ -507,6 +560,32 @@ mod tests {
     }
 
     #[test]
+    fn batch_one_only_owns_its_rows_and_rolling_expiry() {
+        let date = day("1008");
+        let (catalog, _) = apply_readme(README_FIXTURE, date, &rows("1008", &[], true)).unwrap();
+        assert!(check_table_edits(README_FIXTURE, &catalog, date, true).is_ok());
+        for changed in [
+            catalog.replace("[七]", "[他期]"),
+            catalog.replace("结尾说明。", "- [额外链接](x)"),
+            catalog.trim_end().to_string(),
+        ] {
+            assert!(check_table_edits(README_FIXTURE, &changed, date, true).is_err());
+        }
+        let (daily, _, _) =
+            apply_daily_scan(SCAN_FIXTURE, date, &rows("1008", &[("X", "新")], true)).unwrap();
+        assert!(!daily.contains("| 1005 |"));
+        assert!(check_table_edits(SCAN_FIXTURE, &daily, date, false).is_ok());
+        for changed in [
+            daily.replace("七日选题", "别期"),
+            daily.replace("| 1006 | 边界 | 留下 |\n", ""),
+            daily.replace("| 1006 |", "| 1005 | 旧 | 改写 |\n| 1006 |"),
+            daily.replace("说明。", "- [其他](x)"),
+        ] {
+            assert!(check_table_edits(SCAN_FIXTURE, &changed, date, false).is_err());
+        }
+    }
+
+    #[test]
     fn readme_row_matches_existing_format() {
         // The live 1009 row, character for character.
         let spec: Spec =
@@ -531,7 +610,7 @@ mod tests {
         assert_eq!(
             r.posted.as_deref(),
             Some(
-                "| 1009 | Claude编命案线索？谷歌买员工邮件？：待填（选题与口径摘要，由 Claude 按最终发布版填写） |"
+                "| 1009 | Claude编命案线索？谷歌买员工邮件？：待填（选题与口径摘要，由主执行方按最终发布版填写） |"
             )
         );
     }
@@ -836,7 +915,7 @@ text = \"乙\"
         // No trailing newline: none is invented.
         let bare = SCAN_FIXTURE.trim_end_matches('\n');
         let (out, ..) = apply_daily_scan(bare, day("1009"), &r).unwrap();
-        assert!(out.ends_with("待填（选题与口径摘要，由 Claude 按最终发布版填写） |"));
+        assert!(out.ends_with("待填（选题与口径摘要，由主执行方按最终发布版填写） |"));
     }
 
     #[test]

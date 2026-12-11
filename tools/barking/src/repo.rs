@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Older checkouts and other table-based publishers still use the root README.
+pub(crate) const CATALOG: &str = "docs/INDEX.md";
+pub(crate) const LEGACY_CATALOG: &str = "README.md";
+
 /// One issue directory, resolved against the repository it lives in.
 #[derive(Clone, Debug)]
 pub struct Issue {
@@ -104,6 +108,22 @@ impl Issue {
             .ok_or_else(|| format!("{}: 正文为空", path.display()))
     }
 
+    pub(crate) fn catalog(&self) -> &'static str {
+        match self.root.join(CATALOG).symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => LEGACY_CATALOG,
+            _ => CATALOG,
+        }
+    }
+
+    /// Markdown destinations are relative to the file containing the table.
+    pub(crate) fn catalog_issue_dir(&self) -> String {
+        if self.catalog() == CATALOG {
+            format!("{}/{}", self.yymm, self.mmdd)
+        } else {
+            self.rel()
+        }
+    }
+
     /// Every issue directory of the repository, oldest first.
     pub fn all(root: &Path) -> Result<Vec<Issue>, String> {
         let docs = root.join("docs");
@@ -138,7 +158,7 @@ impl Date {
         (1..=dim).contains(&d).then_some(Date { y, m, d })
     }
 
-    /// `MMDD` in `year` (how daily-scan.md and README.md name issues).
+    /// `MMDD` in `year` (how the ledgers name issues).
     pub fn from_mmdd(year: i32, mmdd: &str) -> Option<Date> {
         if !crate::is_four_digits(mmdd) {
             return None;
@@ -213,6 +233,13 @@ pub fn beijing_stamp(unix: i64) -> String {
 
 /// `git <args>` in `root`; stdout as text, trailing newline trimmed.
 pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
+    let mut text = git_text(root, args)?;
+    text.truncate(text.trim_end().len());
+    Ok(text)
+}
+
+/// Exact text for comparing a tracked document, including its final newline.
+pub(crate) fn git_text(root: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
         .current_dir(root)
         .args(args)
@@ -225,12 +252,16 @@ pub fn git(root: &Path, args: &[&str]) -> Result<String, String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// `git status --porcelain -z` as `(XY, path)` pairs; renames report the new
 /// path. Paths are repo-relative with `/`.
 pub fn git_status(root: &Path) -> Result<Vec<(String, String)>, String> {
+    git_status_for(root, &[])
+}
+
+pub(crate) fn git_status_for(root: &Path, paths: &[&str]) -> Result<Vec<(String, String)>, String> {
     let out = Command::new("git")
         .current_dir(root)
         // No index refresh on disk: callers include rehearsals.
@@ -240,7 +271,9 @@ pub fn git_status(root: &Path) -> Result<Vec<(String, String)>, String> {
             "--porcelain",
             "-z",
             "--untracked-files=all",
+            "--",
         ])
+        .args(paths)
         .output()
         .map_err(|e| format!("无法运行 git：{e}"))?;
     if !out.status.success() {

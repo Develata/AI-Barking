@@ -43,12 +43,12 @@ const USAGE: &str = "\
   barking publish-check <期次目录>          发布后检查七步：lint、标记行、oxipng、offsite 清单、大文件、身份、凭据（docs/workflow/publish.md）
   barking stage <期次目录> [--batch 1|2|3] [--add]  按提交约定分三批列出待提交文件与建议提交信息；--add 暂存该批（不 commit）
   barking ship <期次目录> [--go] [--msgN 提交信息]  一键收尾：fetch → 当期外提交门禁 → publish-check → 三批提交 → 上传 OpenList → 推送并核对；不加 --go 只预演
-  barking scan-rows <期次目录> [--dry-run]  发布后补 README 期次索引与 daily-scan 的速览已收/已发过行；交付终审时运行，提交后即推送
-  barking status <期次目录>                 按文件、lint 与 git 状态列出本期走到哪一步、所在阶段与下一步命令；每阶段开新会话时先跑它，不必回看历史
-  barking handoff <期次目录> --groups \"A=主题,B=速览\" [--note 要点]... [--force] [--out 文件] | --index | --slices  生成取证派工单（.handoff/）并重写其索引；--slices 把填好的派工单按组切成精简切片
-  barking shot <期次目录> <组前缀> <动作>   网页或 PDF 截图，按块、锚点或像素框裁切、拼接（page|blocks|block|render|pdf|lines|crop|cropbox|stack；不带动作看用法）
-  barking fetch <期次目录> <组前缀> <清单|-> [--jobs 6] [--force]  按 name<TAB>url 清单批量存档网页与 PDF（.html/.pdf、.headers、.txt），限时、并发，日志记入 sources/<组前缀>-fetch-log.jsonl
-  barking digest <期次目录> <组前缀> [\"词;别名\"]... [--width 60]  本组取证索引：各来源结果与网址、每个词在 .txt 里的命中行，写 sources/<组前缀>-digest.md；没命中不等于原文没有
+  barking scan-rows <期次目录> [--dry-run]  更新往期目录、daily-scan 的速览已收与已发过行
+  barking status <期次目录>                 按文件、lint 与 git 状态列出本期阶段与下一步
+  barking handoff <期次目录> --groups \"A=主题,B=速览\" [--note 要点]... [--force] [--out 文件] | --index | --slices  生成取证派工单，--slices 按组切片；--index 手动重建历史派工索引
+  barking shot <期次目录> <组前缀> <动作>   batch <清单.toml> <联系表.png> 批量按摘句截图；单页与 PDF 可用 page|blocks|block|render|pdf|lines|crop|cropbox|stack
+  barking fetch <期次目录> <组前缀> <清单|-> [--jobs 6] [--force] [--digest \"词;别名\"]...  批量存档网页与 PDF、转换文本；可同时生成关键词索引
+  barking digest <期次目录> <组前缀> [\"词;别名\"]... [--width 60] [--brief]  写 sources/<组前缀>-digest.md；--brief 只回显路径与统计
   barking html2txt <in> <out> [--force]     把保存的网页转成纯文本：去 script/style，保留链接目标
   barking heat <期次目录> <组前缀> [选项]   取 HN / Reddit 热度存入 sources/<组前缀>-heat.json（--hn --reddit --item --since）
   barking review <期次目录> --visual|--reverse [--full]|--style [--reviewer codex|claude|print-only] [--executor 家族] [--effort 档位] [--run]  拼出跨模型复核的提示词与命令（默认 codex；--reviewer claude 调本机 claude -p；print-only 仅生成提示词）；--reverse 默认只审正文、卡片、清单及清单点名的存档，--full 全量；--style 读者稿检查（无工具）；--run 同步执行，须声明 --executor（或 BARKING_EXECUTOR）且与复核方不同家族

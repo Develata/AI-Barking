@@ -1,7 +1,7 @@
 //! `barking handoff`: write the evidence-gathering brief of an issue
 //! (`.handoff/<YYYY-MM-DD>-<MMDD>-evidence.md`) from
-//! `templates/handoff-evidence.md`, and keep `.handoff/README.md` indexing
-//! every brief.
+//! `templates/handoff-evidence.md`. The historical listing can be refreshed
+//! explicitly with `--index`.
 //!
 //! The briefs of two consecutive issues differed only in the issue number,
 //! the baseline commit, the uncommitted-changes warning, the group list and a
@@ -285,7 +285,7 @@ fn generate(o: &Opts) -> Result<(), String> {
     println!(
         "下一步：补全各组的“已知情况”“取证清单”“候选配图”后再派工；执行方交付 sources/evidence-<组>.md"
     );
-    if o.out.is_none() {
+    if o.out.is_none() && issue.catalog() == repo::LEGACY_CATALOG {
         write_index(&issue.root)?;
     }
     Ok(())
@@ -320,7 +320,9 @@ fn context(o: &Opts, issue: &Issue, file_name: &str, missing: &[&str]) -> Result
     // edits a rewrite would not produce.
     let index_rel = format!("{HANDOFF_DIR}/{INDEX_FILE}");
     let mut own_files = vec![format!("{HANDOFF_DIR}/{file_name}")];
-    if !status.iter().any(|(_, p)| *p == index_rel) || index_is_own(&issue.root)? {
+    if issue.catalog() == repo::LEGACY_CATALOG
+        && (!status.iter().any(|(_, p)| *p == index_rel) || index_is_own(&issue.root)?)
+    {
         own_files.push(index_rel);
     }
     let all = Issue::all(&issue.root)?;
@@ -724,8 +726,7 @@ pub(crate) fn split_brief(text: &str) -> Result<(String, Vec<(char, String)>), S
 
 /// One group's slice: the common part with a note under its title, the
 /// group's own section, and the rule excerpts the executor would otherwise
-/// open whole files for (EDITORIAL.md 事实分级 / 速览,
-/// templates/codex-evidence.md, daily-scan.md 近 3 天速览已收).
+/// open whole files for. Only roundup groups receive roundup rules and rows.
 fn slice_text(
     brief_name: &str,
     common: &str,
@@ -734,10 +735,8 @@ fn slice_text(
     excerpts: &[(String, String)],
 ) -> String {
     let (title, rest) = common.split_once('\n').unwrap_or((common, ""));
-    let names: Vec<&str> = excerpts.iter().map(|(n, _)| n.as_str()).collect();
     let mut out = format!(
-        "{title}\n\n> 本文件是 `barking handoff --slices` 从 `.handoff/{brief_name}` 切出的 {letter} 组切片：只含通用部分与本组任务。文末已附{}原文（只附这几节；“先读”里其他文件与章节照常按需查阅）；本组的输出路径、截图编号与规则以本文件正文为准，优先于附录模板。对照“已发过”去重时用 `rg` 搜关键词，不要通读 `daily-scan.md`。\n{rest}\n\n---\n\n{section}\n",
-        names.join("、")
+        "{title}\n\n> 本文件是 `.handoff/{brief_name}` 的 {letter} 组切片。执行本组任务，出处和限制写入本组记录。\n{rest}\n\n---\n\n{section}\n"
     );
     for (name, body) in excerpts {
         out.push_str(&format!("\n---\n\n# 附：{name}\n\n{body}\n"));
@@ -779,8 +778,6 @@ fn write_slices(dir: &str) -> Result<(), String> {
             .map_err(|e| format!("{rel}: {e}"))
     };
     let editorial = read("EDITORIAL.md")?;
-    let scan = read("daily-scan.md")?;
-    let evidence_rules = read("templates/codex-evidence.md")?;
     let grab = |doc: &str, file: &str, title: &str| {
         crate::review::section(doc, title)
             .map(|s| (format!("{file}“{title}”"), s))
@@ -800,18 +797,15 @@ fn write_slices(dir: &str) -> Result<(), String> {
             .lines()
             .next()
             .is_some_and(|h| h.contains(&format!(" 组：{ROUNDUP_TOPIC}")));
-        // The brief's 先读 asks every group for both sections.
-        let mut excerpts = vec![
-            grab(&editorial, "EDITORIAL.md", "事实分级")?,
-            grab(&editorial, "EDITORIAL.md", "速览")?,
-        ];
+        let mut excerpts = vec![grab(&editorial, "EDITORIAL.md", "事实分级")?];
         if roundup {
-            excerpts.push(grab(&scan, "daily-scan.md", "近 3 天速览已收")?);
+            excerpts.push(grab(&editorial, "EDITORIAL.md", "速览")?);
+            excerpts.push(grab(
+                &read("daily-scan.md")?,
+                "daily-scan.md",
+                "近 3 天速览已收",
+            )?);
         }
-        excerpts.push((
-            "templates/codex-evidence.md".to_string(),
-            evidence_rules.trim().to_string(),
-        ));
         let body = slice_text(&brief_name, &common, *letter, section, &excerpts);
         let path = out_dir.join(format!("evidence-{}.md", letter.to_ascii_lowercase()));
         fs::write(&path, &body).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1337,9 +1331,7 @@ mod tests {
         c.notes = vec!["隐私：{姓名} 照原文存".into()];
         let text = render(&c).unwrap();
         assert_eq!(leftover_placeholder(&text), None);
-        // The literal pair from codex-evidence.md survives, the second pair is
-        // the issue's own path.
-        assert!(text.contains("路径里的 `{YYMM}/{MMDD}` 即 `2610/1009`"));
+        assert!(text.contains("`docs/2610/1009/sources/`"));
         // Substituted text is not expanded again.
         assert!(text.contains("- 隐私：{姓名} 照原文存"));
         assert!(!text.contains('\r'));
@@ -1445,9 +1437,9 @@ mod tests {
         );
         c.notes = vec!["隐私：甲".into(), "风控提示：乙".into()];
         let text = render(&c).unwrap();
-        assert!(text.contains(
-            "不要运行会读取本机浏览器 Cookie 的工具。\n- 隐私：甲\n- 风控提示：乙\n\n## 授权与范围"
-        ));
+        assert!(
+            text.contains("不要运行会读取本机浏览器 Cookie 的工具。\n- 隐私：甲\n- 风控提示：乙\n")
+        );
         assert!(!text.contains("本期无额外"));
     }
 
@@ -1654,13 +1646,13 @@ mod tests {
         assert!(text.contains(
             "仓库 `E:\\gitclone\\AI-Barking`（分支 `main`，基线 commit `abc1234`）。工作区干净。"
         ));
-        assert!(text.contains("下本组文件（及本派工单）。\n"));
+        assert!(text.contains("只写本期本组文件，不写正文、不提交、不推送、不删除。"));
         assert!(!text.contains("保持原样"));
         c.foreign = vec!["`daily-scan.md`".into()];
         c.branch = "claude/x".into();
         let text = render(&c).unwrap();
         assert!(text.contains("（分支 `claude/x`，基线 commit `abc1234`）。工作区已知的未提交改动，**一律不要碰**：`daily-scan.md`。"));
-        assert!(text.contains("（及本派工单），上面列出的既有未提交改动保持原样。\n"));
+        assert!(text.contains("不删除，上面列出的既有未提交改动保持原样。"));
     }
 
     #[test]

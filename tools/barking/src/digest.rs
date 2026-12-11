@@ -21,13 +21,14 @@ use serde_json::Value;
 use crate::repo::{self, Issue};
 
 const USAGE: &str = "\
-用法：barking digest <期次目录> <组前缀> [\"词;别名\"]... [--width 60]
+用法：barking digest <期次目录> <组前缀> [\"词;别名\"]... [--width 60] [--brief]
   把本组 sources/<组前缀>-fetch-log.jsonl 与 sources/<组前缀>-*.txt 汇成索引：各来源的结果与网址，
   每个词（; 分隔的别名任一命中即算）在各文本里命中的行（每个文件至多 3 处，命中处前后各 --width 个字）。
-  结果打印出来并写 sources/<组前缀>-digest.md（每次重写）。没命中不等于原文没有：下结论前对全文 rg 并打开原件。";
+  完整索引写 sources/<组前缀>-digest.md。--brief 只回显路径和统计。没命中时回全文与原件核对。";
 
 /// Hits listed per file and term.
 const PER_FILE: usize = 3;
+pub(crate) const DEFAULT_WIDTH: usize = 60;
 
 #[derive(Debug, PartialEq)]
 struct Opts {
@@ -35,14 +36,17 @@ struct Opts {
     group: String,
     terms: Vec<Vec<String>>,
     width: usize,
+    brief: bool,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut pos = Vec::new();
-    let mut width = 60;
+    let mut width = DEFAULT_WIDTH;
+    let mut brief = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--brief" => brief = true,
             "--width" => {
                 width = it
                     .next()
@@ -67,23 +71,28 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     }
     let mut terms = Vec::new();
     for raw in &pos[2..] {
-        let alts: Vec<String> = raw
-            .split(';')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect();
-        if alts.is_empty() {
-            return Err(format!("空的检索词「{raw}」"));
-        }
-        terms.push(alts);
+        terms.push(aliases(raw)?);
     }
     Ok(Opts {
         issue: PathBuf::from(&pos[0]),
         group,
         terms,
         width,
+        brief,
     })
+}
+
+pub(crate) fn aliases(raw: &str) -> Result<Vec<String>, String> {
+    let terms: Vec<_> = raw
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    if terms.is_empty() {
+        return Err(format!("空的检索词「{raw}」"));
+    }
+    Ok(terms)
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -94,7 +103,9 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match Issue::resolve(&opts.issue).and_then(|issue| digest(&issue, &opts)) {
+    match Issue::resolve(&opts.issue)
+        .and_then(|issue| digest(&issue, &opts.group, &opts.terms, opts.width, opts.brief))
+    {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
@@ -222,9 +233,14 @@ fn hits(text: &str, alts: &[String], width: usize) -> (Vec<(usize, String)>, usi
     (shown, total)
 }
 
-fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
+pub(crate) fn digest(
+    issue: &Issue,
+    g: &str,
+    terms: &[Vec<String>],
+    width: usize,
+    brief: bool,
+) -> Result<(), String> {
     let sources = issue.sources();
-    let g = &o.group;
     let log_path = sources.join(format!("{g}-fetch-log.jsonl"));
     let log = match fs::read_to_string(&log_path) {
         Ok(t) => read_log(&t).map_err(|e| format!("{}: {e}", log_path.display()))?,
@@ -265,7 +281,9 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
             "警告：{} 下没有本组的抓取日志或 {g}-*.txt，只写了说明",
             repo_rel(issue, &sources)
         );
-        print!("{md}");
+        if !brief {
+            print!("{md}");
+        }
         println!("\n（已写 {}）", repo_rel(issue, &out));
         return Ok(());
     }
@@ -319,7 +337,7 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
         // judged by shape.
         if !is_logged(p) && is_fetch_list(&text) {
             lists.push(p);
-        } else if !o.terms.is_empty() {
+        } else if !terms.is_empty() {
             texts.push((p.clone(), text));
         }
     }
@@ -341,7 +359,8 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
     if heat.is_file() {
         md.push_str(&format!("\n热度：`{}`\n", repo_rel(issue, &heat)));
     }
-    if !o.terms.is_empty() {
+    let mut matches = 0;
+    if !terms.is_empty() {
         md.push_str("\n## 命中\n");
         let texts: Vec<(String, &String)> = texts
             .iter()
@@ -350,7 +369,7 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
                 (name.unwrap_or_default(), t)
             })
             .collect();
-        for alts in &o.terms {
+        for alts in terms {
             let label = if alts.len() > 1 {
                 format!("「{}」（别名：{}）", alts[0], alts[1..].join("、"))
             } else {
@@ -358,7 +377,8 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
             };
             let mut body = String::new();
             for (name, text) in &texts {
-                let (shown, total) = hits(text, alts, o.width);
+                let (shown, total) = hits(text, alts, width);
+                matches += total;
                 if total == 0 {
                     continue;
                 }
@@ -381,8 +401,19 @@ fn digest(issue: &Issue, o: &Opts) -> Result<(), String> {
     }
     let out = sources.join(format!("{g}-digest.md"));
     fs::write(&out, &md).map_err(|e| format!("{}: {e}", out.display()))?;
-    print!("{md}");
-    println!("\n（已写 {}）", repo_rel(issue, &out));
+    if brief {
+        println!(
+            "{}：{} 份文本，{} 组关键词，累计命中 {} 行，索引 {} 字节",
+            repo_rel(issue, &out),
+            txts.len() - lists.len(),
+            terms.len(),
+            matches,
+            md.len()
+        );
+    } else {
+        print!("{md}");
+        println!("\n（已写 {}）", repo_rel(issue, &out));
+    }
     Ok(())
 }
 
@@ -439,6 +470,8 @@ mod tests {
         assert_eq!(o.group, "a");
         assert_eq!(o.terms, vec![s(&["GPT-6", "gpt6"]), s(&["价格"])]);
         assert_eq!(o.width, 30);
+        assert!(!o.brief);
+        assert!(parse(&s(&["d", "a", "词", "--brief"])).unwrap().brief);
         assert!(parse(&s(&["d"])).unwrap_err().contains("缺少"));
         assert!(parse(&s(&["d", "A"])).unwrap_err().contains("组前缀"));
         assert!(

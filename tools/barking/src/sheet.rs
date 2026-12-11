@@ -207,6 +207,15 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
+pub(crate) fn contact_sheet(out: &Path, images: Vec<PathBuf>) -> Result<(), String> {
+    make(&Opts {
+        out: out.to_owned(),
+        images,
+        cols: DEFAULT_COLS,
+        width: DEFAULT_WIDTH,
+    })
+}
+
 fn make(o: &Opts) -> Result<(), String> {
     let sizes = o
         .images

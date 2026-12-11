@@ -86,7 +86,7 @@ use crate::repo::{self, Issue};
 use crate::shot::{jsonl, log_url, pick_tool, poppler_dirs};
 
 const USAGE: &str = "\
-用法：barking fetch <期次目录> <组前缀> <清单文件|-> [--jobs 6] [--force]
+用法：barking fetch <期次目录> <组前缀> <清单文件|-> [--jobs 6] [--force] [--digest \"词;别名\"]...
 
 清单每行一条：name<TAB>url（空行与 # 开头的行忽略；- 表示从标准输入读；URL 不得带 user:pass@）。
   name 只许小写字母、数字与 -，输出在 sources/<组前缀>-<name>.*：
@@ -196,6 +196,7 @@ struct Args {
     group: String,
     /// A path, or `-` for standard input.
     manifest: String,
+    terms: Vec<Vec<String>>,
     jobs: usize,
     force: bool,
 }
@@ -217,6 +218,7 @@ fn is_slug(s: &str) -> bool {
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut positional: Vec<&String> = Vec::new();
+    let mut terms = Vec::new();
     let (mut jobs, mut force) = (DEFAULT_JOBS, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -226,6 +228,13 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         };
         match flag {
             "--force" if inline.is_none() => force = true,
+            "--digest" => {
+                let raw = inline
+                    .as_ref()
+                    .or_else(|| it.next().filter(|v| !v.starts_with("--")))
+                    .ok_or("--digest 缺少检索词")?;
+                terms.push(crate::digest::aliases(raw)?);
+            }
             "--jobs" => {
                 let v = match inline {
                     Some(v) => v,
@@ -252,6 +261,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         issue_dir: PathBuf::from(dir),
         group: group.to_string(),
         manifest: manifest.to_string(),
+        terms,
         jobs,
         force,
     })
@@ -2173,7 +2183,23 @@ pub fn run(args: &[String]) -> ExitCode {
         o
     });
 
-    print!("{}", summary(&items, &outcomes));
+    if a.terms.is_empty() {
+        print!("{}", summary(&items, &outcomes));
+    } else {
+        for (item, outcome) in items
+            .iter()
+            .zip(&outcomes)
+            .filter(|(_, o)| o.verdict != Verdict::Ok)
+            .take(3)
+        {
+            println!(
+                "{} {}：{}",
+                item.name,
+                outcome.verdict.as_str(),
+                truncate_chars(&outcome.reasons.join("；"), 120)
+            );
+        }
+    }
     let count = |v: Verdict| outcomes.iter().filter(|o| o.verdict == v).count();
     let (ok, blocked, failed) = (
         count(Verdict::Ok),
@@ -2200,6 +2226,18 @@ pub fn run(args: &[String]) -> ExitCode {
             log_errors.len(),
             log_errors.join("；")
         );
+        return ExitCode::FAILURE;
+    }
+    if !a.terms.is_empty()
+        && let Err(e) = crate::digest::digest(
+            &issue,
+            &a.group,
+            &a.terms,
+            crate::digest::DEFAULT_WIDTH,
+            true,
+        )
+    {
+        eprintln!("error: 存档与抓取日志已写入；生成索引失败：{e}。修复后只需重跑 barking digest");
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS

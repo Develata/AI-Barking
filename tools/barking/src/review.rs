@@ -1984,8 +1984,8 @@ text = "a"
             EDITORIAL,
         )
         .unwrap();
-        assert!(p.contains("期次目录：`docs/2610/1009`"), "{p}");
-        assert!(p.contains("附图依次为：images/00-tldr.png（省流卡）；images/41-x.png（批注图）"));
+        assert!(p.contains("`docs/2610/1009`"), "{p}");
+        assert!(p.contains("images/00-tldr.png（省流卡）；images/41-x.png（批注图）"));
         // The human-facing example inside the placeholder is gone.
         assert!(!p.contains("images/01-x-raw.png"));
         for ph in PLACEHOLDERS {
@@ -1997,7 +1997,7 @@ text = "a"
         assert!(p.contains("卡规则一"));
         assert!(!p.contains("事实分级"));
         // The reviewer's checklist survived the cut.
-        assert!(p.contains("逐张检查"));
+        assert!(p.contains("逐张") && p.contains("高亮"));
         // A document without the sections is an error, not a silent omission.
         assert!(
             visual_prompt(

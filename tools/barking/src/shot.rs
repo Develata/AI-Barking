@@ -13,6 +13,9 @@
 //! layer (a `.lines.tsv` sidecar written by `pdf`) or, failing that, from
 //! Tesseract line boxes.
 
+mod batch;
+pub(crate) use batch::check_archived_list;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, Write as _};
@@ -32,6 +35,7 @@ use crate::textlayer;
 
 const USAGE: &str = "\
 用法：
+  barking shot <期次目录> <组前缀> batch   <清单.toml> <联系表.png>
   barking shot <期次目录> <组前缀> page    <url> <name> [--width 700] [--height 1600] [--scale 2] [--skip 0] [--chrome-arg <参数>]...
   barking shot <期次目录> <组前缀> blocks  <name> [--find <文字>]
   barking shot <期次目录> <组前缀> block   <name> <out.png> <块号> [--pad 24] [--gap 24] [--bg auto|#rrggbb] [--url <url>]
@@ -43,6 +47,7 @@ const USAGE: &str = "\
   barking shot <期次目录> <组前缀> stack   <out.png> --part <png>:<x0>,<y0>,<x1>,<y1> [--part ...]... [--gap 24] [--bg auto|#rrggbb] [--url <url>]
 
 说明：
+  batch 清单每项 [[shot]] 填 url、find（原文摘句）、out（images/ 下的 PNG 名）；选填 height、skip（CSS px）。唯一完整的可见命中块才出图，部分失败时保留成功项并返回非零。
   网页先用 page：一次加载同时得到截图、每个可见文字的位置和块目录（段落、标题、列表项、表格、图），lines / crop 直接用网页文字，不跑 OCR；
   block 按块号裁切：「3」一块，「3-5」连续几块合成一框，「2,7-9」逗号分段、各段竖向拼接。--skip 先向下滚动若干 CSS px 再截（看页面下部）。
   page / pdf 的文字随 crop / cropbox / block / stack 写进 sources/text-layer/<输出名>.tsv（文字层，绑定像素）；barking card 定位 quote 时先查它，层里没有的 quote 才 OCR。
@@ -158,6 +163,10 @@ struct AnchorCrop {
 
 #[derive(Debug, PartialEq)]
 enum Action {
+    Batch {
+        list: PathBuf,
+        sheet: PathBuf,
+    },
     Render(Render),
     Page(PageShot),
     Blocks {
@@ -442,19 +451,23 @@ fn parse_hex(s: &str) -> Result<[u8; 3], String> {
     Ok([byte(0)?, byte(2)?, byte(4)?])
 }
 
-/// `render` / `page`: `<url> <name>` and the window options. `page` sets
-/// its own debugging port, profile, window and scale, so `--chrome-arg`
-/// may not override those.
+/// Apply the same URL policy to individual and batch captures.
+fn check_render_url(url: &str) -> Result<(), String> {
+    check_url(url)?;
+    if url.starts_with("file://") && !local_file_url(url) {
+        return Err(format!(
+            "file:// 只接受本机文件（主机名为空或 localhost，不含空白、控制字符与反斜杠；含空格的路径写成 %20）：{}",
+            log_url(Path::new(""), url)
+        ));
+    }
+    Ok(())
+}
+
+/// Parse window options, reserving the debugging port, profile and window.
 fn parse_render(pos: &mut Pos, a: &mut Args, page: bool) -> Result<Render, String> {
     let url = pos.next("<url>")?;
     let name = pos.next("<name>")?;
-    check_url(&url)?;
-    if url.starts_with("file://") && !local_file_url(&url) {
-        return Err(format!(
-            "file:// 只接受本机文件（主机名为空或 localhost，不含空白、控制字符与反斜杠；含空格的路径写成 %20）：{}",
-            log_url(Path::new(""), &url)
-        ));
-    }
+    check_render_url(&url)?;
     check_name("name", &name)?;
     let chrome_args = a.take_all("chrome-arg");
     // Chrome trims each argument, so a padded one would pass the
@@ -551,6 +564,10 @@ fn parse(args: &[String]) -> Result<Parsed, String> {
     let mut a = split_args(rest)?;
     let mut pos = a.positionals();
     let action = match action.as_str() {
+        "batch" => Action::Batch {
+            list: pos.next("<清单.toml>")?.into(),
+            sheet: pos.next("<联系表.png>")?.into(),
+        },
         "render" => Action::Render(parse_render(&mut pos, &mut a, false)?),
         "page" => {
             let r = parse_render(&mut pos, &mut a, true)?;
@@ -1430,11 +1447,11 @@ fn parse_lines_tsv(text: &str) -> Result<Vec<Line>, String> {
 /// between almost every character (「坚持 立 德」), while anchors are typed
 /// as the text reads (「坚持立德」).
 fn fold(s: &str) -> String {
-    let collapsed = s
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
+    normalized_spacing(&s.to_lowercase())
+}
+
+fn normalized_spacing(s: &str) -> String {
+    let collapsed = s.split_whitespace().collect::<Vec<_>>().join(" ");
     let chars: Vec<char> = collapsed.chars().collect();
     let mut out = String::with_capacity(collapsed.len());
     for (i, &c) in chars.iter().enumerate() {
@@ -2285,8 +2302,9 @@ impl Ctx {
 
 fn execute(ctx: &Ctx, action: &Action) -> Result<(), String> {
     match action {
+        Action::Batch { list, sheet } => batch::run(ctx, list, sheet),
         Action::Render(r) => do_render(ctx, r),
-        Action::Page(p) => do_page(ctx, p),
+        Action::Page(p) => do_page(ctx, p, true).map(|_| ()),
         Action::Blocks { name, find } => do_blocks(ctx, name, find.as_deref()),
         Action::Block(b) => do_block(ctx, b),
         Action::Pdf(p) => do_pdf(ctx, p),
@@ -2454,7 +2472,7 @@ fn print_blocks(blocks: &[page::Block], find: Option<&str>) -> usize {
 /// Blocks listed right after `page` when there are at most this many.
 const LIST_BLOCKS: usize = 60;
 
-fn do_page(ctx: &Ctx, p: &PageShot) -> Result<(), String> {
+fn do_page(ctx: &Ctx, p: &PageShot, list_blocks: bool) -> Result<Vec<page::Block>, String> {
     let r = &p.r;
     let chrome = card::find_chrome()?;
     fs::create_dir_all(&ctx.scratch).map_err(io_err(&ctx.scratch))?;
@@ -2464,6 +2482,7 @@ fn do_page(ctx: &Ctx, p: &PageShot) -> Result<(), String> {
         .join(format!("{}.rendering-{}.png", r.name, std::process::id()));
     let chrome_log = ctx.scratch.join(format!("{}-chrome.log", r.name));
     let opts = page::Opts {
+        include_labels: list_blocks,
         url: &r.url,
         width: r.width,
         height: r.height,
@@ -2541,15 +2560,17 @@ fn do_page(ctx: &Ctx, p: &PageShot) -> Result<(), String> {
     if cap.words.is_empty() {
         println!("注意：页面上没有取到文字（图片里的字或 canvas？），lines / crop 将改用 OCR");
     }
-    if cap.blocks.iter().filter(|b| b.id > 0).count() <= LIST_BLOCKS {
-        print_blocks(&cap.blocks, None);
-    } else {
-        println!("块较多，用 blocks {} --find <文字> 按文字查块号", r.name);
+    if list_blocks {
+        if cap.blocks.iter().filter(|b| b.id > 0).count() <= LIST_BLOCKS {
+            print_blocks(&cap.blocks, None);
+        } else {
+            println!("块较多，用 blocks {} --find <文字> 按文字查块号", r.name);
+        }
+        println!(
+            "下一步：block {} <out.png> <块号> 按块裁切；或 crop --start/--end 按文字锚点裁整行",
+            r.name
+        );
     }
-    println!(
-        "下一步：block {} <out.png> <块号> 按块裁切；或 crop --start/--end 按文字锚点裁整行",
-        r.name
-    );
     ctx.log(vec![
         ("action", json!("page")),
         ("url", json!(r.url)),
@@ -2568,7 +2589,8 @@ fn do_page(ctx: &Ctx, p: &PageShot) -> Result<(), String> {
             json!(cap.blocks.iter().filter(|b| b.id > 0).count()),
         ),
         ("extra", json!(r.chrome_args)),
-    ])
+    ])?;
+    Ok(cap.blocks)
 }
 
 fn read_blocks(png: &Path) -> Result<Vec<page::Block>, String> {

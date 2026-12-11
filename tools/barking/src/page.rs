@@ -222,6 +222,9 @@ pub(crate) struct Block {
 }
 
 pub(crate) struct Opts<'a> {
+    /// Interactive block listings can also identify artwork by its alt text.
+    /// Automated quote selection must match text actually laid out on the page.
+    pub(crate) include_labels: bool,
     pub(crate) url: &'a str,
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -445,7 +448,7 @@ fn convert(
                 text.push_str(&words[k].text);
                 prev = Some(k);
             }
-            let text = if text.is_empty() {
+            let text = if text.is_empty() && o.include_labels {
                 label.to_string()
             } else {
                 text
@@ -683,6 +686,7 @@ mod tests {
             scale: 2.0,
             skip: 0,
             chrome_args: &[],
+            include_labels: true,
         };
         let c = convert(&probe, vec![], (100, 100), &o, vec![]).unwrap();
         assert_eq!(c.words.len(), 1);

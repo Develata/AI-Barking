@@ -150,14 +150,14 @@ barking publish-check <期次目录>
 
 1. lint：`lint::lint_issue(dir)`，打印全部 finding；有 error 即失败。
 2. 发布后标记（规则见 `publish.md` 第 1 步）：
-   - `README.md` 内容目录表有 `| 2026 / <MMDD> |` 行且链接到本期 `doc_<MMDD>_publish.txt`；
+   - `docs/INDEX.md` 内容目录表有 `| 2026 / <MMDD> |` 行且链接到本期 `doc_<MMDD>_publish.txt`；
    - `daily-scan.md`“## 已发过”表有 `| <MMDD> |` 行（`cards.toml` 的 `kind = "roundup"` 速览专帖不要求），且该行不含 `待填`；
    - `daily-scan.md`“## 近 3 天速览已收”表含本期 `cards.toml` 全部非主帖 `[[roundup]]` 条目（`| <MMDD> | tag | text |`，逐字）。
    缺任何一项即失败，提示 `barking scan-rows <期次目录>`。
    实现上只做**按节定位的逐行检查**：找到 `## 近 3 天速览已收` / `## 已发过` / `## 内容目录` 标题后，在到下一个 `## ` 之前的行里找是否有一行（trim 后）等于期望的 `| MMDD | tag | text |`。不要在 publish.rs 里实现表格解析与改写——表格的真正操作只属于 `scan.rs`（整合时主会话可能把这里改成调用 scan.rs 的辅助函数）。
 3. oxipng：对 `images/*.png` 与 `images/publish/*.png`（1029 期起；不再深入其他子目录）：若 `sources/offsite.tsv` 已存在且记录了该文件、SHA-256 与当前一致，则跳过（已登记、可能已上传，压了会让清单失效）；否则运行 `oxipng -o 4 --strip safe <文件…>`（一次传多个文件）。找不到 oxipng → 失败并提示 `scoop install oxipng`。打印压缩前后总字节数。
 4. offsite 清单：先读旧 `sources/offsite.tsv`，凡旧清单有而本次找到的不入库原件里没有的路径（本地未取回或不再匹配规则），列出并失败，不重写清单（先从 OpenList 取回，确属删除的手动改清单）；否则 `offsite::process(&root, dir, false, &mut None)`，打印文件数。
-5. 大文件：候选入库集合 = 本期目录与 `.handoff/` 下未跟踪（`git ls-files --others --exclude-standard`）与已修改（`git diff --name-only HEAD --`）的文件，加上 `README.md`、`daily-scan.md`；任一文件 > 1 MiB（1_048_576 字节）即失败并列出（规则：先问 Develata）。
+5. 大文件：候选入库集合 = 本期目录与 `.handoff/` 下未跟踪（`git ls-files --others --exclude-standard`）与已修改（`git diff --name-only HEAD --`）的文件，加上往期目录、`daily-scan.md`；任一文件 > 1 MiB（1_048_576 字节）即失败并列出（规则：先问 Develata）。
 6. 身份：模式由 `identity.rs` 提供——`.env` 的 `BARKING_IDENTITY_HANDLES`（X handle，经 `https://api.fxtwitter.com/<handle>` 解析出 screen_name、显示名、`profile_images/<id>`、数字用户 ID，缓存 `~/.config/barking/identity.json`，一天后刷新，缓存保留历史值以覆盖改名前的存档）加 `BARKING_IDENTITY_PATTERNS`（手填，`;` 分隔）；短于 4 字符的忽略；环境变量优先于 `.env`；对第 5 步的候选集合逐个文件搜索内容（按 UTF-8 lossy 读取，按行报 `文件:行号`）与文件名；命中即失败。未配置 → 打印 warn“身份检查跳过：.env 未设置 BARKING_IDENTITY_PATTERNS”，不失败。
 7. 凭据与会话状态：`git check-ignore -q` 确认 `.env`、`cookies.txt`、`cookies.json`、`storage-state.json`、`.playwright-cli/` 仍被忽略；候选集合中不得出现文件名匹配 `.env*`（`.env.example` 除外）、`cookies.*`、`storage-state*.json`；否则失败。
 
@@ -170,12 +170,12 @@ barking stage <期次目录> [--batch 1|2|3] [--add]
 ```
 按 `docs/workflow/publish.md`“提交约定”把本期待提交文件分三批（仓库相对路径，`/` 分隔），只看 `git status` 中未跟踪与已修改的文件（忽略被 .gitignore 排除的）：
 
-- ①仓库层：`README.md`、`daily-scan.md`、`.handoff/*-<MMDD>-*.md`。
+- ①仓库层：往期目录、`daily-scan.md`、`.handoff/*-<MMDD>-*.md`。
 - ③本期成品：`docs/<YYMM>/<MMDD>/doc_<MMDD>_publish.txt`、`images/README.md`、`images/cards.toml`、`sources/README.md`、`sources/fact-check.md`、`sources/evidence.md`、`sources/capture-log.md`（存在且有改动的）。
 - ②取证存档：本期目录下其余全部待提交文件（含 `sources/evidence-<组>.md`、`capture-log-<组>.md`、`offsite.tsv`、脚本、文本存档）。`CORRECTION.md` 不属于三批（发布后修订单独提交），若出现，单独列出并提示。
 
 默认打印三批的文件清单（计数、> 1 MiB 的标出）和建议提交信息：
-- ① `<MMDD>：仓库层——README 期次索引、daily-scan 已发过与近 3 天速览已收、取证派工单`（按实际存在的部分裁剪）；
+- ① `<MMDD>：仓库层——往期目录、daily-scan 已发过与近 3 天速览已收、取证派工单`（按实际存在的部分裁剪）；
 - ② `<MMDD>：取证存档——<待填：按组描述存档内容>、截图脚本与 offsite.tsv`，并附各组前缀统计（如 `a- 37 个，b- 21 个`）供填写；
 - ③ `<MMDD>：本期成品——发布正文、配图说明与 cards.toml、来源入口、事实核验、取证清单与抓取日志`。
 
@@ -188,12 +188,13 @@ barking stage <期次目录> [--batch 1|2|3] [--add]
 ```
 barking scan-rows <期次目录> [--dry-run]
 ```
-生成发布后 `README.md` 与 `daily-scan.md` 里纯机械的行（`publish.md` 第 1 步；交付终审时运行，提交后即推送（2026-11-04 起不等“已发布”），命令说明里写明）。幂等：已存在的行不重复加。
+生成 `docs/INDEX.md` 与 `daily-scan.md` 里纯机械的行（`publish.md` 第 1 步；交付终审时运行，提交后即推送（2026-11-04 起不等“已发布”），命令说明里写明）。幂等：已存在的行不重复加。
 
 - 输入：`Issue::title()`（正文首行）、`card::load_spec(images)`（`kind`、`roundup`）。
-- `README.md`“## 内容目录”表：行格式与现有行完全一致：
-  `| 2026 / <MMDD> | [<标题>](docs/<YYMM>/<MMDD>/doc_<MMDD>_publish.txt) | [配图说明](docs/<YYMM>/<MMDD>/images/README.md) | [来源入口](docs/<YYMM>/<MMDD>/sources/README.md) |`
+- `docs/INDEX.md`“## 内容目录”表：行格式与现有行完全一致：
+  `| 2026 / <MMDD> | [<标题>](<YYMM>/<MMDD>/doc_<MMDD>_publish.txt) | [配图说明](<YYMM>/<MMDD>/images/README.md) | [来源入口](<YYMM>/<MMDD>/sources/README.md) |`
   年份 = `20` + YYMM 前两位。按期次升序插入（放在最后一个期次小于本期的行之后）；已有本期行则跳过并打印。
+- 旧布局和其他使用根目录表的账号由仓库根 `README.md` 提供目录，链接保留 `docs/` 前缀。两张账本都须是普通文件。分批暂存和交付除本期行外，只能删除过期速览；表外文字与其他期次由单独提交处理。
 - `daily-scan.md`：
   - “## 近 3 天速览已收”表：为每条非主帖 `[[roundup]]` 追加 `| <MMDD> | <tag> | <text> |`（同期次同 text 已存在则跳过）；按期次升序放置；然后删除期次日期 ≤ 本期日期 − 3 天的行（现有行只有 MMDD，年份按本期年份；跨年用 `Date` 算，不要用字符串比较；实际做法见 git 历史：发 1008 时删 1005 行、留 1006/1007）。
   - “## 已发过”表：`kind` 为主帖时，若无 `| <MMDD> |` 行，追加 `| <MMDD> | <标题>：待填（选题与口径摘要，由 Claude 按最终发布版填写） |`；速览专帖不加。这一行是编辑内容，工具只放占位；`publish-check` 会因 `待填` 失败，所以不会带着占位推送。
@@ -209,7 +210,7 @@ barking handoff --index
 ```
 - 先从 `.handoff/2026-10-09-1009-evidence.md` 与 `2026-10-08-1008-evidence.md` 提炼模板 `templates/handoff-evidence.md`：两份派工单的“目标／先读／通用规则／授权与范围／验收／回报”六节措辞几乎逐字相同，只差期次、基线 commit、未跟踪清单、组号、截图编号区间。模板保留**最新（1009）**的措辞（含“不要运行会读取本机浏览器 Cookie 的工具”等踩坑经验），把可变处改成占位符：`{MMDD}`、`{YYMM}`、`{TITLE_GROUPS}`（`A OpenAI 数学撤稿｜B Anthropic 使用政策｜C 速览`）、`{GROUP_COUNT_ZH}`（三/四）、`{GROUP_LETTERS}`（`A/B/C`）、`{BASELINE}`（`git rev-parse --short HEAD`）、`{UNTRACKED}`（`git status --short` 中除本期目录与本派工单外的条目，写成“工作区已知的未提交改动，一律不要碰：…”；没有就写“工作区干净”）、`{PREV_ISSUES}`（最近两期目录，用于“参考上期脚本”一句——改为指向 `barking shot / html2txt / heat` 命令，并仍可参考上期 `capture-log-*.md`）、`{UNPUBLISHED}`（已有目录但 `daily-scan.md`“已发过”里还没有的期次：列“另加尚未写进 daily-scan 的 X 期：主帖 = <标题>；速览 = <非主帖条目 text 用“、”连接>”，从各期 `publish_txt` 与 `cards.toml` 读；没有就留空）、`{IMAGE_RANGES}`（按组在派工单中的位置分配，每组 12 张：第 1 组 01–12，第 2 组 13–24，第 3 组 25–36，第 4 组 37–48（2026-10-13 起按 1011/1012 实际用法）；主题为“速览”的组写“不需要截图”，但仍占所在位置的区间，所以截图组最多 4 个且须在前 4 位；全部为速览组时（没有主帖的速览专帖）图片一行改写为“本期没有截图组，只存档与摘句”，编号区间句与“截图在本组区间内”的验收项省略）、`{ISSUE_NOTES}`（通用规则一节里每期不同的隐私/风控要点，如 1009 的受害人姓名脱敏、“政府/议员”字样提示；命令行参数 `--note "<一条>"` 可重复，每条成一个 `- ` 项；没有则留一行 `- 本期无额外隐私/风控要点。`）、`{GROUP_SECTIONS}`（每组一节骨架：`# X 组：<主题>`、`主帖第 n 条。`/`速览`、`## 已知情况（Claude {日期} 已读，须独立复核）`、`## 取证清单` 表头 `| # | 说法 | 要求 |`、`候选配图（X 组 NN–NN）：`；速览组按 1009 的 D 组格式给四列表头 `| # | 条目 | 已知线索（须核） | 要求 |`）。
 - 生成 `.handoff/20<YY>-<MM>-<DD>-<MMDD>-evidence.md`（已存在则失败，`--force` 覆盖）；若本期 `images/`、`sources/` 目录不存在则创建空目录（派工单写“已新建空目录”）。
-- 每次运行后重写 `.handoff/README.md`：保留现有开头两段与结尾一段说明文字，中间列表改为全部 `.handoff/*.md`（README 除外）按文件名倒序，链接文字取各文件第一行标题（去掉 `# `）。`--index` 只做这一步。
+- 当前布局用 `handoff --index` 按需重建 `.handoff/README.md`，旧布局生成派工单时仍自动刷新：保留现有开头两段与结尾一段说明文字，中间列表改为全部 `.handoff/*.md`（README 除外）按文件名倒序，链接文字取各文件第一行标题（去掉 `# `）。生成 `--slices` 时只附本组内容和事实分级，只有速览组另附速览规范及近三天已收。
 - 单元测试：占位符全部被替换（生成文本里不残留 `{`+大写字母）；编号区间分配；全部为速览组时的改写；UNPUBLISHED 判断。
 - 验收：在你的工作树用 `docs/2610/1009` 和 `--groups "A=Anthropic 越界报告,B=Google 拟购 Spirit 数据,C=紫外线全天图,D=速览"` 生成到临时文件名（用 `--force` 前先把生成结果写到 temp 对比），与真实的 `2026-10-09-1009-evidence.md` 前六节 diff，差异应只在占位符处与本期特有的隐私/风控条目（`{ISSUE_NOTES}`）处；回报里贴 diff 摘要。
 
@@ -244,11 +245,13 @@ barking shot <期次目录> <组前缀> stack   <out.png> --part <png>:<x0>,<y0>
 
 ```
 barking shot <期次目录> <组前缀> page   <url> <name> [--width 700] [--height 1600] [--scale 2] [--skip 0] [--chrome-arg <参数>]...
+barking shot <期次目录> <组前缀> batch <清单.toml> <联系表.png>
 barking shot <期次目录> <组前缀> blocks <name> [--find <文字>]
 barking shot <期次目录> <组前缀> block  <name> <out.png> <块号> [--pad 24] [--gap 24] [--bg auto|#rrggbb] [--url <url>]
 ```
 - `page`：无头 Chrome 经 DevTools 协议（CDP）截视口：`--remote-debugging-port=0` 起浏览器、读临时 profile 里的 `DevToolsActivePort`，自写的最小 websocket 客户端（`cdp.rs`，不加依赖，Radar 仍可 `--frozen` 构建）连本机端口。设视口与 DPR、强制 `prefers-color-scheme: light`、导航、等 `load`（≤30 秒）后再等 1.5 秒与 `document.fonts.ready`，按 `--skip` 向下滚动；之后“探测 → 截图 → 再探测”，两次探测不一致（页面还在动）就重来，最多 3 次。探测脚本只读 DOM：每个可见文字节点按词（CJK 一字一词）取 `Range.getClientRects`；视觉隐藏的文字不算：自身或任一祖先（直到 `html`）`opacity: 0`（透明度不继承，逐级查），被裁掉（sr-only：1 px 裁切框、`clip`、`clip-path: inset(50%)`），或不在祖先 `overflow` 裁切区内（裁切区取各级裁切祖先的内边距框之交，按轴；横向要整个词框在内，纵向只看中心，免得行高紧的标题被误删；被横向截断或折行的词逐字拆开，只留看得见的字；`fixed` 与绝对定位内容一律仍受祖先裁切，可能误删少数看得见的字，但不会收进看不见的）；词的归属是最近的非 inline 祖先，`TABLE`/`FIGURE`/`PRE` 整体算一块，另收面积 ≥1024 px² 的图片、视频、canvas、svg；文字块的框是它自己的词框之并（不用元素框，免得把留白与浮层算进来）；直接属于 `body` 的文字也成一块；`position: fixed/sticky` 的元素记为浮层。块的文字是它自己拥有、且在图内的全部词，按文档顺序拼接，原文有空白处、跨元素或跨行处加空格，同一个词折行的各段不加（`display: none` 之类不产生词的文字不吞掉它前面的空白）（表格等整块取其内全部词；没有词的图片取完整 alt），`blocks --find` 查的就是这段全文，终端只显示前 60 字。中间图旁写 `<name>.lines.tsv`、`.words.tsv`（首行 `# pixels <像素哈希>`，与图绑定）、`.blocks.tsv`（`id x0 y0 x1 y1 tag clipped text`，浮层 id 记 0、tag 记 `fixed:<tag>`）。`--chrome-arg` 不许改 page 自己设定的参数（调试端口、profile、headless、窗口、截图、缩放；参数名按 Chromium 的解析不分大小写）。CDP 收发每次系统调用前都按剩余时间重设超时（握手与消息首字节同样逐次重设，消息之间的 ping/pong 之后仍按等待期限），慢速涓流也越不过总时限；拒收带未协商扩展位、分片顺序错乱或过长控制帧的帧；启动等端口至多 60 秒；profile 一建好就由守卫接管，任何失败路径都会删除。
 - `blocks`：列块目录（浮层不列）；`--find` 按折叠后的文字找块号。`block`：块号写 `2,7-9`，每段取所选块的并框加 `--pad`，再把落在留白里、属于相邻文字的那一侧边收回到该文字外；多段则纵向拼接（`auto` 底色取第一段留白角的像素）。裁切边缘仍切到文字、所选块被视口截断或与浮层重叠时打印提示，不拒绝（网页本来就这样显示）。日志记 `action: block` 与块号、各段框。
+- `batch` 的每个 `[[shot]]` 指定 `url`、`find` 和新的 `out`，可指定视口高度与滚动量。自动匹配区分大小写，只接受一处完整、可见且未被浮层遮住的摘句。成功项沿用单张裁图的文字层和日志，按清单顺序拼成联系表。部分失败时保留成功项并以非零退出。含签名参数或本机路径的清单放在库外。
 - 文字层：`page` 的词与 `pdf` 的 `-bbox-layout` 词随 `crop`/`cropbox`/`block`/`stack` 换算到输出像素，写 `sources/text-layer/<输出名去 .png>.tsv`：首行 `# barking text layer 1`，次行 `pixels W H sha256`（解码后统一成 8 位 RGBA 的像素哈希，oxipng 无损重压不失效），第三行 `source <工具>`，其后每词 `left top right bottom block par line text`（拼接时段号放在 `block` 的高 8 位）。来源的词：中间图只用像素哈希相符的 `.words.tsv`（中间图被重渲或换过就不写层并提示）；`--from` 一张其他图时只用它像素相符的文字层，旁边的 sidecar 一概不信。任一来源没有词（opencli 截图、OCR 底图）时不写，并删掉同名旧层。拼接时各段块号先重新连续编号，再标段号（至多 256 段）。文字层在写图之前算好；图已写出后，写层、删旧层或记日志任一步失败都撤回这张图及其层，同一条命令可直接重跑（撤回本身失败时报出要手动删的文件）；`sources/text-layer` 不是文件夹时删旧层报错（`card` 读层同样报错），撤回时不计。`--from` 指向中间图目录里的图时，仍按像素哈希相符的 `.words.tsv` 取词，与按名字取等价。层文件先写临时文件再改名。`blocks` 与 `lines` 查询也记一行日志（`blocks` 记是否带 `--find` 与命中数，不记查询原文；`lines` 记行数与来源是词表还是 OCR）。文字层是文本，随批次 ② 入库。
 - `card`：批注定位 quote 时，底图有像素哈希相符的文字层就先在层里找；层里完全找不到的 quote（裁图里有位图部分，如图表、表格图片）才交给 OCR；层里出现多次、落在词中间（包括从词中间开始，如 `2010` 里的 `10`）或不连续都直接报错，不让 OCR 漏读一处把歧义变成唯一。同一条 note 的 quote 与 underline 用同一来源；OCR 也找不到时报文字层的原因。缓存指纹记 `text-layer <层文件哈希>` 加 Tesseract 身份，认不出 Tesseract 时不记缓存；规划时算指纹所用的层哈希随任务带到渲染，生成页面时实际用来定位的层不是这一版（中途换过、哪怕又换回）就报错、不记缓存；只有译注、不定位引文的卡不读层也不复查。层已过期（像素变了）打印提示并退回 OCR；层文件损坏（哈希字段不是 64 位十六进制，大小写均可；没有词行）即报错。
 - `fold`（锚点与 `--find` 的比较）去掉紧邻宽字符（CJK）的空白：Tesseract 中文结果的字间空格不再妨碍锚点。
@@ -258,10 +261,11 @@ barking shot <期次目录> <组前缀> block  <name> <out.png> <块号> [--pad 
 ### 5.2 `digest`（模块 `digest.rs`，2026-12-09 起）
 
 ```
-barking digest <期次目录> <组前缀> ["词;别名"]... [--width 60]
+barking digest <期次目录> <组前缀> ["词;别名"]... [--width 60] [--brief]
 ```
 - 把本组 `sources/<g>-fetch-log.jsonl`（同名取最后一行）与 `sources/<g>-*.txt` 汇成索引：来源表（名称、结果与原因、文本文件与大小、网址），日志以外的文本单列，`<g>-heat.json` 存在就指出；每个词（`;` 分隔的别名任一命中）在各文本里命中的行，每个文件至多 3 处，按字符逐个小写后做子串匹配，窗口取原文、空白串并成一个空格。`name<TAB>url` 清单文件不算存档、不检索。
-- 结果打印并写 `sources/<g>-digest.md`（派生文件，每次重写，随批次 ② 入库）。清单文件按 `fetch` 自己的清单语法识别（网址里可有空格），`fetch` 会拒收的清单（重名、坏网址）只要每行都是“名字<TAB>http(s) 网址”也算清单，都不检索（抓取日志记为某页正文的文件不按形状判断，免得把名字加链接的数据表当成清单），免得把清单里的原始网址参数抄进摘要；来源表的网址取自已脱敏的抓取日志。读不了的文本、列不出的目录项、查不了元数据的 `<g>-*.txt`（如悬空链接）都直接报错，不当作“无命中”；不给检索词时只读文件识别清单，不常驻全文。本组既没有抓取日志也没有 `<g>-*.txt` 时（如全部“未找到一手来源”）不报错，只写一份说明这一点的索引并警告，免得合法交卷卡在建不出的文件上。查询与原文用同一套逐字符小写。只是索引：没命中不等于原文没有（图里的字、脚本渲染的页、换了说法），下结论前对全文 `rg` 并打开原件。
+- `fetch <期次目录> <组前缀> <清单> --digest "词;别名"` 在抓取日志落盘后建索引，`--digest` 可重复，回显统计、日志位置及至多三个失败摘要。单独 `digest --brief` 也只回显路径与统计。
+- 默认结果打印并写 `sources/<g>-digest.md`（派生文件，每次重写，随批次 ② 入库）。清单文件按 `fetch` 自己的清单语法识别（网址里可有空格），`fetch` 会拒收的清单（重名、坏网址）只要每行都是“名字<TAB>http(s) 网址”也算清单，都不检索（抓取日志记为某页正文的文件不按形状判断，免得把名字加链接的数据表当成清单），免得把清单里的原始网址参数抄进摘要；来源表的网址取自已脱敏的抓取日志。读不了的文本、列不出的目录项、查不了元数据的 `<g>-*.txt`（如悬空链接）都直接报错，不当作“无命中”；不给检索词时只读文件识别清单，不常驻全文。本组既没有抓取日志也没有 `<g>-*.txt` 时（如全部“未找到一手来源”）不报错，只写一份说明这一点的索引并警告，免得合法交卷卡在建不出的文件上。查询与原文用同一套逐字符小写。只是索引：没命中不等于原文没有（图里的字、脚本渲染的页、换了说法），下结论前对全文 `rg` 并打开原件。
 
 ## 6. `html2txt` 与 `heat`（模块 `fetch.rs`）
 

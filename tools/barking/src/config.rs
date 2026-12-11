@@ -167,7 +167,7 @@ pub enum PublishStep {
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ScanRows {
-    /// Write the README.md and daily-scan.md rows.
+    /// Write the issue index and daily-scan.md rows.
     Tables,
     /// Only print the 速览 entries as a de-duplication index.
     Print,

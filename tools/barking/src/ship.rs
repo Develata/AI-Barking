@@ -162,45 +162,6 @@ fn sequencer_busy(root: &Path) -> Result<Option<&'static str>, String> {
     Ok(None)
 }
 
-/// Shared files batch ① commits whole. Their diff may only touch table rows
-/// (`| …`, the index and the two ledgers) or list items (`- [`, the handoff
-/// index); any other changed line is someone else's edit and must not ride
-/// along under the issue's subject.
-const SHARED: [&str; 3] = ["README.md", "daily-scan.md", ".handoff/README.md"];
-
-fn foreign_lines(diff: &str) -> Vec<String> {
-    diff.lines()
-        .filter(|l| {
-            (l.starts_with('+') || l.starts_with('-'))
-                && !l.starts_with("+++")
-                && !l.starts_with("---")
-        })
-        .filter(|l| {
-            let body = l[1..].trim_start();
-            !(body.is_empty() || body.starts_with('|') || body.starts_with("- ["))
-        })
-        .map(str::to_string)
-        .collect()
-}
-
-fn check_shared(root: &Path, files: &[String]) -> Result<(), String> {
-    let mut bad = Vec::new();
-    for f in files.iter().filter(|f| SHARED.contains(&f.as_str())) {
-        let diff = repo::git(root, &["diff", "-U0", "HEAD", "--", f])?;
-        for l in foreign_lines(&diff) {
-            bad.push(format!("{f}: {l}"));
-        }
-    }
-    if bad.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "共享文件里有表格行以外的改动，不能混进当期提交，先单独处理：\n  {}",
-            bad.join("\n  ")
-        ))
-    }
-}
-
 /// Commit exactly `files` (pathspec from stdin, NUL-separated), then check
 /// that the new commit touches exactly those paths.
 fn commit_exact(root: &Path, files: &[String], msg: &str) -> Result<(), String> {
@@ -345,7 +306,7 @@ fn ship(opts: &Opts) -> Result<(), String> {
             ));
         }
         if *n == 1 {
-            check_shared(&root, files)?;
+            publish::check_shared(&issue, files)?;
         }
         commits.push((*n, files.clone(), msg));
     }
@@ -427,14 +388,6 @@ mod tests {
         assert!(a(&["d", "e"]).is_err());
         assert!(a(&["--go"]).is_err());
         assert!(a(&["d", "--push"]).is_err());
-    }
-
-    #[test]
-    fn shared_file_diffs_only_allow_rows() {
-        let d = "diff --git a/daily-scan.md b/daily-scan.md\n--- a/daily-scan.md\n+++ b/daily-scan.md\n@@ -1 +1 @@\n+| 1209 | 题 |\n-| 1205 | 旧 |\n+- [取证](x.md)\n+\n";
-        assert!(foreign_lines(d).is_empty());
-        let e = "@@ -9 +9 @@\n-检索此前 36 小时\n+检索此前 48 小时\n";
-        assert_eq!(foreign_lines(e).len(), 2);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! three batches of publish.md "提交约定").
 //!
 //! Neither command commits or pushes, and neither writes the table rows of
-//! README.md / daily-scan.md: those are only *checked* here, line by line
+//! Issue index / daily-scan.md: those are only *checked* here, line by line
 //! inside their section. Writing them is `scan-rows`'s job.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -151,7 +151,7 @@ pub(crate) fn check(issue: &Issue, write: bool) -> ExitCode {
     if *steps == PublishRules::default().steps {
         let rel = issue.rel();
         println!(
-            "下一步：barking stage {rel}（按 --batch 1、2、3 --add 依序暂存，再由 Claude 提交）"
+            "下一步：barking stage {rel}（按 --batch 1、2、3 --add 依序暂存，再由主执行方提交）"
         );
     }
     ExitCode::SUCCESS
@@ -298,7 +298,7 @@ fn section<'a>(text: &'a str, heading: &str) -> Option<Vec<&'a str>> {
     )
 }
 
-/// What publish.md step 1 says must be in README.md and daily-scan.md once
+/// What publish.md step 1 says must be in the issue index and daily-scan.md once
 /// the issue is out. `entries` are the `(tag, text)` of the non-main
 /// `[[roundup]]` items of cards.toml. Empty result = all rows present.
 fn marker_problems(
@@ -312,13 +312,14 @@ fn marker_problems(
     let mut out = Vec::new();
 
     let row = format!("| 20{} / {mmdd} |", &issue.yymm[..2]);
-    let link = format!("({}/doc_{mmdd}_publish.txt)", issue.rel());
+    let catalog = issue.catalog();
+    let link = format!("({}/doc_{mmdd}_publish.txt)", issue.catalog_issue_dir());
     match section(readme, "## 内容目录") {
-        None => out.push("README.md 缺少“## 内容目录”一节".to_string()),
+        None => out.push(format!("{catalog} 缺少“## 内容目录”一节")),
         Some(lines) => match lines.iter().find(|l| l.starts_with(&row)) {
-            None => out.push(format!("README.md 内容目录没有 `{row}` 行")),
+            None => out.push(format!("{catalog} 内容目录没有 `{row}` 行")),
             Some(l) if !l.contains(&link) => out.push(format!(
-                "README.md 内容目录的 `{row}` 行没有链接到本期正文 {link}"
+                "{catalog} 内容目录的 `{row}` 行没有链接到本期正文 {link}"
             )),
             Some(_) => {}
         },
@@ -363,11 +364,11 @@ fn marker_problems(
 fn step_markers(issue: &Issue) -> Step {
     match read_markers(issue) {
         Ok(problems) if problems.is_empty() => Step::pass(vec![
-            "README 期次索引、daily-scan 已发过与近 3 天速览已收均已就位".to_string(),
+            "期次索引、daily-scan 已发过与近 3 天速览已收均已就位".to_string(),
         ]),
         Ok(mut problems) => {
             problems.push(format!(
-                "先运行 barking scan-rows {}（交付终审时运行，提交后即推送）；“已发过”的占位须 Claude 按最终发布版填写",
+                "先运行 barking scan-rows {}（交付终审时运行，提交后即推送）；“已发过”的占位须主执行方按最终发布版填写",
                 issue.rel()
             ));
             Step::fail(problems)
@@ -383,7 +384,7 @@ pub(crate) fn read_markers(issue: &Issue) -> Result<Vec<String>, String> {
             .map(|t| t.replace("\r\n", "\n"))
             .map_err(|e| format!("{}: {e}", path.display()))
     };
-    let (readme, scan) = (read("README.md")?, read("daily-scan.md")?);
+    let (readme, scan) = (read(issue.catalog())?, read("daily-scan.md")?);
     let spec = card::load_spec(&issue.images())?;
     let kind = spec.as_ref().map_or(Kind::Main, |s| s.kind);
     let entries: Vec<(&str, &str)> = spec
@@ -650,7 +651,7 @@ fn candidate_paths(issue: &Issue, rows: &[(String, String)]) -> BTreeSet<String>
         .filter(|(xy, p)| !xy.contains('D') && (p.starts_with(&dir) || p.starts_with(".handoff/")))
         .map(|(_, p)| p.clone())
         .collect();
-    set.insert("README.md".to_string());
+    set.insert(issue.catalog().to_string());
     set.insert("daily-scan.md".to_string());
     set
 }
@@ -906,11 +907,13 @@ fn step_secrets(issue: &Issue) -> Step {
         Ok(r) => r,
         Err(e) => return Step::fail(vec![e]),
     };
-    for p in candidates(issue, &rows)
-        .iter()
-        .filter(|p| is_secret_name(p))
-    {
-        problems.push(format!("待提交文件名像凭据或会话状态：{p}"));
+    for p in candidates(issue, &rows) {
+        if is_secret_name(&p) {
+            problems.push(format!("待提交文件名像凭据或会话状态：{p}"));
+        }
+        if let Err(e) = crate::shot::check_archived_list(&issue.root, &issue.root.join(&p)) {
+            problems.push(format!("{p}：{e}"));
+        }
     }
     // Ignored files never reach a commit, but `offsite` registers every
     // ignored file of the issue (and `--upload` ships it to OpenList), so a
@@ -999,7 +1002,7 @@ pub fn run_stage(args: &[String]) -> ExitCode {
 /// repo-relative with `/`.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Plan {
-    /// ① README.md, daily-scan.md, this issue's `.handoff` sheets.
+    /// ① Issue index, daily-scan.md, this issue's `.handoff` sheets.
     repo: Vec<String>,
     /// ② the issue's remaining files: archives, scripts, offsite.tsv.
     archive: Vec<String>,
@@ -1034,7 +1037,7 @@ fn is_handoff(path: &str, mmdd: &str) -> bool {
     !name.contains('/') && name.ends_with(".md") && name.contains(&format!("-{mmdd}-"))
 }
 
-/// The sheet index, rewritten by `barking handoff` with every new sheet.
+/// Historical sheet index, automatically updated only in the legacy layout.
 const HANDOFF_INDEX: &str = ".handoff/README.md";
 
 fn partition(issue: &Issue, rows: &[(String, String)]) -> Plan {
@@ -1043,12 +1046,13 @@ fn partition(issue: &Issue, rows: &[(String, String)]) -> Plan {
     let mut plan = Plan::default();
     // The index belongs to ① only alongside this issue's own sheet; a pending
     // index rewrite from some other change is not this issue's.
+    let catalog = issue.catalog();
     let has_sheet = rows.iter().any(|(_, p)| is_handoff(p, &issue.mmdd));
     for (_, path) in rows {
-        let bucket = if path == "README.md"
+        let bucket = if path == catalog
             || path == "daily-scan.md"
             || is_handoff(path, &issue.mmdd)
-            || (path == HANDOFF_INDEX && has_sheet)
+            || (catalog == repo::LEGACY_CATALOG && path == HANDOFF_INDEX && has_sheet)
         {
             &mut plan.repo
         } else if let Some(rest) = path.strip_prefix(&dir) {
@@ -1075,6 +1079,19 @@ fn partition(issue: &Issue, rows: &[(String, String)]) -> Plan {
         v.dedup();
     }
     plan
+}
+
+/// Count the same issue and shared paths that staging can actually claim.
+pub(crate) fn pending_counts(issue: &Issue) -> Result<(usize, usize), String> {
+    let paths = repo::git_status_for(
+        &issue.root,
+        &[&issue.rel(), issue.catalog(), "daily-scan.md", ".handoff"],
+    )?;
+    let plan = partition(issue, &paths);
+    Ok((
+        plan.product.len() + plan.archive.len() + plan.corrections.len(),
+        plan.repo.len(),
+    ))
 }
 
 /// Group letter of a file under `sources/`: `a-foo.txt`, `evidence-a.md` and
@@ -1124,7 +1141,9 @@ fn is_script(path: &str) -> bool {
 /// has no 已发过 row.
 fn message_repo(files: &[String], mmdd: &str, roundup: bool) -> String {
     let mut parts = Vec::new();
-    if files.iter().any(|f| f == "README.md") {
+    if files.iter().any(|f| f == repo::CATALOG) {
+        parts.push("往期目录");
+    } else if files.iter().any(|f| f == repo::LEGACY_CATALOG) {
         parts.push("README 期次索引");
     }
     if files.iter().any(|f| f == "daily-scan.md") {
@@ -1257,6 +1276,52 @@ fn git_add(root: &Path, paths: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Batch ① commits whole documents. Check the same section boundaries and
+/// date window as scan-rows, both before staging and during a ship rehearsal.
+pub(crate) fn check_shared(issue: &Issue, files: &[String]) -> Result<(), String> {
+    let catalog = issue.catalog();
+    for file in files
+        .iter()
+        .filter(|f| [catalog, "daily-scan.md", HANDOFF_INDEX].contains(&f.as_str()))
+    {
+        let path = issue.root.join(file);
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return Err(format!("{file} 必须是已有的普通文件"));
+        }
+        let meta = repo::git(&issue.root, &["diff", "--summary", "HEAD", "--", file])?;
+        if !meta.is_empty() {
+            return Err(format!("{file} 的文件属性有改动，先单独处理"));
+        }
+        let before = repo::git_text(&issue.root, &["show", &format!("HEAD:{file}")])
+            .map_err(|_| format!("先单独提交共享文件 {file} 的创建或迁移"))?;
+        let after = fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
+        if file == HANDOFF_INDEX {
+            let owns = |line: &&str| {
+                line.starts_with("- [")
+                    && line
+                        .strip_suffix(')')
+                        .and_then(|s| s.rsplit_once("]("))
+                        .is_some_and(|(_, name)| {
+                            is_handoff(&format!(".handoff/{name}"), &issue.mmdd)
+                        })
+            };
+            let before = before.replace("\r\n", "\n");
+            let after = after.replace("\r\n", "\n");
+            if before
+                .split('\n')
+                .filter(|l| !owns(l))
+                .ne(after.split('\n').filter(|l| !owns(l)))
+            {
+                return Err(format!("{file} 含非本期派工条目的改动"));
+            }
+        } else {
+            crate::scan::check_table_edits(&before, &after, issue.date()?, file == catalog)
+                .map_err(|e| format!("{file}：{e}，先单独处理"))?;
+        }
+    }
+    Ok(())
+}
+
 fn stage(issue: &Issue, opts: &StageOpts) -> Result<(), String> {
     // Staging follows the rules: drifted or unreadable ones stop it here,
     // before the card spec below is allowed to fail softly.
@@ -1332,6 +1397,7 @@ fn stage(issue: &Issue, opts: &StageOpts) -> Result<(), String> {
         ));
     }
     if n == 1 {
+        check_shared(issue, batch.files)?;
         let path = issue.root.join("daily-scan.md");
         let scan = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if scan.contains(PLACEHOLDER) {
@@ -1354,7 +1420,7 @@ fn stage(issue: &Issue, opts: &StageOpts) -> Result<(), String> {
     }
     println!("已暂存第{}批 {} 个文件。", circled(n), after.len());
     println!("建议提交信息：{}", batch.message);
-    println!("提交由 Claude 按实际内容改写后执行；本命令不 commit、不 push。");
+    println!("提交由主执行方按实际内容改写后执行；本命令不 commit、不 push。");
     Ok(())
 }
 
@@ -1725,6 +1791,30 @@ mod tests {
             ("??", "docs/2610/1008/sources/z.txt"),
             ("??", "docs/2610/1005/sources/c-repo-tree.json"),
         ])
+    }
+
+    #[test]
+    fn docs_catalog_links_and_stages_only_the_migrated_index() {
+        let mut i = issue("2610", "1009");
+        i.root = std::env::temp_dir().join(format!("barking-docs-index-{}", std::process::id()));
+        i.dir = i.root.join(i.rel());
+        fs::create_dir_all(&i.dir).unwrap();
+        fs::write(i.root.join(repo::CATALOG), "## 内容目录\n").unwrap();
+        fs::write(i.publish_txt(), "乙\n正文\n").unwrap();
+        let spec = toml::from_str("kind = \"main\"").unwrap();
+        let index = crate::scan::wanted_rows(&i, &spec).unwrap().readme;
+        assert!(index.contains("](2610/1009/doc_1009_publish.txt)") && !index.contains("](docs/"));
+        let catalog = format!("## 内容目录\n{index}\n");
+        assert!(marker_problems(&catalog, SCAN, &i, Kind::Main, &[]).is_empty());
+        assert!(!marker_problems(README, SCAN, &i, Kind::Main, &[]).is_empty());
+        let mut changes = mixed_rows();
+        changes.push((" M".into(), repo::CATALOG.into()));
+        let plan = partition(&i, &changes);
+        assert!(plan.repo.iter().any(|p| p == repo::CATALOG));
+        assert!(plan.others.iter().any(|p| p == "README.md"));
+        assert!(plan.others.iter().any(|p| p == HANDOFF_INDEX));
+        assert!(candidate_paths(&i, &changes).contains(repo::CATALOG));
+        fs::remove_dir_all(i.root).unwrap();
     }
 
     #[test]
