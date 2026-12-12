@@ -55,13 +55,15 @@
 
 其余留存截图（只作存档依据，不进 `publish/`）：`09-cover-letter-caveats.png`（封面信里的「合计高估」句）、`21-mso-405-sonnet55.png`（项目页的 Sonnet 5.5 说明）、`23-pubpeer-fig5-seed42.png` 与 `24-pubpeer-correlation.png`（起点 PubPeer 评论的复现方法与相关系数）、`29b-gsxt-home-entry.png`（工商查询入口，未取得登记页）、`32b-caijing-registry-details.png`（财经稿引公示系统的登记项）、`34b-paper-headline-china.png`（澎湃稿标题）、`35b-fortune-2027-sentence.png`（财富稿推迟句）、`36-cna-headline.png`（中央社稿标题）。
 
-## 待删除（阶段 ④ 统一清理，未删除前先留着）
+## 清理结论（阶段 ④，2026-12-13 交付后核查）
 
-- A 组重复与作废：`02-report-power-177gw.png`、`03-report-key-caveats.png`、`06-batchzero-table1.png`、`10-puc-items-list.png`、`10-puc-items-row.png`、`10-puc-items-row2.png`、`10-puc-items-row3.png`、`12-cls-claim.png`
-- B 组原始未裁件：`b-raw-*.png`（12 个）
-- C 组首版废稿：`29-gsxt-home-entry.png`、`32-caijing-registry-details.png`、`34-paper-headline-china.png`、`35-fortune-2027-delay.png`（重出为 `29b`、`32b`、`34b`、`35b`）
-- 主执行方中间件：`ercot-no-customer-raw.png`（换底图前的旧底图）、`tf-blog-focus.png`（已复制为 `-raw`）
-- `sources/` 下 A/B 组的空壳与重复清单：`a-a-*` 前缀重复存档、`b-manifest*.tsv`、`d-d2-paper.*`、`d-d5-tf-org.*`、`d-d1-reuters.*`；`a-puc-101-p1.pdf`（83 MB，不入库）
+原列的中间产物已全部随取证存档登记进 `sources/offsite.tsv` 并上传 OpenList，**本地不能按字面删除**：`publish-check` 第 4 步比对清单与本地原件，已登记而本地缺失的会直接判失败（提示「确属应删除的，确认后手动从清单删去对应行」）。删一件 = 删本地文件 + 删清单对应行，否则后续任何一次 `publish-check` / `ship` 都会卡住。
+
+- `b-raw-*.png`（12 个）：核查时已不在本地，无需处理。
+- 其余图片（A 组重复与作废 8 张、C 组首版废稿 4 张、`ercot-no-customer-raw.png`、`tf-blog-focus.png`）：均为 OpenList 归档原件，**保留**。它们与在用件源自同一批截图，重复的是裁切版本，归档完整性优先于省几兆磁盘。
+- `sources/` 下 `.headers`/`.txt` 一律不入 `offsite.tsv`（按交付边界，图片 PDF HTML 音视频等原件才走 OpenList，文字随 Git 入库），因此不在清理范围：`a-a-*`、`b-manifest*.tsv`、`d-d2-paper.*`、`d-d5-tf-org.*`、`d-d1-reuters.*` 均保留。
+- `a-puc-101-p1.pdf`（83 MB）与 `d-d2-pdf.pdf`（10 MB）、`a-ercot-report.pdf`（8.1 MB）：已登记归档，保留；期次目录 134 MB 主要来自这三件。
+- 是否要从归档中剔除作废裁切件，留 Develata 定；要剔除时连同清单行一起删，再跑一次 `ship` 让远端与清单对齐。
 
 ## 卡片版式记录
 
