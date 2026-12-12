@@ -84,3 +84,4 @@
 | 2026 / 1208 | [读者用AI挑书错，Knuth读不过来](2612/1208/doc_1208_publish.txt) | [配图说明](2612/1208/images/README.md) | [来源入口](2612/1208/sources/README.md) |
 | 2026 / 1209 | [49万人谈AI，全来自Claude平台](2612/1209/doc_1209_publish.txt) | [配图说明](2612/1209/images/README.md) | [来源入口](2612/1209/sources/README.md) |
 | 2026 / 1210 | [微软称60天内可能打瘫电网，白皮书没写](2612/1210/doc_1210_publish.txt) | [配图说明](2612/1210/images/README.md) | [来源入口](2612/1210/sources/README.md) |
+| 2026 / 1211 | [286个数据中心没客户，报告说没核实](2612/1211/doc_1211_publish.txt) | [配图说明](2612/1211/images/README.md) | [来源入口](2612/1211/sources/README.md) |
