@@ -4,6 +4,8 @@
 
 下表为历史索引。后续派工单按文件名直接查找，需要刷新整表时运行 `barking handoff --index`。
 
+- [取证任务：1213 期（A 主帖一 豆包手机助手停用系统级智能体｜B 主帖二 DeepSeek V4.1-Flash-1214 联合训练｜C 速览）](2026-12-15-1213-evidence.md)
+- [取证任务：1212 期（A 主帖一 AA持续模式评分｜B 主帖二 亚马逊实证研究论文｜C 速览）](2026-12-12-1212-evidence.md)
 - [取证任务：1211 期（A 得州数据中心并网｜B 论文随机数检测｜C OpenAI上海供应链子公司｜D 速览）](2026-12-11-1211-evidence.md)
 - [取证任务：1210 期（A Anthropic风险报告更新｜B HarnessTax｜C 微软60天警告｜D 速览）](2026-12-10-1210-evidence.md)
 - [取证任务：1209 期（A Anthropic 49万份AI访谈｜B Google Quantum AI量子破比特币私钥论文｜C DeepMind AlphaFold Kinome｜D 速览）](2026-12-09-1209-evidence.md)
