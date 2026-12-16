@@ -88,3 +88,4 @@
 | 2026 / 1212 | [官方说能想一天，AA测得反低1分](2612/1212/doc_1212_publish.txt) | [配图说明](2612/1212/images/README.md) | [来源入口](2612/1212/sources/README.md) |
 | 2026 / 1213 | [5999元的AI手机，89天关了主功能](2612/1213/doc_1213_publish.txt) | [配图说明](2612/1213/images/README.md) | [来源入口](2612/1213/sources/README.md) |
 | 2026 / 1214 | [4.3万智能体，5300员工，8倍≠提效](2612/1214/doc_1214_publish.txt) | [配图说明](2612/1214/images/README.md) | [来源入口](2612/1214/sources/README.md) |
+| 2026 / 1215 | [厂商说18毫秒，AA 测98毫秒](2612/1215/doc_1215_publish.txt) | [配图说明](2612/1215/images/README.md) | [来源入口](2612/1215/sources/README.md) |
