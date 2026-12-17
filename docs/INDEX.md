@@ -89,3 +89,4 @@
 | 2026 / 1213 | [5999元的AI手机，89天关了主功能](2612/1213/doc_1213_publish.txt) | [配图说明](2612/1213/images/README.md) | [来源入口](2612/1213/sources/README.md) |
 | 2026 / 1214 | [4.3万智能体，5300员工，8倍≠提效](2612/1214/doc_1214_publish.txt) | [配图说明](2612/1214/images/README.md) | [来源入口](2612/1214/sources/README.md) |
 | 2026 / 1215 | [厂商说18毫秒，AA 测98毫秒](2612/1215/doc_1215_publish.txt) | [配图说明](2612/1215/images/README.md) | [来源入口](2612/1215/sources/README.md) |
+| 2026 / 1216 | [Cline被收购，新注册已关闭](2612/1216/doc_1216_publish.txt) | [配图说明](2612/1216/images/README.md) | [来源入口](2612/1216/sources/README.md) |
