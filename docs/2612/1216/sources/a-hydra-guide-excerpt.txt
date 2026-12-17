@@ -1,0 +1,47 @@
+# Perplexity Hydra 官方指南摘录（2026-12-18 01:26 北京下载）
+# 来源：https://raw.githubusercontent.com/perplexityai/hydra/main/docs/GUIDE.md（GitHub 仓库 docs/GUIDE.md）
+# 工具：curl -sL；行号为该文件行号；用于核对 CLI 鉴权、自建端点与检索开关的可选性
+19: ## Run a research task
+20: 
+21: [Install Hydra](../README.md#install) and set `PERPLEXITY_API_KEY` for
+22: [Orchestrator](https://docs.perplexity.ai/docs/orchestrator/quickstart),
+23: Search and Context. The native CLI needs neither Python nor Docker.
+
+136: ```sh
+137: hydra run --allow-shell --model perplexity/hydra-1-flash --no-search \
+138:   "Use JavaScript to sum the squares of the first five positive integers."
+139: ```
+140: 
+141: ### OpenRouter
+142: 
+143: Set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` (a provider-prefixed model ID).
+144: The example also requires `PERPLEXITY_API_KEY` for web research.
+145: 
+
+165: 
+166: Set `LOCAL_MODEL` and pass the server's API root, not the full completion URL.
+167: If the server requires a key, set `HYDRA_API_KEY`.
+168: 
+169: ```sh
+170: hydra chat --allow-shell --provider custom --base-url http://127.0.0.1:8000/v1 \
+171:   --model "$LOCAL_MODEL" --context-window 32768 --max-tokens 4096 --no-search
+172: ```
+173: 
+174: ## Inference and retrieval
+175: 
+176: | Provider | API root | Default key variable |
+177: | --- | --- | --- |
+178: | [Perplexity Orchestrator](https://docs.perplexity.ai/api-reference/gateway-chat-completions-post) (default) | `https://api.perplexity.ai/orchestrator/v1` | `PERPLEXITY_API_KEY` |
+179: | [OpenAI](https://platform.openai.com/docs/api-reference/chat) | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+180: | [OpenRouter](https://openrouter.ai/docs/api/api-reference/chat/create-a-chat-completion) | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
+181: | Custom | `--base-url` (HTTPS or loopback HTTP) | `HYDRA_API_KEY` (optional) |
+
+200: The native CLI enables retrieval when `PERPLEXITY_API_KEY` is set, regardless
+201: of the inference provider. Use `--no-search` to disable it or `--search` to
+202: require it. The [Docker launcher](#docker-sandbox) only enables retrieval with
+203: `--search`. Both use the Perplexity key for retrieval, never the custom
+204: inference key. In JavaScript cells, the agent can call:
+
+224: - `--peers` includes the coordinator, `peer_0`. The default is one; the maximum
+225:   is 32. All peers use the same model and have separate step budgets. A peer
+226:   can send a message, wait for replies, or work while messages queue.
