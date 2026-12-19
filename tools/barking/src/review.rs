@@ -28,7 +28,7 @@ const VISUAL_TEMPLATE: &str = "cards/visual-review.md";
 const REVERSE_TEMPLATE: &str = "reverse-review.md";
 /// Read at run time from the repository's template directory.
 const STYLE_TEMPLATE: &str = "style-review.md";
-const USAGE: &str = "用法：barking review <期次目录> (--draft | --visual | --reverse | --style) [--full] [--reviewer codex|claude|print-only] [--executor claude|gpt|gemini|deepseek] [--effort medium|high|xhigh|max] [--run [--brief]]";
+const USAGE: &str = "用法：barking review <期次目录> (--draft | --visual | --reverse | --style) [--full] [--all-images] [--reviewer codex|claude|print-only] [--executor claude|gpt|gemini|deepseek] [--effort medium|high|xhigh|max] [--run [--brief]]";
 
 /// Default GPT model for `--reviewer codex` (override via `BARKING_CODEX_MODEL`);
 /// the reviewer must be a different model family from the main executor
@@ -199,6 +199,9 @@ struct Opts {
     /// For the reverse review: list every tracked text file instead of the focused
     /// set (see [`focus_files`]).
     full: bool,
+    /// For the visual review: attach every uploaded image, the text cards too
+    /// (what issues before `card::BARK_FIRST_FROM` always do).
+    all_images: bool,
 }
 
 /// How much of the issue the reverse reviewer is told to read.
@@ -231,7 +234,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
 fn parse_args(args: &[String]) -> Result<Opts, String> {
     let (mut visual, mut reverse, mut run, mut full) = (false, false, false, false);
-    let (mut style, mut draft, mut brief) = (false, false, false);
+    let (mut style, mut draft, mut brief, mut all_images) = (false, false, false, false);
     let mut executor: Option<Family> = None;
     let mut reviewer = Reviewer::Codex;
     let mut effort: Option<String> = None;
@@ -258,6 +261,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
                 }
             }
             "--full" => full = true,
+            "--all-images" => all_images = true,
             "--reviewer" => {
                 let v = it.next().ok_or("--reviewer 缺少取值")?;
                 if let Some(v) = given(v) {
@@ -295,6 +299,9 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     };
     if full && !(reverse || draft) {
         return Err("--full 只用于 --reverse 或 --draft 中的反向核验".into());
+    }
+    if all_images && !visual {
+        return Err("--all-images 只用于 --visual".into());
     }
     if brief && !run {
         return Err("--brief 只用于 --run".into());
@@ -334,6 +341,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         brief: run && (brief || draft),
         executor,
         full,
+        all_images,
     })
 }
 
@@ -387,7 +395,7 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     let issue = Issue::resolve(&opts.dir)?;
     let execute = |mode, review| execute_review(opts, &config, &issue, mode, review, &gate);
     let plan = |mode| match mode {
-        Mode::Visual => plan_visual(&config, &issue),
+        Mode::Visual => plan_visual(&config, &issue, opts.all_images),
         Mode::Reverse => plan_reverse(&config, &issue, opts.full),
         Mode::Style => plan_style(&config, &issue),
     };
@@ -724,14 +732,25 @@ fn timeout_secs(effort: &str) -> u32 {
 
 // ---- prompts ----------------------------------------------------------
 
-fn plan_visual(config: &Config, issue: &Issue) -> Result<Review, String> {
+fn plan_visual(config: &Config, issue: &Issue, all_images: bool) -> Result<Review, String> {
     let images = issue.images();
-    let spec = card::load_spec(&images)?.ok_or_else(|| {
+    let mut spec = card::load_spec(&images)?.ok_or_else(|| {
         format!(
             "{} 不存在，没有可复核的卡片",
             images.join(card::SPEC_FILE).display()
         )
     })?;
+    if all_images {
+        spec.layout.slim_review = false;
+    }
+    let left_out = if spec.layout.slim_review {
+        let n = (spec.items().iter())
+            .filter(|(_, j)| is_text_card(j))
+            .count();
+        format!("；{n} 张文字卡未附，只核 images/cards.toml 里的文字（--all-images 全部附上）")
+    } else {
+        String::new()
+    };
     let (attachments, warnings) = attachments(&spec, |rel| issue.dir.join(rel).is_file());
     if attachments.is_empty() {
         return Err(format!(
@@ -747,7 +766,7 @@ fn plan_visual(config: &Config, issue: &Issue) -> Result<Review, String> {
     let prompt = visual_prompt(config, &issue.rel(), &attachments, &editorial)?;
     Ok(Review {
         prompt,
-        scope: format!("附图：{} 张", attachments.len()),
+        scope: format!("附图：{} 张{left_out}", attachments.len()),
         images: attachments.into_iter().map(|a| a.file).collect(),
         cwd: issue.dir.clone(),
         search: false,
@@ -1165,7 +1184,10 @@ fn attachments(spec: &Spec, exists: impl Fn(&str) -> bool) -> (Vec<Attachment>, 
 
 /// The 1029-on version of [`attachments`]: `images/publish/` in upload order.
 /// A 速览专帖 renders its covers (so they are required); a main post's covers
-/// are generated images that exist only once picked.
+/// are generated images that exist only once picked. With `slim_review` the
+/// text cards are left out, present or not: `barking card` draws them from
+/// cards.toml and refuses an overflow, `barking lint` compares that text with
+/// the publish text, and the reviewer reads cards.toml itself.
 fn publish_attachments(
     spec: &Spec,
     exists: impl Fn(&str) -> bool,
@@ -1177,10 +1199,14 @@ fn publish_attachments(
         AnnotPost::Main => ("速览聚合图", "批注图"),
     };
     for (name, job) in spec.items() {
+        if spec.layout.slim_review && is_text_card(&job) {
+            continue;
+        }
         let file = format!("images/{name}");
         let (label, required) = match job {
             Job::Picked if name.ends_with(card::COVER_WIDE_OUT) => ("宽封面", false),
-            Job::Picked => ("封面", false),
+            // 1218 on the cover is much of what this review looks at.
+            Job::Picked => ("封面", spec.layout.slim_review),
             Job::Cover((w, _)) if w > 1500 => ("模板封面（宽）", true),
             Job::Cover(_) => ("模板封面", true),
             Job::Tldr => ("省流卡", true),
@@ -1213,6 +1239,11 @@ fn publish_attachments(
         }
     }
     (out, warns)
+}
+
+/// A card drawn from cards.toml alone, with no picture in it.
+fn is_text_card(job: &Job) -> bool {
+    matches!(job, Job::Tldr | Job::Roundup | Job::Event(_) | Job::Bark(_))
 }
 
 /// Tracked and not-yet-committed text files of the issue, relative to its
@@ -2004,6 +2035,77 @@ gloss = "g"
         let (att, warns) = attachments(&s, present(&[]));
         assert!(att.is_empty());
         assert_eq!(warns.len(), 6);
+    }
+
+    #[test]
+    fn slim_review_attaches_only_covers_and_screenshots() {
+        // 1218 on: no 省流卡; 吠点卡, 事件卡, screenshots, then 速览聚合图.
+        let mut s = publish_spec();
+        s.tldr.clear();
+        s.single_cover = true;
+        s.layout = std::mem::take(&mut s.layout).dated(Some(card::BARK_FIRST_FROM));
+        let uploaded = [
+            "images/publish/00-cover.png",
+            "images/publish/01-bark-1.png",
+            "images/publish/02-event-1.png",
+            "images/publish/03-x.png",
+            "images/x-raw.png",
+            "images/publish/04-y.png",
+            "images/y-raw.png",
+            "images/publish/05-roundup.png",
+        ];
+        let (att, warns) = attachments(&s, present(&uploaded));
+        assert!(warns.is_empty(), "{warns:?}");
+        assert_eq!(
+            files(&att),
+            [
+                "images/publish/00-cover.png",
+                "images/publish/03-x.png",
+                "images/x-raw.png",
+                "images/publish/04-y.png",
+                "images/y-raw.png",
+            ]
+        );
+        // A missing screenshot is still reported; a missing text card is
+        // `barking lint`'s to report, since it was not going to be attached.
+        let (_, warns) = attachments(&s, present(&uploaded[..1]));
+        assert_eq!(warns.len(), 2, "{warns:?}");
+        assert!(warns[0].contains("03-x.png") && warns[1].contains("04-y.png"));
+        // So is a missing cover.
+        let (_, warns) = attachments(&s, present(&uploaded[1..]));
+        assert_eq!(warns.len(), 1, "{warns:?}");
+        assert!(warns[0].contains("00-cover.png"));
+
+        // `--all-images`: the whole upload set again.
+        s.layout.slim_review = false;
+        let (att, warns) = attachments(&s, present(&uploaded));
+        assert!(warns.is_empty());
+        assert_eq!(files(&att), uploaded);
+
+        // A 速览专帖 keeps its template cover only.
+        let mut solo = spec("kind = \"roundup\"\n[[roundup]]\ntag = \"A\"\ntext = \"a\"\n");
+        solo.publish = true;
+        solo.single_cover = true;
+        solo.layout = std::mem::take(&mut solo.layout).dated(Some(card::BARK_FIRST_FROM));
+        let both = [
+            "images/publish/00-cover.png",
+            "images/publish/01-roundup.png",
+        ];
+        let (att, warns) = attachments(&solo, present(&both));
+        assert!(warns.is_empty());
+        assert_eq!(files(&att), both[..1]);
+    }
+
+    #[test]
+    fn all_images_belongs_to_the_visual_review() {
+        let parse = |a: &[&str]| parse_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(
+            parse(&["d", "--visual", "--all-images"])
+                .unwrap()
+                .all_images
+        );
+        assert!(!parse(&["d", "--visual"]).unwrap().all_images);
+        assert!(parse(&["d", "--draft", "--all-images"]).is_err());
     }
 
     #[test]

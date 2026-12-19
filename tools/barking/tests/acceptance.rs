@@ -90,6 +90,48 @@ fn draft_review_overlaps_isolated_reviewers_and_preserves_both_results() {
 }
 
 #[test]
+fn visual_review_attaches_pictures_only_unless_asked() {
+    exercise("visual-review", |c| {
+        fs::create_dir_all(c.repo.join("templates/cards")).unwrap();
+        fs::write(
+            c.repo.join("templates/cards/visual-review.md"),
+            include_bytes!("../../../templates/cards/visual-review.md"),
+        )
+        .unwrap();
+        fs::write(
+            c.repo.join("EDITORIAL.md"),
+            "## 省流卡与批注截图\n甲\n\n## 速览\n乙\n",
+        )
+        .unwrap();
+        let spec = "date = \"d\"\n\
+            [[roundup]]\ntag = \"A\"\nmain = true\ntext = \"t\"\n\
+            [[bark]]\ntag = \"A\"\npoints = [\"b\"]\n\
+            [[event]]\ntag = \"A\"\nparas = [\"e\"]\n\
+            [[annot]]\nout = \"x\"\npost = 1\ntitle = \"t\"\nsource = \"s\"\n\
+            [[annot.note]]\nquote = \"q\"\ngloss = \"g\"\n";
+        fs::write(c.file("images/cards.toml"), spec).unwrap();
+        fs::create_dir(c.file("images/publish")).unwrap();
+        let pictures = ["publish/00-cover.png", "publish/03-x.png", "x-raw.png"];
+        let cards = [
+            "publish/01-bark-1.png",
+            "publish/02-event-1.png",
+            "publish/04-roundup.png",
+        ];
+        for f in pictures.iter().chain(&cards) {
+            fs::write(c.file(&format!("images/{f}")), "x").unwrap();
+        }
+        let visual = ["review", ISSUE, "--visual", "--reviewer", "print-only"];
+        let out = c.cli(&visual, 0);
+        assert!(out.contains("附图：3 张；3 张文字卡未附"), "{out}");
+        assert!(pictures.iter().all(|f| out.contains(f)), "{out}");
+        assert!(cards.iter().all(|f| !out.contains(f)), "{out}");
+        let all = c.cli(&[&visual[..], &["--all-images"]].concat(), 0);
+        assert!(all.contains("附图：6 张"), "{all}");
+        assert!(cards.iter().all(|f| all.contains(f)), "{all}");
+    });
+}
+
+#[test]
 #[ignore = "需要真实 Chrome/Chromium；完整验收加 --include-ignored"]
 fn cards_use_the_checked_document_and_recover_per_output() {
     exercise("cards", |c| {
@@ -100,7 +142,7 @@ fn cards_use_the_checked_document_and_recover_per_output() {
         }
         fs::write(
             c.repo.join("barking.toml"),
-            "[cards]\ncover = \"none\"\npost_cards = []\nroundup_min = 1\n",
+            "[cards]\ncover = \"none\"\ntldr = true\npost_cards = []\nroundup_min = 1\n",
         )
         .unwrap();
         let spec = r#"date = "1月2日"

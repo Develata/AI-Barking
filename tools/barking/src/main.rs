@@ -34,7 +34,7 @@ const USAGE: &str = "\
   barking doctor                            本机环境自检：Chrome、poppler、Tesseract、oxipng、opencli、codex、claude、timeout、ffmpeg 与 .env 必填键（不显示值）
   barking lint [期次目录...]                定稿前机械检查；不给目录则检查 docs/<YYMM>/<MMDD> 下全部期次（如 docs/2609/0925）
   barking offsite <期次目录>... [--upload [--jobs N]] | --check-remote  把不入库的原件（含 images/publish/ 下的上传图）记入 sources/offsite.tsv；--upload 同时上传 OpenList（默认 4 路并发，--jobs 1 串行）
-  barking card <期次目录> [文件名...|--all|--check] 按 images/cards.toml 渲染省流卡、速览聚合图、事件卡、吠点卡与批注截图（见 templates/cards/）；输入未变的跳过，--all 全部重渲，--check 只检查并列出输出清单（不渲染、不改文件）。1029 期起输出在 images/publish/，按上传顺序编号，序号变了会删旧编号的残留
+  barking card <期次目录> [文件名...|--all|--check] 按 images/cards.toml 渲染省流卡、速览聚合图、事件卡、吠点卡与批注截图（见 templates/cards/）；输入未变的跳过，--all 全部重渲，--check 只检查并列出输出清单（不渲染、不改文件）。1029 期起输出在 images/publish/，按上传顺序编号，序号变了会删旧编号的残留；1218 期起不出省流卡，每个主帖吠点卡在前，速览聚合图排最后
   barking cover-draw <期次目录> [--redraw|--seed N]  按 templates/cover-styles.toml 抽两组封面画风轴（A、B），排除前几期用过的取值；种子由期号定，重跑结果不变，--redraw 为允许的那一次重抽
   barking cover-badge <候选.png> <输出.png> [--corner br|bl|tr|tl]  复刻往期角标封面时叠圆形头像（短边 1/6，边距 1/30）
   barking cover-compare <期次目录> <候选.png>... [--out 文件]  前 3 期封面与候选拼成一张联系表，一次看完是否撞系列
@@ -51,7 +51,7 @@ const USAGE: &str = "\
   barking digest <期次目录> <组前缀> [\"词;别名\"]... [--width 60] [--brief]  写 sources/<组前缀>-digest.md；--brief 只回显路径与统计
   barking html2txt <in> <out> [--force]     把保存的网页转成纯文本：去 script/style，保留链接目标
   barking heat <期次目录> <组前缀> [选项]   取 HN / Reddit 热度存入 sources/<组前缀>-heat.json（--hn --reddit --item --since）
-  barking review <期次目录> --draft|--visual|--reverse|--style [--full] [--reviewer codex|claude|print-only] [--executor 家族] [--effort 档位] [--run [--brief]]  起草后用 --draft 并发读者稿检查与反向核验，成图后用 --visual。--full 展开反查范围。--run 要求异家族；--draft 默认精简回显，单项可加 --brief，详见报告和运行日志。print-only 可导出提示词
+  barking review <期次目录> --draft|--visual|--reverse|--style [--full] [--all-images] [--reviewer codex|claude|print-only] [--executor 家族] [--effort 档位] [--run [--brief]]  起草后用 --draft 并发读者稿检查与反向核验，成图后用 --visual。--full 展开反查范围。--visual 自 1218 期起只附封面与批注图（含底图），--all-images 附全部成图。--run 要求异家族；--draft 默认精简回显，单项可加 --brief，详见报告和运行日志。print-only 可导出提示词
 
 退出码：0 无错误；1 有错误；2 用法错误";
 

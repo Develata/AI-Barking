@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::card::{self, Kind, issue_key};
-use crate::config::{CardRules, Cover, LintRules, PostCard};
+use crate::config::{AnnotPost, CardRules, Cover, LintRules, PostCard};
 use crate::cover;
 
 pub(crate) const TITLE_MAX: usize = 20;
@@ -189,6 +189,7 @@ pub fn lint_issue(dir: &Path) -> Vec<Finding> {
     // unrecognised paths get the current rules.
     let resolved = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     let key = issue_key(&resolved);
+    let layout = layout.dated(key);
     let new_format = key.is_none_or(|k| k >= NEW_FORMAT_FROM);
     let roundup_era = key.is_none_or(|k| k >= ROUNDUP_FROM);
 
@@ -214,6 +215,11 @@ pub fn lint_issue(dir: &Path) -> Vec<Finding> {
         bark_cap: key.is_none_or(|k| k >= BARK_CAP_FROM),
         publish: card::publish_era(key),
         wechat: card::wide_cover_era(key),
+        // A prefix of the repository's own, or a layout without main posts,
+        // keeps the rule as written.
+        tldr_line: !card::bark_first_era(key)
+            || layout.annot_post == AnnotPost::Roundup
+            || rules.tldr_prefix != TLDR_PREFIX,
     };
 
     let fc_path = dir.join("sources").join("fact-check.md");
@@ -359,7 +365,7 @@ fn lint_publish(
         lint_style(sink, title, &text);
     }
 
-    lint_structure(sink, &lines, new_format, kind, rules);
+    lint_structure(sink, &lines, new_format, era.tldr_line, kind, rules);
     if era.bark_cap && rules.bark_points {
         lint_bark_points(sink, &lines, rules.bark_max);
     }
@@ -409,11 +415,14 @@ fn lint_publish(
 
 /// Required order: 标题 → 固定开场 → 省流 → … → Slogan（最后一行）.
 /// Old-format issues may end with one extra 来源 line after the Slogan. A
-/// 速览专帖 has no main post, so no 省流 paragraph is required.
+/// 速览专帖 has no main post, so no 省流 paragraph is required; nor is it from
+/// 1218 on (`tldr_line` false): there the opening is followed by a sentence of
+/// its own, and a 省流 paragraph that is kept comes before the first main post.
 fn lint_structure(
     sink: &mut Sink,
     lines: &[&str],
     new_format: bool,
+    tldr_line: bool,
     kind: Kind,
     rules: &LintRules,
 ) {
@@ -448,10 +457,24 @@ fn lint_structure(
         .flatten();
     match tldr {
         _ if tldr_prefix.is_empty() => {}
-        None if kind == Kind::Roundup => {}
+        None if kind == Kind::Roundup || !tldr_line => {}
         None => sink.error(None, format!("缺少「{tldr_prefix}」段")),
         Some(k) if k < head => sink.error(at(nonempty[k].0), "省流应在固定开场之后"),
         _ => {}
+    }
+    if !tldr_line && kind == Kind::Main {
+        let first_post = nonempty.iter().position(|(_, l)| is_section_heading(l));
+        if first_post == Some(head) {
+            sink.error(
+                at(nonempty[head].0),
+                "固定开场与第一个主帖之间缺开头一句（EDITORIAL.md 正文结构）",
+            );
+        }
+        if let (Some(t), Some(p)) = (tldr, first_post)
+            && t > p
+        {
+            sink.error(at(nonempty[t].0), "省流应在第一个主帖之前");
+        }
     }
     if slogan_line.is_empty() {
         return;
@@ -711,6 +734,9 @@ struct Era {
     /// Through 1204 (`card::WIDE_COVER_UNTIL`): 公众号 was a platform, so a
     /// 2.35:1 cover was required and 正式配图 said which cards 公众号 skips.
     wechat: bool,
+    /// Through 1217 (`card::BARK_FIRST_FROM`): the publish text needs a 省流
+    /// paragraph; later it needs an opening sentence instead. The cards of that change are in `CardRules::dated`.
+    tldr_line: bool,
 }
 
 /// The mechanical parts of EDITORIAL.md 标题 and 文风. All warnings: each
@@ -1132,6 +1158,24 @@ fn lint_publish_dir(
         }
     }
 
+    // 1218 on: every image of the set comes from cards.toml (or is the cover),
+    // so a listed extra, such as a 省流卡 made by an older build, is an error.
+    if layout.roundup_last
+        && let Some(spec) = spec
+    {
+        let made: Vec<String> = (spec.items().iter())
+            .map(|(n, _)| card::leaf_name(n).to_string())
+            .collect();
+        for name in listed.iter().filter(|n| !made.iter().any(|m| m == *n)) {
+            sink.error(
+                None,
+                format!(
+                    "“正式配图”里的 publish/{name} 不是本期 cards.toml 该出的图：删掉文件和这一行"
+                ),
+            );
+        }
+    }
+
     // The folder is the upload set: nothing in it that the table omits, no
     // earlier numbering of this tool's own cards.
     let leftovers =
@@ -1231,6 +1275,11 @@ fn lint_cards(
     }
     for msg in card_text_errors(&spec.quoted_texts(), body_lines) {
         sink.error(None, msg);
+    }
+    if layout.roundup_last {
+        for msg in swapped_heading_errors(spec, body_lines) {
+            sink.error(None, msg);
+        }
     }
     for msg in event_card_errors(&spec.event, body_lines) {
         sink.error(None, msg);
@@ -1343,6 +1392,41 @@ fn event_sections(body_lines: &[String]) -> Vec<Vec<&str>> {
         }
     }
     sections
+}
+
+/// The K-th main 速览 entry heads the K-th post's cards. One whose text is found
+/// in other posts' sections but not in its own heads the wrong card; one found
+/// in no section (an excerpt of the issue title) is left to the reviewer.
+fn swapped_heading_errors(spec: &card::Spec, body_lines: &[String]) -> Vec<String> {
+    let mut sections: Vec<Vec<&str>> = Vec::new();
+    for l in body_lines {
+        if l.starts_with("AI吠点：") {
+            break;
+        }
+        if is_section_heading(l) {
+            sections.push(Vec::new());
+        }
+        if let Some(s) = sections.last_mut() {
+            s.push(l);
+        }
+    }
+    let mut errs = Vec::new();
+    for (k, r) in spec.main_entries().enumerate() {
+        let text = compact(&r.text);
+        let holds = |s: &Vec<&str>| s.iter().any(|l| l.contains(&text));
+        if !sections.get(k).is_some_and(holds)
+            && let Some(other) = sections.iter().position(holds)
+        {
+            errs.push(format!(
+                "速览第 {} 个主帖条目「{}」出自正文第 {} 个主帖：它是第 {} 个主帖卡片的小标题，会错配",
+                k + 1,
+                r.text,
+                other + 1,
+                k + 1
+            ));
+        }
+    }
+    errs
 }
 
 /// An 事件卡 carries its main post's whole fact section, verbatim and in
@@ -1609,6 +1693,7 @@ mod tests {
             },
             &lines,
             new_format,
+            true,
             kind,
             &LintRules::default(),
         );
@@ -1653,6 +1738,127 @@ mod tests {
         let bare = format!("AI 速览｜10月4日\n\n{OPENING}\n\n{SLOGAN}\n");
         assert!(structure_errs(&bare, true));
         assert!(!structure_errs_as(&bare, true, Kind::Roundup));
+    }
+
+    /// A whole issue under `docs/2612/<mmdd>`, linted from disk. `publish`
+    /// files are listed in 正式配图 in the given order. Returns the errors.
+    fn lint_disk(case: &str, mmdd: &str, body: &str, cards: &str, publish: &[&str]) -> Vec<String> {
+        let root = std::env::temp_dir()
+            .join("barking-lint-test")
+            .join(format!("{}-disk-{case}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("docs/2612").join(mmdd);
+        let images = dir.join("images");
+        fs::create_dir_all(images.join("publish")).unwrap();
+        fs::create_dir_all(dir.join("sources")).unwrap();
+        fs::write(dir.join(format!("doc_{mmdd}_publish.txt")), body).unwrap();
+        fs::write(images.join("cards.toml"), cards).unwrap();
+        let rows: String = (publish.iter())
+            .map(|f| format!("| publish/{f} | x |\n"))
+            .collect();
+        fs::write(images.join("README.md"), format!("## 正式配图\n\n{rows}")).unwrap();
+        for f in publish {
+            fs::write(images.join("publish").join(f), b"x").unwrap();
+        }
+        let facts: String = (0..6)
+            .map(|i| format!("| 事实{i} | L1 | ✅ | u | |\n"))
+            .collect();
+        let head = "| 文中事实 | 级 | 结果 | 一手来源 | 备注 |\n|---|---|---|---|---|\n";
+        fs::write(
+            dir.join("sources/fact-check.md"),
+            format!("视觉复核\n\n## 速览\n\n{head}{facts}"),
+        )
+        .unwrap();
+        let found = lint_issue(&dir);
+        let _ = fs::remove_dir_all(&root);
+        (found.into_iter())
+            .filter(|f| f.level == Level::Error)
+            // The scratch tree is no repository, hence no cover deck.
+            .filter(|f| !f.path.ends_with("README.md") || f.msg.contains("publish/"))
+            .map(|f| f.msg)
+            .collect()
+    }
+
+    #[test]
+    fn bark_first_issues_need_no_tldr_and_put_the_roundup_last() {
+        let rest = format!("一、甲标题\n\n甲做了事。\n\n吠点：\n①乙。\n\n{SLOGAN}\n");
+        let body = format!("标题\n\n{OPENING}\n\n一句判断。\n\n{rest}");
+        let others: String = (0..6)
+            .map(|i| format!("[[roundup]]\ntag = \"x{i}\"\ntext = \"事实{i}\"\n"))
+            .collect();
+        let cards = format!(
+            "date = \"d\"\n[[roundup]]\ntag = \"A\"\nmain = true\ntext = \"甲标题\"\n{others}\
+             [[event]]\ntag = \"A\"\nparas = [\"甲做了事。\"]\n\
+             [[bark]]\ntag = \"A\"\npoints = [\"乙。\"]\n"
+        );
+        let order = [
+            "00-cover.png",
+            "01-bark-1.png",
+            "02-event-1.png",
+            "03-roundup.png",
+        ];
+        let errs = lint_disk("new", "1218", &body, &cards, &order);
+        assert!(errs.is_empty(), "{errs:?}");
+
+        // The old order under the new date: the expected files are not there.
+        let old_order = [
+            "00-cover.png",
+            "01-roundup.png",
+            "02-event-1.png",
+            "03-bark-1.png",
+        ];
+        let errs = lint_disk("order", "1218", &body, &cards, &old_order).join("\n");
+        assert!(errs.contains("publish/01-bark-1.png 尚未渲染"), "{errs}");
+        // The same files and text one issue earlier still need the 省流 line
+        // and the 省流卡.
+        let errs = lint_disk("old", "1217", &body, &cards, &order).join("\n");
+        assert!(errs.contains("缺少「省流：」段"), "{errs}");
+        assert!(errs.contains("[[tldr]]"), "{errs}");
+        // Everything expected is there, plus a listed 省流卡.
+        let extra = [&order[..], &["04-tldr.png"]].concat();
+        let errs = lint_disk("extra", "1218", &body, &cards, &extra);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].contains("publish/04-tldr.png 不是本期"), "{errs:?}");
+        // The opening sentence is required; a kept 省流 line can be it, but not
+        // after the first main post.
+        let bare = format!("标题\n\n{OPENING}\n\n{rest}");
+        let errs = lint_disk("bare", "1218", &bare, &cards, &order);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(errs[0].contains("缺开头一句"), "{errs:?}");
+        let kept = format!("标题\n\n{OPENING}\n\n省流：甲。\n\n{rest}");
+        assert!(lint_disk("kept", "1218", &kept, &cards, &order).is_empty());
+        let low = body.replace(SLOGAN, &format!("省流：甲。\n\n{SLOGAN}"));
+        let errs = lint_disk("low", "1218", &low, &cards, &order).join("\n");
+        assert!(errs.contains("省流应在第一个主帖之前"), "{errs}");
+        // A 省流 line that is kept still has its place.
+        let late = format!("{body}省流：甲。\n");
+        let errs = lint_disk("late", "1218", &late, &cards, &order).join("\n");
+        assert!(errs.contains("Slogan 应在省流之后"), "{errs}");
+    }
+
+    #[test]
+    fn headings_taken_from_another_post_are_errors() {
+        let lines = [
+            "一、甲标题",
+            "甲事。",
+            "吠点：",
+            "①一。",
+            "二、乙标题",
+            "乙事。",
+        ];
+        let body: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+        let check = |a: &str, b: &str| {
+            let spec: card::Spec = toml::from_str(&format!(
+                "[[roundup]]\ntag = \"A\"\nmain = true\ntext = \"{a}\"\n\
+                 [[roundup]]\ntag = \"B\"\nmain = true\ntext = \"{b}\"\n"
+            ))
+            .unwrap();
+            swapped_heading_errors(&spec, &body).len()
+        };
+        assert_eq!(check("甲 标题", "乙标题"), 0);
+        assert_eq!(check("乙标题", "甲标题"), 2);
+        // From the issue's title: in no section, so not this check's business.
+        assert_eq!(check("总标题", "乙标题"), 0);
     }
 
     fn roundup_spec(others: &[&str]) -> card::Spec {
@@ -1912,6 +2118,7 @@ mod tests {
         bark_cap: true,
         publish: true,
         wechat: true,
+        tldr_line: true,
     };
 
     /// An `images/` directory with these files in `publish/` (and `top` in
@@ -2262,6 +2469,7 @@ mod tests {
             bark_cap: true,
             publish: true,
             wechat: false,
+            tldr_line: true,
         };
         lint_publish(
             &mut Sink {

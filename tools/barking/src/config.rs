@@ -199,7 +199,8 @@ impl Default for ReviewRules {
 #[serde(default, deny_unknown_fields)]
 pub struct CardRules {
     pub cover: Cover,
-    /// 省流卡.
+    /// 省流卡. Unless `barking.toml` writes the key, the issue's date decides
+    /// (off from [`crate::card::BARK_FIRST_FROM`]); see [`CardRules::dated`].
     pub tldr: bool,
     /// 速览聚合图.
     pub roundup: bool,
@@ -207,7 +208,8 @@ pub struct CardRules {
     /// date (AI-Barking: 5, then 7).
     pub roundup_min: Option<usize>,
     pub roundup_max: usize,
-    /// The cards of each main post, in upload order.
+    /// The cards of each main post, in upload order. Unless `barking.toml`
+    /// writes the key, the issue's date decides, like `tldr`.
     pub post_cards: Vec<PostCard>,
     /// What `[[annot]] post` counts.
     pub annot_post: AnnotPost,
@@ -223,6 +225,25 @@ pub struct CardRules {
     /// Markup of one 速览 row, relative to the template directory; empty for
     /// the built-in AI-Barking row.
     pub roundup_item: String,
+    /// The 速览聚合图 closes a main post's upload set instead of opening it.
+    /// Not a key: [`CardRules::dated`] sets it from the issue's date.
+    #[serde(skip)]
+    pub roundup_last: bool,
+    /// `barking review --visual` attaches only the images a text check cannot
+    /// cover (covers, annotated screenshots and their bases). Not a key, like
+    /// `roundup_last`.
+    #[serde(skip)]
+    pub slim_review: bool,
+    /// Which dated keys `barking.toml` wrote itself: those hold for every
+    /// issue. [`Config::load`] fills it in.
+    #[serde(skip)]
+    pub(crate) written: WrittenKeys,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct WrittenKeys {
+    tldr: bool,
+    post_cards: bool,
 }
 
 impl Default for CardRules {
@@ -239,11 +260,36 @@ impl Default for CardRules {
             gloss_only: false,
             theme: String::new(),
             roundup_item: String::new(),
+            roundup_last: false,
+            slim_review: false,
+            written: WrittenKeys::default(),
         }
     }
 }
 
 impl CardRules {
+    /// These rules as they apply to one issue (by `card::issue_key`). The
+    /// defaults describe the layout before [`crate::card::BARK_FIRST_FROM`];
+    /// from there on a main post's images open with its 吠点卡: no 省流卡, 吠点卡
+    /// before 事件卡, 速览聚合图 last. Both `barking card` and `barking lint` go
+    /// through here, so they cannot disagree. One page per news item
+    /// (`annot_post = "roundup"`) has no main post to lead with and keeps its
+    /// order.
+    pub fn dated(mut self, key: Option<u32>) -> CardRules {
+        if !crate::card::bark_first_era(key) || self.annot_post == AnnotPost::Roundup {
+            return self;
+        }
+        if !self.written.tldr {
+            self.tldr = false;
+        }
+        if !self.written.post_cards {
+            self.post_cards = vec![PostCard::Bark, PostCard::Event];
+        }
+        self.roundup_last = true;
+        self.slim_review = true;
+        self
+    }
+
     /// Combinations that have no meaning, which a silent default would hide.
     fn check(&self) -> Result<(), &'static str> {
         let dup =
@@ -409,8 +455,16 @@ impl Config {
                 root.display()
             ));
         }
-        let file: FileConfig = match fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?,
+        let mut written = WrittenKeys::default();
+        let mut file: FileConfig = match fs::read_to_string(&path) {
+            Ok(text) => {
+                let fail = |e: toml::de::Error| format!("{}: {e}", path.display());
+                let table: toml::Table = toml::from_str(&text).map_err(fail)?;
+                let has = |k: &str| table.get("cards").and_then(|c| c.get(k)).is_some();
+                written.tldr = has("tldr");
+                written.post_cards = has("post_cards");
+                toml::from_str(&text).map_err(fail)?
+            }
             Err(e)
                 if e.kind() == std::io::ErrorKind::NotFound && path.symlink_metadata().is_err() =>
             {
@@ -418,6 +472,7 @@ impl Config {
             }
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
+        file.cards.written = written;
         let name = nonempty(file.app.name).unwrap_or_else(|| DEFAULT_NAME.into());
         let prefix = nonempty(file.app.env_prefix).unwrap_or_else(|| DEFAULT_PREFIX.into());
         if !prefix
@@ -510,7 +565,8 @@ impl Config {
         &self.lint
     }
 
-    /// `[cards]` layout (default: AI-Barking's).
+    /// `[cards]` layout (default: AI-Barking's), before the issue's date is
+    /// applied ([`CardRules::dated`]).
     pub fn cards(&self) -> &CardRules {
         &self.cards
     }
@@ -942,6 +998,40 @@ mod tests {
         assert_eq!(c.cards().annot_post, AnnotPost::Main);
         let _ = fs::remove_dir_all(&none);
         let _ = fs::remove_dir_all(&some);
+    }
+
+    #[test]
+    fn dated_layout_leaves_written_keys_and_news_pages_alone() {
+        let first = crate::card::BARK_FIRST_FROM;
+        let none = repo("dated-none", None, None);
+        let c = Config::load(&none).unwrap();
+        // The last old issue gets the defaults unchanged.
+        assert_eq!(c.cards().clone().dated(Some(2612_1217)), *c.cards());
+        for key in [Some(first), None] {
+            let new = c.cards().clone().dated(key);
+            assert!(!new.tldr && new.roundup && new.roundup_last && new.slim_review);
+            assert_eq!(new.post_cards, [PostCard::Bark, PostCard::Event]);
+        }
+        // Keys barking.toml writes hold for every issue, even at the default.
+        let some = repo(
+            "dated-some",
+            Some("[cards]\ntldr = true\npost_cards = [\"event\", \"bark\"]\n"),
+            None,
+        );
+        let new = (Config::load(&some).unwrap().cards().clone()).dated(Some(first));
+        assert!(new.tldr && new.roundup_last);
+        assert_eq!(new.post_cards, [PostCard::Event, PostCard::Bark]);
+        // One page per news item has no main post to lead with.
+        let radar = repo(
+            "dated-radar",
+            Some("[cards]\ntldr = false\npost_cards = []\nannot_post = \"roundup\"\n"),
+            None,
+        );
+        let c = Config::load(&radar).unwrap();
+        assert_eq!(c.cards().clone().dated(Some(first)), *c.cards());
+        for d in [none, some, radar] {
+            let _ = fs::remove_dir_all(&d);
+        }
     }
 
     #[test]

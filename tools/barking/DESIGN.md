@@ -55,7 +55,7 @@ OPENLIST_ROOT = "/ai4edu-radar"
 | `total_max` | 1000 | 全文字数上限；0 为不限 |
 | `opening` | AI-Barking 固定开场 | 标题后第一行；空字符串为不要求 |
 | `slogan` | AI-Barking Slogan | 最后一行；空字符串为不要求 |
-| `tldr_prefix` | `省流：` | 主帖必有以此开头的一段；空字符串为不要求 |
+| `tldr_prefix` | `省流：` | 1217 及更早的主帖必有以此开头的一段，1218 期起可有可无，改为要求固定开场后有开头一句，写了省流则须在第一个主帖之前；改用别的前缀或 `annot_post = "roundup"` 的仓库始终按必填；空字符串为不要求 |
 | `banned` | 5 句套话 | 出现即错误 |
 | `placeholders` | `TODO` 等 6 个 | 编辑占位符，出现即错误 |
 | `style` | true | 标题与文风警告（品牌大小写、通稿词、告诫式套话） |
@@ -72,15 +72,17 @@ OPENLIST_ROOT = "/ai4edu-radar"
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `cover` | `"picked"` | `picked`：主帖封面生图后放进来，速览专帖由模板渲染；`none`：没有封面，`publish/` 里的 `00-cover*` 按未知文件处理 |
-| `tldr` | true | 省流卡 |
+| `tldr` | 按期号（1217 及以前 true，1218 起 false） | 省流卡；写了这个键就对所有期次生效 |
 | `roundup` | true | 速览聚合图 |
 | `roundup_min` / `roundup_max` | 按期号（5，1116 起 7）/ 10 | 速览条数；写了 `roundup_min`（大于 0）后空速览也报错 |
-| `post_cards` | `["event", "bark"]` | 每个主帖的卡片及其上传顺序；`[]` 为都不做 |
+| `post_cards` | 按期号（1217 及以前 `["event", "bark"]`，1218 起 `["bark", "event"]`） | 每个主帖的卡片及其上传顺序；`[]` 为都不做；写了这个键就对所有期次生效 |
 | `annot_post` | `"main"` | `[[annot]] post` 数的是主帖（`main`）还是速览条目（`roundup`，一条新闻一页，页内须有 `title`、`source`，`date` 不可为空） |
 | `entry_pages` | 不限 | 每条速览要几张截图页 `[最少, 最多]`，只用于 `annot_post = "roundup"` |
 | `gloss_only` | false | 允许 note 只有 `gloss`（不写 `quote`、`rects`，不画高亮与编号）；打开后 `gloss` 不可为空 |
 | `theme` | 无 | 模板目录下的 CSS 文件，填进各卡片模板的 `{{THEME}}` |
 | `roundup_item` | 内置行 | 模板目录下一条速览行的 HTML，占位符 `{{TONE}}`（1–4 循环）、`{{NN}}`、`{{TAG}}`、`{{TEXT}}` |
+
+  1218 期起（`card::BARK_FIRST_FROM`，由 `CardRules::dated` 统一套用，`card` 与 `lint` 共用）主帖期的速览聚合图排在上传顺序最后，`lint` 另查主帖 tag 不重复、速览短标题没有取自别的主帖小节、“正式配图”没有 cards.toml 之外的图，`review --visual` 默认不附文字卡。`annot_post = "roundup"` 的仓库没有主帖，不受影响；速览专帖的速览图仍紧跟封面。
 
   速览模板另有 `{{COUNT}}`；`annot_post = "roundup"` 时批注图模板另有 `{{TONE}}`、`{{CATEGORY}}`（该条的 tag）、`{{INDEX}}`（`NEWS 02`，两页时 `NEWS 02 · 1/2`）。互相矛盾的组合（如 `annot_post = "roundup"` 同时有 `post_cards`）加载时报错。版式里没有的卡种，cards.toml 里写了条目也报错。输出尺寸（1080×1440）与起始序号（01）两个现有仓库一致，没有做成键。
 
@@ -282,12 +284,12 @@ barking heat <期次目录> <组前缀> [--hn "<查询>"]... [--reddit "<查询>
 ## 7. `review`（模块 `review.rs` + 模板 `templates/reverse-review.md`）
 
 ```
-barking review <期次目录> (--visual | --reverse [--full]) [--effort medium|high|xhigh|max] [--run]
+barking review <期次目录> (--visual [--all-images] | --reverse [--full]) [--effort medium|high|xhigh|max] [--run]
 ```
 拼出跨模型复核的 WSL Codex 命令（规则：`templates/cards/README.md` 第 5 步、`EDITORIAL.md`“核验流程”第 5 步、`~/.claude/agents/codex-reviewer.md`——后者在主工作树外：`C:\Users\QQ\.claude\agents\codex-reviewer.md`，只读）。
 
 - 提示词文件写到 `std::env::temp_dir()/barking-review/<MMDD>/<visual|reverse>-prompt.md`，报告路径 `…/<visual|reverse>-report.md`（运行前若已存在则改名加序号）。
-- `--visual`：附图清单 = 1028 及以前：`Spec::outputs()` 中实际存在的文件 + 每张批注图的 `<stem>-raw.png` + 存在的 `00-cover.png`、`00-cover-wide.png`；1029 期起：`Spec::items()`（`images/publish/` 的完整上传顺序，封面在最前；1205 期起只有 3:4 封面，`card::WIDE_COVER_UNTIL`）中实际存在的文件，每张批注图后跟 `images/<out>-raw.png`；用 `templates/cards/visual-review.md`（`---` 之后的正文）填占位符：`{期次目录}` → `docs/<YYMM>/<MMDD>`；`{附图清单…}` → `images/00-tldr.png（省流卡）；images/00-roundup.png（速览聚合图）；images/00-cover.png（封面）；images/41-x.png（批注图）；images/41-x-raw.png（该批注图的原始底图）…`；末尾附上 `EDITORIAL.md` 的“## 省流卡与批注截图”与“## 速览”两节原文。命令形如（`-C` 为期次目录，`--image=` 每图一个，相对期次目录）：
+- `--visual`：附图清单 = 1028 及以前：`Spec::outputs()` 中实际存在的文件 + 每张批注图的 `<stem>-raw.png` + 存在的 `00-cover.png`、`00-cover-wide.png`；1029 期起：`Spec::items()`（`images/publish/` 的完整上传顺序，封面在最前；1205 期起只有 3:4 封面，`card::WIDE_COVER_UNTIL`）中实际存在的文件，每张批注图后跟 `images/<out>-raw.png`；1218 期起不附省流卡、速览图、事件卡、吠点卡（`card` 已查溢出，`lint` 已逐字比对），`--all-images` 恢复全附；用 `templates/cards/visual-review.md`（`---` 之后的正文）填占位符：`{期次目录}` → `docs/<YYMM>/<MMDD>`；`{附图清单…}` → `images/00-tldr.png（省流卡）；images/00-roundup.png（速览聚合图）；images/00-cover.png（封面）；images/41-x.png（批注图）；images/41-x-raw.png（该批注图的原始底图）…`；末尾附上 `EDITORIAL.md` 的“## 省流卡与批注截图”与“## 速览”两节原文。命令形如（`-C` 为期次目录，`--image=` 每图一个，相对期次目录）：
   `MSYS_NO_PATHCONV=1 wsl -d Debian -e bash -lc 'cd "$1" && exec timeout "$5" "$0" exec -m gpt-6-astra -c "model_reasoning_effort=\"$4\"" -s read-only --skip-git-repo-check --ephemeral -C "$1" -o "$2" --image=… - < "$3"' /home/deve/.bun/bin/codex "<期次 WSL 路径>" "<报告 WSL 路径>" "<提示词 WSL 路径>" "<effort>" "<秒数>"`
 - `--reverse`：新建模板 `templates/reverse-review.md`：先写 codex-reviewer.md 里的 charter 段（“You are an independent adversarial reviewer…”原文照抄），再写本仓库的审查范围（按 EDITORIAL.md 第 5 条：正文 `doc_<MMDD>_publish.txt`、`images/cards.toml` 的省流卡/速览/译注文字、`sources/fact-check.md`、`sources/evidence*.md`、`images/README.md`、`sources/README.md` 与 `sources/` 存档；核对每个数字与判断能否在事实清单与存档中找到、限定词有无丢失、有无夸大、卡片文字是否逐字出自正文、平台名风控；输出格式 `BLOCKER | SHOULD_FIX | NICE_TO_HAVE | NEEDS_VERIFICATION`）；占位符 `{期次目录}`、`{MMDD}`、`{文件清单}`（期次目录下入库文本文件的相对路径清单）。命令同上但 `-C` 为仓库根、加 `--search`、不带 `--image`。
 - `--reverse` 的审查范围（2026-10-19 起）：默认只在文件清单里列正文、`images/cards.toml`、`images/README.md`、`sources/README.md`、`sources/fact-check.md`，以及 fact-check.md 里按文件名（整词）点名的 `sources/` 文件，模板占位符 `{范围说明}` 写明其余存档只按需 grep、来不及的写进“未覆盖”；`--full` 恢复列出全部入库文本文件。原因：1018 期第二轮通读约 190 个存档，超过 medium 档 1200 秒限时，没出报告。

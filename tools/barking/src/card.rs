@@ -107,6 +107,12 @@ pub const COVER_WIDE_OUT: &str = "00-cover-wide.png";
 /// closed on 2026-12-06. Later issues have the 3:4 cover only; earlier ones
 /// keep the wide one they were published with (EDITORIAL.md 纠错: no rewrites).
 pub const WIDE_COVER_UNTIL: u32 = 2612_1204;
+/// Issues dated on or after this open a main post's images with its 吠点卡:
+/// no 省流卡, each post's 吠点卡 before its 事件卡, the 速览聚合图 last, and
+/// `barking review --visual` without the text cards (Develata, 2026-12-19:
+/// the second image should already be the 吠点). Earlier issues keep the order they were published with (EDITORIAL.md 纠错: no rewrites). Applied
+/// in one place, [`CardRules::dated`].
+pub const BARK_FIRST_FROM: u32 = 2612_1218;
 /// Mascot on the template covers, relative to the repo root.
 const AVATAR: &str = "common_images/profile_picture.png";
 /// 速览 entries per issue, main-post entries included (EDITORIAL.md 速览).
@@ -172,7 +178,8 @@ pub struct Spec {
     /// the wide cover.
     #[serde(skip)]
     pub single_cover: bool,
-    /// `[cards]` of the issue's repository ([`load_spec`] sets it).
+    /// `[cards]` of the issue's repository as of the issue's date
+    /// ([`load_spec`] sets it).
     #[serde(skip)]
     pub layout: CardRules,
     /// That repository's configuration, for its templates; `None` (a Spec
@@ -447,6 +454,16 @@ impl Spec {
         if self.main_entries().count() != lead {
             errs.push("main = true 的主帖条目须连续排在 [[roundup]] 最前".into());
         }
+        // Cards find their heading by tag, so a shared one would put the first
+        // post's heading on the second post's cards.
+        if self.layout.roundup_last {
+            let tags: Vec<&str> = self.main_entries().map(|r| r.tag.as_str()).collect();
+            if let Some((_, t)) = (tags.iter().enumerate()).find(|(i, t)| tags[..*i].contains(t)) {
+                errs.push(format!(
+                    "两个主帖用了同一个 tag「{t}」：卡片按 tag 取小标题，会错配，改成不同的 tag"
+                ));
+            }
+        }
         if self.kind == Kind::Main && self.layout.tldr {
             let main_tags: Vec<&str> = self.main_entries().map(|r| r.tag.as_str()).collect();
             let tldr_tags: Vec<&str> = self.tldr.iter().map(|t| t.tag.as_str()).collect();
@@ -496,7 +513,7 @@ impl Spec {
         .into_iter()
         .filter(|&(made, n, _)| !made && n > 0)
         .map(|(_, _, what)| {
-            format!("本仓库的版式（barking.toml [cards]）不做 {what} 对应的卡片，删掉这些条目")
+            format!("本期的版式（barking.toml [cards] 与期号，省流卡 1218 期起停用）不做 {what} 对应的卡片，删掉这些条目")
         })
         .chain(main)
         .collect()
@@ -704,7 +721,9 @@ impl Spec {
     /// Every image this issue uploads, with what makes it, in upload order and
     /// relative to `images/`. Old layout: the rendered files only, as flat
     /// `00-…` names. From [`PUBLISH_FROM`]: the whole of `images/publish/`,
-    /// the two covers first, then numbered 01, 02, … without gaps.
+    /// the covers first, then numbered 01, 02, … without gaps. The 速览聚合图
+    /// follows the covers (and the 省流卡), or from [`BARK_FIRST_FROM`] closes
+    /// the set.
     pub fn items(&self) -> Vec<(String, Job<'_>)> {
         if self.publish {
             self.publish_items()
@@ -765,7 +784,10 @@ impl Spec {
         if self.layout.tldr && !self.tldr.is_empty() {
             items.push((name("tldr"), Job::Tldr));
         }
-        if self.layout.roundup && !self.roundup.is_empty() {
+        // A 速览专帖 is its 速览聚合图, so there it always follows the cover.
+        let has_roundup = self.layout.roundup && !self.roundup.is_empty();
+        let roundup_last = self.layout.roundup_last && self.kind == Kind::Main;
+        if has_roundup && !roundup_last {
             items.push((name("roundup"), Job::Roundup));
         }
         // Per main post (or per 速览 entry, `annot_post = "roundup"`): the
@@ -798,6 +820,9 @@ impl Spec {
         }
         for (a, _) in self.annot.iter().zip(&placed).filter(|(_, done)| !**done) {
             items.push((name(&a.out), Job::Annot(a)));
+        }
+        if has_roundup && roundup_last {
+            items.push((name("roundup"), Job::Roundup));
         }
         items
     }
@@ -1118,6 +1143,12 @@ pub(crate) fn wide_cover_era(key: Option<u32>) -> bool {
     key.is_some_and(|k| k <= WIDE_COVER_UNTIL)
 }
 
+/// Whether an issue (by [`issue_key`]) opens with its 吠点卡
+/// ([`BARK_FIRST_FROM`]). Unrecognised paths get the current rules.
+pub(crate) fn bark_first_era(key: Option<u32>) -> bool {
+    key.is_none_or(|k| k >= BARK_FIRST_FROM)
+}
+
 /// Minimum 速览 entries for an issue (by [`issue_key`]). Unrecognised paths
 /// get the current rule.
 pub(crate) fn roundup_min_for(key: Option<u32>) -> usize {
@@ -1153,6 +1184,7 @@ pub fn load_spec(images: &Path) -> Result<Option<Spec>, String> {
         spec.layout = config.cards().clone();
         spec.config = Some(config);
     }
+    spec.layout = std::mem::take(&mut spec.layout).dated(key);
     Ok(Some(spec))
 }
 
@@ -3079,11 +3111,11 @@ mod tests {
     fn example_spec_parses_and_lists_quoted_texts() {
         let mut spec: Spec =
             toml::from_str(include_str!("../../../templates/cards/example.toml")).unwrap();
-        // The sample is written for the layout of 1029 on.
+        // The sample is written for the layout of 1218 on.
         spec.publish = true;
-        assert_eq!(spec.tldr.len(), 2);
-        // Two 省流 facts and the two main-post 速览 titles.
-        assert_eq!(spec.quoted_texts().len(), 4);
+        spec.layout = std::mem::take(&mut spec.layout).dated(Some(BARK_FIRST_FROM));
+        // The two main-post 速览 titles.
+        assert_eq!(spec.quoted_texts().len(), 2);
         assert!(spec.retired_barks().is_empty());
         assert!(
             spec.structure_errors().is_empty(),
@@ -3094,14 +3126,13 @@ mod tests {
         assert_eq!(
             spec.outputs(),
             [
-                "publish/01-tldr.png",
-                "publish/02-roundup.png",
-                "publish/03-event-1.png",
-                "publish/04-bark-1.png",
-                "publish/05-openai-dns-pause.png",
-                "publish/06-event-2.png",
-                "publish/07-bark-2.png",
-                "publish/08-claude-nine-loop.png",
+                "publish/01-bark-1.png",
+                "publish/02-event-1.png",
+                "publish/03-openai-dns-pause.png",
+                "publish/04-bark-2.png",
+                "publish/05-event-2.png",
+                "publish/06-claude-nine-loop.png",
+                "publish/07-roundup.png",
             ]
         );
     }
@@ -4145,6 +4176,82 @@ note = []
         assert_eq!(after[5], "publish/06-bark-2.png");
         assert_eq!(after[6], "publish/07-late.png");
         assert_eq!(after[10], "publish/11-first.png");
+    }
+
+    /// `posts_spec` as [`load_spec`] would date it, 1218 on: no [[tldr]].
+    fn bark_first_spec(annot: &str) -> Spec {
+        let mut spec = posts_spec(annot, true);
+        spec.tldr.clear();
+        spec.single_cover = true;
+        spec.layout = std::mem::take(&mut spec.layout).dated(Some(BARK_FIRST_FROM));
+        spec
+    }
+
+    #[test]
+    fn bark_first_issues_open_with_the_bark_and_close_with_the_roundup() {
+        let annots = [annot_toml("late", Some(2)), annot_toml("first", Some(1))].concat();
+        let spec = bark_first_spec(&annots);
+        // Tags come from the main 速览 entries: nothing asks for [[tldr]].
+        assert!(
+            spec.structure_errors().is_empty(),
+            "{:?}",
+            spec.structure_errors()
+        );
+        let items: Vec<String> = spec.items().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(
+            items,
+            [
+                "publish/00-cover.png",
+                "publish/01-bark-1.png",
+                "publish/02-event-1.png",
+                "publish/03-first.png",
+                "publish/04-bark-2.png",
+                "publish/05-event-2.png",
+                "publish/06-late.png",
+                "publish/07-bark-3.png",
+                "publish/08-event-3.png",
+                "publish/09-roundup.png",
+            ]
+        );
+        // Cards out of the main 速览 order are still caught.
+        let mut swapped = bark_first_spec(&annots);
+        swapped.bark.swap(0, 1);
+        assert!(
+            swapped
+                .structure_errors()
+                .join("\n")
+                .contains("速览主帖条目")
+        );
+        // Two posts about one company need two tags.
+        let mut twins = bark_first_spec(&annots);
+        for list in [&mut twins.roundup[1].tag, &mut twins.bark[1].tag] {
+            *list = "A".into();
+        }
+        twins.event[1].tag = "A".into();
+        assert!(
+            twins
+                .structure_errors()
+                .join("\n")
+                .contains("同一个 tag「A」")
+        );
+        // A leftover [[tldr]] is named, not silently dropped.
+        let mut old = posts_spec(&annots, true);
+        old.layout = std::mem::take(&mut old.layout).dated(Some(BARK_FIRST_FROM));
+        assert!(old.structure_errors().join("\n").contains("[[tldr]]"));
+        assert!(names(&old).iter().all(|n| !n.contains("tldr")));
+
+        // A 速览专帖: the 速览聚合图 right after the cover, as before.
+        let mut solo = roundup("kind = \"roundup\"\n", &[("x", "t", false); 7]);
+        solo.publish = true;
+        solo.single_cover = true;
+        solo.layout = std::mem::take(&mut solo.layout).dated(Some(BARK_FIRST_FROM));
+        assert!(solo.structure_errors().is_empty());
+        assert_eq!(
+            names(&solo),
+            ["publish/00-cover.png", "publish/01-roundup.png"]
+        );
+        assert!(!bark_first_era(Some(2612_1217)) && bark_first_era(Some(2612_1218)));
+        assert!(bark_first_era(None));
     }
 
     #[test]

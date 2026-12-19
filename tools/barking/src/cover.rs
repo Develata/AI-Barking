@@ -421,7 +421,11 @@ fn draw_report(dir: &Path, pick: Pick) -> Result<String, String> {
             s += &format!("  {}={v}  —— {}\n", axis.key, deck.hint(&axis.key, v));
         }
     }
-    s += "\n两组各写一段提示词、各出一张候选；选中哪组，就把那组的一行整行照抄进 images/README.md 封面节：\n";
+    s += if crate::card::bark_first_era(Some(issue.key())) {
+        "\n选更配当期新闻的一组，写一段提示词、出一张；文字或画面不过关再修改提示词或换另一组。把成图那组的一行整行照抄进 images/README.md 封面节：\n"
+    } else {
+        "\n两组各写一段提示词、各出一张候选；选中哪组，就把那组的一行整行照抄进 images/README.md 封面节：\n"
+    };
     s += &format!(
         "A  {}\nB  {}\n",
         ledger_line(&deck, &a),
