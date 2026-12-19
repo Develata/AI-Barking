@@ -47,6 +47,7 @@ const EVENT_FROM: u32 = 2610_1028;
 /// decided 2026-11-18; trial from 1117).
 const BARK_CAP_FROM: u32 = 2611_1117;
 pub(crate) const BARK_MAX: usize = 3;
+pub(crate) const HASHTAG_COUNT: usize = 5;
 /// Words that usually mark a note on our own checking (“截至17日未见回应”)
 /// rather than a 吠点 a reader can use. Only a warning: a specific gap may
 /// still need one of them.
@@ -220,6 +221,11 @@ pub fn lint_issue(dir: &Path) -> Vec<Finding> {
         tldr_line: !card::bark_first_era(key)
             || layout.annot_post == AnnotPost::Roundup
             || rules.tldr_prefix != TLDR_PREFIX,
+        // 1218 on (AI-Barking's default structure): Slogan is followed by one
+        // line of 5 space-separated `#` hashtags.
+        hashtags: card::bark_first_era(key)
+            && layout.annot_post != AnnotPost::Roundup
+            && rules.slogan == SLOGAN,
     };
 
     let fc_path = dir.join("sources").join("fact-check.md");
@@ -365,7 +371,15 @@ fn lint_publish(
         lint_style(sink, title, &text);
     }
 
-    lint_structure(sink, &lines, new_format, era.tldr_line, kind, rules);
+    let tag_line = lint_structure(
+        sink,
+        &lines,
+        new_format,
+        era.tldr_line,
+        era.hashtags,
+        kind,
+        rules,
+    );
     if era.bark_cap && rules.bark_points {
         lint_bark_points(sink, &lines, rules.bark_max);
     }
@@ -374,7 +388,8 @@ fn lint_publish(
         fact_check.map(|fc| fc.chars().filter(|c| !c.is_whitespace()).collect());
     for (i, line) in lines.iter().enumerate() {
         let n = Some(i + 1);
-        for issue in markup_issues(line) {
+        let is_tag_line = tag_line == Some(i);
+        for issue in markup_issues(line, is_tag_line) {
             sink.error(n, issue);
         }
         for w in rules.banned.iter().filter(|w| line.contains(w.as_str())) {
@@ -392,13 +407,17 @@ fn lint_publish(
                 sink.error(n, blocked_msg(&name));
             }
         }
-        if i > 0 {
+        if i > 0 && !is_tag_line {
             for issue in spacing_issues(line) {
                 sink.error(n, issue);
             }
-        }
-        for name in spaced_model_names(line) {
-            sink.warn(n, format!("疑似型号名用空格分隔：「{name}」，应改用连字符"));
+            for name in spaced_model_names(line) {
+                sink.warn(n, format!("疑似型号名用空格分隔：「{name}」，应改用连字符"));
+            }
+        } else if i == 0 {
+            for name in spaced_model_names(line) {
+                sink.warn(n, format!("疑似型号名用空格分隔：「{name}」，应改用连字符"));
+            }
         }
         if let Some(fc) = fc_compact.as_ref().filter(|_| rules.numbers_in_fact_check) {
             for num in key_numbers(line) {
@@ -417,15 +436,18 @@ fn lint_publish(
 /// Old-format issues may end with one extra 来源 line after the Slogan. A
 /// 速览专帖 has no main post, so no 省流 paragraph is required; nor is it from
 /// 1218 on (`tldr_line` false): there the opening is followed by a sentence of
-/// its own, and a 省流 paragraph that is kept comes before the first main post.
+/// its own, a 省流 paragraph that is kept comes before the first main post, and
+/// Slogan is followed by one line of 5 `#` hashtags (`hashtags` true).
+/// Returns the 0-based line index of the trailing hashtag line, if any.
 fn lint_structure(
     sink: &mut Sink,
     lines: &[&str],
     new_format: bool,
     tldr_line: bool,
+    hashtags: bool,
     kind: Kind,
     rules: &LintRules,
-) {
+) -> Option<usize> {
     let nonempty: Vec<(usize, &str)> = lines
         .iter()
         .enumerate()
@@ -477,35 +499,98 @@ fn lint_structure(
         }
     }
     if slogan_line.is_empty() {
-        return;
+        return None;
     }
     let slogan = nonempty.iter().rposition(|(_, l)| *l == slogan_line);
     match slogan {
-        None => sink.error(None, format!("缺少 Slogan 行「{slogan_line}」")),
+        None => {
+            sink.error(None, format!("缺少 Slogan 行「{slogan_line}」"));
+            None
+        }
         Some(k) => {
             if tldr.is_some_and(|t| t > k) {
                 sink.error(at(nonempty[k].0), "Slogan 应在省流之后");
             }
             match &nonempty[k + 1..] {
-                [] if new_format => {}
-                [] => sink.error(
-                    at(nonempty[k].0),
-                    format!("旧格式期次的 Slogan 后应有一行「{SOURCES_PREFIX}」"),
-                ),
-                [(_, l)] if !new_format && l.starts_with(SOURCES_PREFIX) => {}
-                [(i, _), ..] => sink.error(
-                    at(*i),
-                    "Slogan 应为最后一行（正文不写来源行，来源见 sources/README.md）",
-                ),
+                [] if hashtags => {
+                    sink.error(
+                        at(nonempty[k].0),
+                        format!(
+                            "Slogan 后缺少 {HASHTAG_COUNT} 个 # 标签行（空格隔开，EDITORIAL.md 正文结构）"
+                        ),
+                    );
+                    None
+                }
+                [] if new_format => None,
+                [] => {
+                    sink.error(
+                        at(nonempty[k].0),
+                        format!("旧格式期次的 Slogan 后应有一行「{SOURCES_PREFIX}」"),
+                    );
+                    None
+                }
+                [(i, l)] if hashtags => {
+                    if let Some(msg) = hashtag_line_error(l) {
+                        sink.error(at(*i), msg);
+                    }
+                    Some(*i)
+                }
+                [(_, l)] if !new_format && l.starts_with(SOURCES_PREFIX) => None,
+                [(i, _), ..] if hashtags => {
+                    sink.error(
+                        at(*i),
+                        format!("Slogan 后只能有一行 # 标签（共 {HASHTAG_COUNT} 个，空格隔开）"),
+                    );
+                    None
+                }
+                [(i, _), ..] => {
+                    sink.error(
+                        at(*i),
+                        "Slogan 应为最后一行（正文不写来源行，来源见 sources/README.md）",
+                    );
+                    None
+                }
             }
         }
     }
 }
 
-fn markup_issues(line: &str) -> Vec<&'static str> {
+fn is_hashtag_token(tok: &str) -> bool {
+    tok.strip_prefix('#')
+        .is_some_and(|rest| !rest.is_empty() && !rest.contains('#') && !rest.chars().any(char::is_whitespace))
+}
+
+fn hashtag_line_error(line: &str) -> Option<String> {
+    if line.contains("  ") || line.contains('\t') {
+        return Some("标签行各标签之间只留一个空格".into());
+    }
+    let tags: Vec<&str> = line.split(' ').collect();
+    if tags.iter().any(|t| !is_hashtag_token(t)) {
+        return Some(format!(
+            "文末标签行格式应为 {HASHTAG_COUNT} 个以 # 开头的标签、空格隔开（如「#AI #OpenAI #ChatGPT #AI安全 #科技资讯」）"
+        ));
+    }
+    if tags.len() != HASHTAG_COUNT {
+        return Some(format!(
+            "文末标签应为 {HASHTAG_COUNT} 个（实为 {} 个），以空格隔开",
+            tags.len()
+        ));
+    }
+    let lower: Vec<String> = tags.iter().map(|t| t.to_ascii_lowercase()).collect();
+    if let Some((i, _)) = lower
+        .iter()
+        .enumerate()
+        .find(|(i, t)| lower[..*i].contains(t))
+    {
+        return Some(format!("文末标签重复：「{}」", tags[i]));
+    }
+    None
+}
+
+fn markup_issues(line: &str, allow_leading_hash: bool) -> Vec<&'static str> {
     let t = line.trim_start();
     let mut v = Vec::new();
-    if t.starts_with('#') {
+    if !allow_leading_hash && t.starts_with('#') {
         v.push("Markdown 标题标记 #");
     }
     if t.starts_with("> ") {
@@ -737,6 +822,9 @@ struct Era {
     /// Through 1217 (`card::BARK_FIRST_FROM`): the publish text needs a 省流
     /// paragraph; later it needs an opening sentence instead. The cards of that change are in `CardRules::dated`.
     tldr_line: bool,
+    /// From 1218 (`card::BARK_FIRST_FROM`): Slogan is followed by one line of 5
+    /// space-separated `#` hashtags.
+    hashtags: bool,
 }
 
 /// The mechanical parts of EDITORIAL.md 标题 and 文风. All warnings: each
@@ -1694,6 +1782,7 @@ mod tests {
             &lines,
             new_format,
             true,
+            false,
             kind,
             &LintRules::default(),
         );
@@ -1781,7 +1870,8 @@ mod tests {
 
     #[test]
     fn bark_first_issues_need_no_tldr_and_put_the_roundup_last() {
-        let rest = format!("一、甲标题\n\n甲做了事。\n\n吠点：\n①乙。\n\n{SLOGAN}\n");
+        let tags = "#AI #OpenAI #AI资讯 #Claude封号 #科技";
+        let rest = format!("一、甲标题\n\n甲做了事。\n\n吠点：\n①乙。\n\n{SLOGAN}\n\n{tags}\n");
         let body = format!("标题\n\n{OPENING}\n\n一句判断。\n\n{rest}");
         let others: String = (0..6)
             .map(|i| format!("[[roundup]]\ntag = \"x{i}\"\ntext = \"事实{i}\"\n"))
@@ -1800,6 +1890,36 @@ mod tests {
         let errs = lint_disk("new", "1218", &body, &cards, &order);
         assert!(errs.is_empty(), "{errs:?}");
 
+        // Missing, wrong-count, malformed, duplicate, extra-line or blocked
+        // hashtags fail on 1218; a `# ` heading in the body still fails.
+        let no_tags = body.replace(&format!("\n\n{tags}\n"), "\n");
+        let errs = lint_disk("notags", "1218", &no_tags, &cards, &order).join("\n");
+        assert!(errs.contains("缺少 5 个 # 标签行"), "{errs}");
+
+        let four_tags = body.replace(tags, "#AI #OpenAI #AI资讯 #科技");
+        let errs = lint_disk("four", "1218", &four_tags, &cards, &order).join("\n");
+        assert!(errs.contains("应为 5 个（实为 4 个）"), "{errs}");
+
+        let bad_fmt = body.replace(tags, "#AI # #AI资讯 #Claude #科技");
+        let errs = lint_disk("badfmt", "1218", &bad_fmt, &cards, &order).join("\n");
+        assert!(errs.contains("文末标签行格式应为 5 个以 # 开头"), "{errs}");
+
+        let dbl_space = body.replace(tags, "#AI  #OpenAI #AI资讯 #Claude #科技");
+        let errs = lint_disk("dblspace", "1218", &dbl_space, &cards, &order).join("\n");
+        assert!(errs.contains("只留一个空格"), "{errs}");
+
+        let dup_tags = body.replace(tags, "#AI #ai #AI资讯 #Claude #科技");
+        let errs = lint_disk("duptags", "1218", &dup_tags, &cards, &order).join("\n");
+        assert!(errs.contains("文末标签重复：「#ai」"), "{errs}");
+
+        let blocked_tag = body.replace(tags, "#AI #Twitter #AI资讯 #Claude #科技");
+        let errs = lint_disk("blockedtag", "1218", &blocked_tag, &cards, &order).join("\n");
+        assert!(errs.contains("无法访问的平台"), "{errs}");
+
+        let md_heading = body.replace("一句判断。", "# 标题");
+        let errs = lint_disk("mdhead", "1218", &md_heading, &cards, &order).join("\n");
+        assert!(errs.contains("Markdown 标题标记 #"), "{errs}");
+
         // The old order under the new date: the expected files are not there.
         let old_order = [
             "00-cover.png",
@@ -1810,10 +1930,11 @@ mod tests {
         let errs = lint_disk("order", "1218", &body, &cards, &old_order).join("\n");
         assert!(errs.contains("publish/01-bark-1.png 尚未渲染"), "{errs}");
         // The same files and text one issue earlier still need the 省流 line
-        // and the 省流卡.
-        let errs = lint_disk("old", "1217", &body, &cards, &order).join("\n");
+        // and the 省流卡, and reject trailing hashtags after Slogan.
+        let errs = lint_disk("old", "1217", &no_tags, &cards, &order).join("\n");
         assert!(errs.contains("缺少「省流：」段"), "{errs}");
         assert!(errs.contains("[[tldr]]"), "{errs}");
+        assert!(!errs.contains("标签"), "{errs}");
         // Everything expected is there, plus a listed 省流卡.
         let extra = [&order[..], &["04-tldr.png"]].concat();
         let errs = lint_disk("extra", "1218", &body, &cards, &extra);
@@ -2119,6 +2240,7 @@ mod tests {
         publish: true,
         wechat: true,
         tldr_line: true,
+        hashtags: false,
     };
 
     /// An `images/` directory with these files in `publish/` (and `top` in
@@ -2470,6 +2592,7 @@ mod tests {
             publish: true,
             wechat: false,
             tldr_line: true,
+            hashtags: false,
         };
         lint_publish(
             &mut Sink {

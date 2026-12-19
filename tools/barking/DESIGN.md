@@ -54,7 +54,7 @@ OPENLIST_ROOT = "/ai4edu-radar"
 | `title_max` | 20 | 标题字数上限（逐字符计，空格标点都算） |
 | `total_max` | 1000 | 全文字数上限；0 为不限 |
 | `opening` | AI-Barking 固定开场 | 标题后第一行；空字符串为不要求 |
-| `slogan` | AI-Barking Slogan | 最后一行；空字符串为不要求 |
+| `slogan` | AI-Barking Slogan | 1217 及更早期次为最后一行，1218 期起其后须跟一行 5 个以单空格隔开的 `#` 标签（该行免查行首 `#` 与中英文空格，照常计入字数并查平台名）；改用别的 Slogan 或 `annot_post = "roundup"` 的仓库仍要求 Slogan 为最后一行；空字符串为不要求 |
 | `tldr_prefix` | `省流：` | 1217 及更早的主帖必有以此开头的一段，1218 期起可有可无，改为要求固定开场后有开头一句，写了省流则须在第一个主帖之前；改用别的前缀或 `annot_post = "roundup"` 的仓库始终按必填；空字符串为不要求 |
 | `banned` | 5 句套话 | 出现即错误 |
 | `placeholders` | `TODO` 等 6 个 | 编辑占位符，出现即错误 |
