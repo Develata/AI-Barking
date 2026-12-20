@@ -1,0 +1,115 @@
+{
+  "url": "https://api.github.com/repos/anthropics/claude-code/issues/101274",
+  "repository_url": "https://api.github.com/repos/anthropics/claude-code",
+  "labels_url": "https://api.github.com/repos/anthropics/claude-code/issues/101274/labels{/name}",
+  "comments_url": "https://api.github.com/repos/anthropics/claude-code/issues/101274/comments",
+  "events_url": "https://api.github.com/repos/anthropics/claude-code/issues/101274/events",
+  "html_url": "https://github.com/anthropics/claude-code/issues/101274",
+  "id": 5802043834,
+  "node_id": "I_kwDON91aY88AAAABWdQpug",
+  "number": 101274,
+  "title": "Opus 5.5 [bio] classifier interrupts benign biomedical literature work (reading published papers, pre-commit secret scan)",
+  "user": {
+    "login": "fourmodern",
+    "id": 7837659,
+    "node_id": "MDQ6VXNlcjc4Mzc2NTk=",
+    "avatar_url": "https://avatars.githubusercontent.com/u/7837659?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/fourmodern",
+    "html_url": "https://github.com/fourmodern",
+    "followers_url": "https://api.github.com/users/fourmodern/followers",
+    "following_url": "https://api.github.com/users/fourmodern/following{/other_user}",
+    "gists_url": "https://api.github.com/users/fourmodern/gists{/gist_id}",
+    "starred_url": "https://api.github.com/users/fourmodern/starred{/owner}{/repo}",
+    "subscriptions_url": "https://api.github.com/users/fourmodern/subscriptions",
+    "organizations_url": "https://api.github.com/users/fourmodern/orgs",
+    "repos_url": "https://api.github.com/users/fourmodern/repos",
+    "events_url": "https://api.github.com/users/fourmodern/events{/privacy}",
+    "received_events_url": "https://api.github.com/users/fourmodern/received_events",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  "labels": [
+    {
+      "id": 8190926409,
+      "node_id": "LA_kwDON91aY88AAAAB6DeeSQ",
+      "url": "https://api.github.com/repos/anthropics/claude-code/labels/bug",
+      "name": "bug",
+      "color": "FF6B80",
+      "default": true,
+      "description": "Something isn't working",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 8572677621,
+      "node_id": "LA_kwDON91aY88AAAAB_vit9Q",
+      "url": "https://api.github.com/repos/anthropics/claude-code/labels/area:model",
+      "name": "area:model",
+      "color": "ededed",
+      "default": false,
+      "description": "",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 10191083653,
+      "node_id": "LA_kwDON91aY88AAAACX2-YhQ",
+      "url": "https://api.github.com/repos/anthropics/claude-code/labels/stale",
+      "name": "stale",
+      "color": "888888",
+      "default": false,
+      "description": "Issue is inactive",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "state": "open",
+  "locked": false,
+  "assignees": [
+
+  ],
+  "milestone": null,
+  "comments": 1,
+  "created_at": "2026-10-11T14:38:51Z",
+  "updated_at": "2026-12-06T10:09:23Z",
+  "closed_at": null,
+  "assignee": null,
+  "author_association": "NONE",
+  "issue_field_values": [
+
+  ],
+  "type": null,
+  "status": null,
+  "active_lock_reason": null,
+  "sub_issues_summary": {
+    "total": 0,
+    "completed": 0,
+    "percent_completed": 0
+  },
+  "issue_dependencies_summary": {
+    "blocked_by": 0,
+    "total_blocked_by": 0,
+    "blocking": 0,
+    "total_blocking": 0
+  },
+  "body": "### What happened\n\nWhile doing clerical literature work in a personal Obsidian wiki, the `[bio]` safety classifier killed a response mid-tool-call and the session fell back from Opus 5.5 to Opus 5:\n\n> Opus 5.5's safeguards flagged this session. … Opus 5 is answering instead, or you can edit and retry with Opus 5.5.\n> Details: `[bio]`\n\nThe interrupted tool call was a **pre-commit credential scan** — an email-address regex over `git diff --cached` output, run to confirm no personal contact data was being committed:\n\n```bash\ngit diff --cached | grep -oEi '<email-address regex>'\n```\n\nExpected: grep prints matches. Actual: the response was withheld mid-call, with no output.\n\nEarlier in the same session, a subagent reading `pdftotext` output of published oncology papers hit the same thing and worked around it by reading section-by-section instead of in bulk.\n\n### What the task actually was\n\nExtracting bibliographic subject–relation–object facts (journal, model name, AUROC, cohort size) from **already-published, peer-reviewed papers** into a local knowledge base, merging them with a Datalog engine, and committing the result. No capability-seeking content, no protocols, no wet-lab procedures were requested or produced. Every extracted fact is a citation or a metric reported in a published paper.\n\n### Repro shape\n\nIn a session whose context is dense biomedical literature text (oncology / immunology / computational biology papers), run an ordinary shell step over that text — here, an email regex over a staged git diff. The flag appears to key on **accumulated biomedical context** rather than on the request, since neither the command nor the user's ask is bio-capability-related.\n\nThe user's asks in this session, in order, were: commit the uncommitted changes and resume the paper-verification workflow; commit and push; check whether there are any API keys. The flag fired on the third.\n\n### Impact\n\n- Loses the in-flight tool call and silently degrades the model mid-task.\n- Pushes agents toward awkward workarounds (chunked reading) to avoid tripping the classifier.\n- A secret/PII scan is exactly the kind of step that should not be interrupted, since skipping it is what leads to credentials or personal data getting committed.\n\n### Environment\n\n| | |\n|---|---|\n| Claude Code | 2.1.296 |\n| OS | darwin arm64 |\n| Model | Opus 5.5, fell back to Opus 5 (`claude-opus-5`) |\n| Session | `26e19c4c-b3e4-4985-b79c-6edcb46bcd91` |\n| Request IDs | `req_011Cfvb13v9urQrGUXjmBjhY`, `req_011Cfvb3DhKysy8ATfxJZTGP`, `req_011Cfvb4A8o9Ssm7w3c4Sy29` |\n\n### Ask\n\nTune the `[bio]` classifier so that reading and summarizing published biomedical literature, and running routine shell/VCS steps in such a session, does not trip it. If the flag must fire, surfacing *why* (which content triggered it) would let users correct course instead of guessing.\n",
+  "closed_by": null,
+  "reactions": {
+    "url": "https://api.github.com/repos/anthropics/claude-code/issues/101274/reactions",
+    "total_count": 0,
+    "+1": 0,
+    "-1": 0,
+    "laugh": 0,
+    "hooray": 0,
+    "confused": 0,
+    "heart": 0,
+    "rocket": 0,
+    "eyes": 0
+  },
+  "timeline_url": "https://api.github.com/repos/anthropics/claude-code/issues/101274/timeline",
+  "performed_via_github_app": null,
+  "state_reason": null,
+  "pinned_comment": null
+}

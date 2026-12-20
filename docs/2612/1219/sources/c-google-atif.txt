@@ -1,0 +1,2218 @@
+One open format for AI agent trajectories: why we're building ATIF v2.0 with Harbor | Google Open Source Blog
+
+ opensource.google.com
+ [https://opensource.google.com/]
+
+Menu
+ [/#Navigation]
+
+ Events
+ [https://opensource.google.com/events/]
+
+ Projects
+ [https://opensource.google.com/projects/]
+
+ Programs and services
+ [https://opensource.google/programs-and-services]
+
+ Documentation
+ [https://opensource.google/documentation/reference]
+
+ About
+ [https://opensource.google/about]
+
+ Blog
+ [/]
+
+Google Open Source Blog [/]
+
+The latest news from Google on open source releases, major projects, events, and outreach programs for early career developers.
+
+One open format for AI agent trajectories: why we're building ATIF v2.0 with Harbor
+
+Friday, December 18, 2026
+
+by Pereira Braga and Michael Bleigh, Google
+
+Alex Shaw and Kobe Chen, Harbor
+
+When an AI agent works on a task, it leaves a record behind: the prompts it got, the model's replies, the tools it called, and what those tools returned. That record is called a trajectory. Teams read trajectories to debug agents, evaluate them, and train the next model.
+
+Every agent harness writes that record its own way. A team that runs three harnesses must maintain three aligned parsers before it can answer a simple question, such as which tool calls failed last week. A survey of 30 existing converters found conflicting custom keys, including five names for cache-write tokens and six for tool errors.
+
+The Agent Trajectory Interchange Format [https://atif.harborframework.com] (ATIF) is an open source specification from the Harbor [https://harborframework.com] project that gives these records a common shape. Harbor has now published ATIF v2.0, co-authored with engineers at Google. This post explains why we chose to contribute to ATIF and how we're already using it in open source Agents CLI 2.0 [https://google.github.io/agents-cli/reference/whats-new-2.0/] and Agent Command Center [https://google.github.io/agents-cli/guide/command-center/].
+
+Choosing an existing format over a new one
+
+In 2026, several teams at Google needed a common trajectory format for streaming and analysis. We converged on a consistent set of requirements, then designed and built an internal implementation. We got good feedback and iterated. Things were going well and we started thinking about open sourcing our agent trajectory work.
+
+It soon became clear that ATIF was already the closest thing to a shared format for agent trajectories. We built Harbor support into Kaggle Benchmarks and let customers evaluate agents with Harbor on the Gemini platform [https://developers.googleblog.com/en/evaluating-sandbox-agents-with-harbor-on-gemini-platform/]. More than 30 agent harnesses in Harbor write ATIF, and other open source projects, including NVIDIA NeMo, Arize Phoenix, and Letta, work with it.
+
+A new agent trajectory format would have split tooling, caused extra maintainer work, and confusion. Instead, we shared our ideas and requirements with Harbor's maintainers and it turns out the ATIF roadmap for v2 was a very close fit. This was formalized as RFC 0004 [https://github.com/harbor-framework/harbor/pull/4134] in Harbor's repository, and v2 is now available at atif.harborframework.com [https://atif.harborframework.com].
+
+ [https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEgLCRPQSsWOABOuplxO3uPUvN-NMQlkkW14RRc9T7oVeHuxsr1V-SxpUPxC-gdI6t8k9rB-c25H36ICCLzLsoBeaomDqAsbBGzHNAnXuakoGD_wglgXVKNv5egoF5KthbaZ_BzlTw8RTCJWQSN5TjOT1S3W10F9HeSCnR0pOx6ZdJsFAlFYe-aCeldFXCk/s1600/image.png]
+
+How an agent session becomes an ATIF v2.0 trajectory.
+
+What v2.0 adds
+
+ATIF v1 stored a run as one JSON document of finished turns. Version 2.0 keeps that idea and solves four problems teams hit in production:
+
+A tool call and its output, timing, and error status now sit together in one Action. Raw harness fields stay untouched for replay and fine-tuning, while an optional canonical overlay normalizes Bash, exec_command, run_command, and run_terminal_cmd into a common shell_command.
+
+Subagents, retries, rewinds, and forks flatten into sibling trajectory rows linked by parent and ancestor IDs, so SQL queries never need recursive Common Table Expressions (CTEs). Context compaction gets its own Step.compaction record.
+
+Oversized outputs (which grew to 30 to 100+ MB in v1) keep a 16 KiB inline preview and store full bytes by SHA-256 hash inside .atif.tar.zst bundles. Namespaced extensions and appendable extension rows replace ad-hoc extra fields, alongside Protobuf definitions and a four-table analytical SQL schema.
+
+Harnesses append one JSON line per event to .atif-e.jsonl as the agent runs, so a mid-run crash never loses the session. A deterministic consolidation pass folds streamed model chunks by response_id (without double-counting tokens) into a finished .atif.jsonl file.
+
+ [https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjvcapBn9-uXpa4kN1n3ox4z3Wkt8Jb2wckTvvATPOfPN73fd6N30KKEnvbg1-_ehwVRtEcuDK_Y167Hcv1559IoitP1wsdo_V9BxyjwFSB4O4n2BOsYq1vxngRbvXhKRydR6lxOFGO2Hu-zLJvm1XAaZXgy2yB4l9bbNjfPCLB5Yet53j9MyQA_hB0HTU/s1600/image.png]
+
+Unlike a flat chat log, an ATIF v2.0 session captures nested tool actions, compaction, sibling retry and subagent trajectories, and externalized large outputs.
+
+How ATIF works with OpenTelemetry
+
+Many teams already instrument agents with OpenTelemetry [https://opentelemetry.io] (OTel), and they ask whether ATIF replaces it. It doesn't. OTel carries traces, logs, and metrics from a running system. ATIF is the portable record of a whole session that evaluation, training, and analysis tools read afterward. Read more on the ATIF and OTel guide [https://atif.harborframework.com/guides/opentelemetry]. We've brought ATIF v2.0 to the OTel generative AI special interest group, and we're working on the attributes needed to build a trajectory from OTel data.
+
+One detail matters if you wire both together: raw event logs (.atif-e.jsonl) can carry OTel trace and span IDs on individual events, but consolidation does not copy them onto merged steps. To keep trace links in long-term archives, bundle the raw events file inside .atif.tar.zst or write trace IDs into trajectory or step extensions.
+
+Migrating from v1
+
+Existing ATIF v1.0 through v1.8 files do not need a flag-day rewrite. Readers auto-detect v1 JSON versus v2 events or trajectories JSON Lines from line 1 via detect_format() and load_trajectories(). The atif Python SDK supports lossless v1 round-trips when v1 metadata is kept (upgrade_v1() and downgrade_to_v1()), and teams upgrading existing Python adapters to 2.0 can follow the migration notes in the ATIF repository [https://github.com/harbor-framework/atif].
+
+Putting ATIF to work: Agent Command Center
+
+Today we are releasing the alpha of Agents CLI 2.0 [https://google.github.io/agents-cli/reference/whats-new-2.0/] and Agent Command Center [https://google.github.io/agents-cli/guide/command-center/], with ATIF v2 as the shared trajectory layer across both.
+
+Building our Command Center forced the exact multi-source problem that led us to ATIF. A single developer might test an agent in a local playground, run local evaluation suites with agents-cli eval, and inspect deployed sessions from BigQuery or Cloud Trace. Without a shared record format, every stage needs its own parser and its own viewer.
+
+By normalizing those sources onto ATIF, Command Center renders all of them through one trajectory viewer (agents-cli ui). New capabilities of ATIF v2 directly enable this UI:
+
+Unified actions: Tool calls, outputs, timing, and errors sit in one Action record, so Command Center renders execution steps without joining separate call and result arrays.
+
+Linked subagent trajectories: Parent-linked sibling trajectories let developers step directly from a tool call into a child subagent run, while Command Center rolls up token and cost totals without double-counting.
+
+Namespaced extensions: Agent Development Kit (ADK) details stay scoped under com.google.adk instead of colliding in ad-hoc extra fields.
+
+Gradual v1 migration in practice: Command Center reads ATIF v1.x and v2.0 through the same viewer, so existing v1.x evaluation runs and Cloud Trace conversions open right alongside v2.0 trajectories.
+
+ [https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEghH92WBuLfjVmh8-qqrcb6EKyrTGRTSyLWtDD3tVN4vaMBhhc1RHjLZx0Zy2OD0RJII6G4i7LKwJ2_aSk8Lm8rS1VIh_0VC5FGDHO1AnJHEZHOyPqlWKJsD89j-QD-0pR4fnEmT3NXYUelwI5xiJuzOWynZl4DLsgo_kKsN_jtCtMa1YnCKkmTzhezvWE/s1600/image.gif]
+
+Inspecting a multi-agent ATIF v2.0 bundle in Agent Command Center: expanding a failing tool action, stepping into the linked log-analyzer child run, and viewing or downloading native ATIF v2.0 JSON.
+
+Standardizing on ATIF also keeps Command Center open to external evaluation runners. We're excited to soon release a Harbor extension for Agents CLI and Agent Command Center (already available to early testers). Soon teams running containerized Harbor benchmarks in the cloud will be able to inspect and compare those trajectories in Command Center right beside local evaluations.
+
+ATIF advocates
+
+“Developers need a trajectory format built for modern, long-running AI agents, with support for rewinds, context compaction and multimodal data. NVIDIA is working with Google and the Harbor community to align NeMo Relay with ATIF v2.0, helping developers use these richer records of agent activity across evaluation, training and analysis tools.”
+
+— Kris Murphy, Director of Product Management, NVIDIA
+
+“ATIF has become the natural format for agent trajectories - simplifying our analysis and research. It's played a key role in our recent harness adapter training via SafeAgents. We look forward to the robustness and portability benefits ATIF v2 delivers - especially capturing behaviour in adverse scenarios and increased fidelity in representing modern harness behaviour.”
+
+— Shaun Smith, Agent Integrations, Hugging Face
+
+“We have all these agents now, and when we delegate work to them, we need to know what they're doing. Especially when something goes wrong. Having to use a different log format for each one is a lot to ask of developers. I'm happy to see folks working together on ATIF so developers can build debugging and evaluation tools that work across agents.”
+
+— Angie Jones, VP of Agentic AI Foundation
+
+“Figuring out how to improve agent performance often comes down to what happens at the boundary between the harness and the system. Usually I end up reading raw inference logs to really understand what went on - ATIF v2.0 captures that same detail, significantly simplifies analyzing trajectories, and maybe most importantly is agnostic to the API layer.”
+
+— Bradley Axen, Head of AI Capabilities, Block
+
+“Every change to Headroom's context compression has to prove it doesn't cost agent accuracy. We run SWE-bench, Terminal-Bench and our own suites through Harbor on Daytona sandboxes. ATIF v2 is how we take that further: comparing compressed and baseline runs step by step, across tokens, tool calls and failures, in one open format instead of a parser per harness.”
+
+— Tejas Chopra, CEO and Co-founder, Headroom Labs
+
+Try it and tell us what's missing
+
+ATIF is licensed under Apache 2.0, and changes go through public RFCs in Harbor's repository. We are already working on v2.1. Here's how you can contribute:
+
+Read the spec and docs at https://github.com/harbor-framework/atif [https://github.com/harbor-framework/atif], and step through the ATIF v2.0 explainer [https://atif.harborframework.com/explainer].
+
+Inspect local or deployed agent trajectories with the alpha release of Agents CLI 2.0 and Agent Command Center (uvx 'google-agents-cli>=2.0.0a0' setup && agents-cli ui).
+
+Propose a change as an RFC, or join the discussion on Harbor's Discord [https://discord.gg/QVvyhRw5UQ].
+
+We'll keep contributing to ATIF through the same public RFC process. For a deeper look at our managed agent evals, read our companion blog Harbor on the Gemini platform [https://developers.googleblog.com/en/evaluating-sandbox-agents-with-harbor-on-gemini-platform/].
+
+Thanks to Harbor's maintainers and to everyone who helped ship ATIF v2.
+
+Labels:
+
+AI Agents
+ [https://opensource.googleblog.com/search/label/AI%20Agents]
+
+ ,
+
+ATIF
+ [https://opensource.googleblog.com/search/label/ATIF]
+
+ ,
+
+Evaluation
+ [https://opensource.googleblog.com/search/label/Evaluation]
+
+ ,
+
+Observability
+ [https://opensource.googleblog.com/search/label/Observability]
+
+ ,
+
+Open Source
+ [https://opensource.googleblog.com/search/label/Open%20Source]
+
+ 
+
+ [https://opensource.googleblog.com/]
+
+ 
+
+ 
+
+ [https://opensource.googleblog.com/2026/12/google-summer-of-code-2005-2026-two-decades-of-open-source-impact.html]
+
+Search This Blog
+
+Follow & Subscribe
+
+ Bluesky [https://bsky.app/profile/opensource.google]
+ X [https://x.com/GoogleOSS]
+ RSS [https://opensource.googleblog.com/feeds/posts/default]
+
+ Subscribe on the Atmosphere
+
+Follow this blog in any standard.site [https://standard.site/]-compatible AT Protocol reader by pasting the blog URL or publication URI:
+
+ Blog URL
+
+ Copy
+
+ Publication AT-URI
+
+ Copy
+
+Handle: @opensource.google
+
+Popular Posts
+
+Introducing the Elephant-Goldfish Model plugin: scaling design-driven AI software development [https://opensource.googleblog.com/2026/10/introducing-elephant-goldfish-model-plugin.html]
+
+Collaborate, code, build: GSoC 2027 is here! [https://opensource.googleblog.com/2026/12/collaborate-code-create-gsoc-2027-is-here.html]
+
+The Journey Begins: Meet the 2026 GSoC Contributors! [https://opensource.googleblog.com/2026/04/the-journey-begins-meet-the-2026-gsoc-contributors.html]
+
+This Week in Open Source for December 4, 2026 [https://opensource.googleblog.com/2026/12/this-week-in-open-source-for-december-4.html]
+
+Sandboxing Untrusted AI Agents at Scale: Google Donates Agent Substrate and gVisor to the CNCF [https://opensource.googleblog.com/2026/11/sandboxing-untrusted-ai-agents-at-scale.html]
+
+Archive
+
+ ▼ 
+
+ [javascript:void(0)]
+
+2026
+ [https://opensource.googleblog.com/2026/]
+(75)
+
+ ▼ 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2026/12/]
+(7)
+
+One open format for AI agent trajectories: why we'... [https://opensource.googleblog.com/2026/12/one-open-format-for-ai-agent-trajectories-why-were-building-atif-v2-0-with-harbor.html]
+
+Google Summer of Code (2005–2026): Two decades of ... [https://opensource.googleblog.com/2026/12/google-summer-of-code-2005-2026-two-decades-of-open-source-impact.html]
+
+Announcing CEL Skills: Empowering AI agents to aut... [https://opensource.googleblog.com/2026/12/announcing-cel-skills-empowering-ai-agents-to-author-test-debug-and-optimize-cel-expressions.html]
+
+Celebrating 15 years of GH Archive [https://opensource.googleblog.com/2026/12/celebrating-15-years-of-gh-archive.html]
+
+Building an autonomous agent pipeline for an open ... [https://opensource.googleblog.com/2026/12/building-an-autonomous-agent-pipeline-for-an-open-source-fantasy-football-app.html]
+
+Collaborate, code, build: GSoC 2027 is here! [https://opensource.googleblog.com/2026/12/collaborate-code-create-gsoc-2027-is-here.html]
+
+This Week in Open Source for December 4, 2026 [https://opensource.googleblog.com/2026/12/this-week-in-open-source-for-december-4.html]
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2026/11/]
+(12)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2026/10/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2026/09/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2026/08/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2026/07/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2026/06/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2026/05/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2026/04/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2026/03/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2026/02/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2026/01/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+2025
+ [https://opensource.googleblog.com/2025/]
+(47)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2025/12/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2025/11/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2025/10/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2025/09/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2025/08/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2025/07/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2025/06/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2025/05/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2025/04/]
+(1)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2025/03/]
+(1)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2025/02/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2025/01/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+2024
+ [https://opensource.googleblog.com/2024/]
+(39)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2024/12/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2024/11/]
+(1)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2024/10/]
+(1)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2024/09/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2024/08/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2024/07/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2024/06/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2024/05/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2024/04/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2024/03/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2024/02/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2024/01/]
+(1)
+
+ ► 
+
+ [javascript:void(0)]
+
+2023
+ [https://opensource.googleblog.com/2023/]
+(44)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2023/12/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2023/11/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2023/10/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2023/09/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2023/08/]
+(1)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2023/07/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2023/06/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2023/05/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2023/04/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2023/03/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2023/02/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2023/01/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+2022
+ [https://opensource.googleblog.com/2022/]
+(44)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2022/12/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2022/11/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2022/10/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2022/09/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2022/08/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2022/07/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2022/06/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2022/05/]
+(1)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2022/04/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2022/03/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2022/02/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2022/01/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+2021
+ [https://opensource.googleblog.com/2021/]
+(55)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2021/12/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2021/11/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2021/10/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2021/09/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2021/08/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2021/06/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2021/05/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2021/04/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2021/03/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2021/02/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2021/01/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+2020
+ [https://opensource.googleblog.com/2020/]
+(83)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2020/12/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2020/11/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2020/10/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2020/09/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2020/08/]
+(13)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2020/07/]
+(1)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2020/06/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2020/05/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2020/04/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2020/03/]
+(13)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2020/02/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2020/01/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+2019
+ [https://opensource.googleblog.com/2019/]
+(65)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2019/12/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2019/11/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2019/10/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2019/09/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2019/08/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2019/07/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2019/06/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2019/05/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2019/04/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2019/03/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2019/02/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2019/01/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+2018
+ [https://opensource.googleblog.com/2018/]
+(59)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2018/12/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2018/11/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2018/10/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2018/09/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2018/08/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2018/07/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2018/06/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2018/05/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2018/04/]
+(1)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2018/03/]
+(16)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2018/02/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2018/01/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+2017
+ [https://opensource.googleblog.com/2017/]
+(73)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2017/12/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2017/11/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2017/10/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2017/09/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2017/08/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2017/07/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2017/06/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2017/05/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2017/04/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2017/03/]
+(13)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2017/02/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2017/01/]
+(13)
+
+ ► 
+
+ [javascript:void(0)]
+
+2016
+ [https://opensource.googleblog.com/2016/]
+(85)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2016/12/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2016/11/]
+(13)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2016/10/]
+(13)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2016/09/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2016/08/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2016/07/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2016/06/]
+(2)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2016/05/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2016/04/]
+(3)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2016/03/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2016/02/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2016/01/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+2015
+ [https://opensource.googleblog.com/2015/]
+(80)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2015/12/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2015/11/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2015/10/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2015/09/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2015/08/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2015/07/]
+(1)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2015/06/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2015/05/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2015/04/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2015/03/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2015/02/]
+(11)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2015/01/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+2014
+ [https://opensource.googleblog.com/2014/]
+(104)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2014/12/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2014/11/]
+(12)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2014/10/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2014/09/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2014/08/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2014/07/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2014/06/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2014/05/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2014/04/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2014/03/]
+(11)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2014/02/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2014/01/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+2013
+ [https://opensource.googleblog.com/2013/]
+(100)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2013/12/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2013/11/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2013/10/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2013/09/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2013/08/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2013/07/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2013/06/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2013/05/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2013/04/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2013/03/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2013/02/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2013/01/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+2012
+ [https://opensource.googleblog.com/2012/]
+(93)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2012/12/]
+(4)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2012/11/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2012/10/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2012/09/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2012/08/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2012/07/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2012/06/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2012/05/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2012/04/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2012/03/]
+(15)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2012/02/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2012/01/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+2011
+ [https://opensource.googleblog.com/2011/]
+(117)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2011/12/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2011/11/]
+(14)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2011/10/]
+(13)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2011/09/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2011/08/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2011/07/]
+(13)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2011/06/]
+(11)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2011/05/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2011/04/]
+(11)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2011/03/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2011/02/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2011/01/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+2010
+ [https://opensource.googleblog.com/2010/]
+(123)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2010/12/]
+(9)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2010/11/]
+(12)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2010/10/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2010/09/]
+(14)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2010/08/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2010/07/]
+(7)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2010/06/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2010/05/]
+(11)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2010/04/]
+(14)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2010/03/]
+(13)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2010/02/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2010/01/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+2009
+ [https://opensource.googleblog.com/2009/]
+(124)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2009/12/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2009/11/]
+(5)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2009/10/]
+(11)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2009/09/]
+(11)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2009/08/]
+(8)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2009/07/]
+(13)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2009/06/]
+(6)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2009/05/]
+(11)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2009/04/]
+(16)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2009/03/]
+(17)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2009/02/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+January
+ [https://opensource.googleblog.com/2009/01/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+2008
+ [https://opensource.googleblog.com/2008/]
+(167)
+
+ ► 
+
+ [javascript:void(0)]
+
+December
+ [https://opensource.googleblog.com/2008/12/]
+(10)
+
+ ► 
+
+ [javascript:void(0)]
+
+November
+ [https://opensource.googleblog.com/2008/11/]
+(11)
+
+ ► 
+
+ [javascript:void(0)]
+
+October
+ [https://opensource.googleblog.com/2008/10/]
+(13)
+
+ ► 
+
+ [javascript:void(0)]
+
+September
+ [https://opensource.googleblog.com/2008/09/]
+(16)
+
+ ► 
+
+ [javascript:void(0)]
+
+August
+ [https://opensource.googleblog.com/2008/08/]
+(12)
+
+ ► 
+
+ [javascript:void(0)]
+
+July
+ [https://opensource.googleblog.com/2008/07/]
+(20)
+
+ ► 
+
+ [javascript:void(0)]
+
+June
+ [https://opensource.googleblog.com/2008/06/]
+(14)
+
+ ► 
+
+ [javascript:void(0)]
+
+May
+ [https://opensource.googleblog.com/2008/05/]
+(21)
+
+ ► 
+
+ [javascript:void(0)]
+
+April
+ [https://opensource.googleblog.com/2008/04/]
+(16)
+
+ ► 
+
+ [javascript:void(0)]
+
+March
+ [https://opensource.googleblog.com/2008/03/]
+(17)
+
+ ► 
+
+ [javascript:void(0)]
+
+February
+ [https://opensource.googleblog.com/2008/02/]
+(17)
+
+ Google
+ [//google.com]
+
+ Privacy
+ [https://www.google.com/policies/privacy/]
+
+ Terms
+ [https://www.google.com/policies/terms/]
+
+Bluesky
+ [https://bsky.app/profile/opensource.google]
+
+X
+ [https://x.com/GoogleOSS]
+
+RSS
+ [https://opensource.googleblog.com/feeds/posts/default]
+
+Atmosphere
+
+Subscribe in any standard.site [https://standard.site/]-compatible AT Protocol reader:
+
+Blog URL
+
+Copy
+
+Publication AT-URI
+
+Copy
+
+Handle: @opensource.google
+
+. [#]

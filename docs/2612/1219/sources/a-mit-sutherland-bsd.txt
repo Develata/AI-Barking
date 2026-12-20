@@ -1,0 +1,507 @@
+Lean exports of OpenAI’s proofs of weak BSD and related results
+
+Lean exports of OpenAI’s proofs of weak BSD and related results
+
+Andrew Sutherland (MIT), with Claude Code. Page last updated 2026-12-20 13:19 UTC. All 48 checks passed.
+
+OpenAI’s repository openai/math [https://github.com/openai/math] at commit 25d68c071b48 [https://github.com/openai/math/tree/25d68c071b4859f800ddbe07a3d51f37830104d2] contains Lean proofs of the results of its scope document 386 [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/docs/386.md], stated as five comparator challenges (Lean v4.34.1, Mathlib at its tag v4.34.1, axioms propext, Classical.choice, Quot.sound). Below are exports of the proofs: for each challenge, every declaration its theorems depend on, Mathlib and Lean’s library included, in Lean’s ndjson export format [https://github.com/leanprover/lean4export/blob/076e8e57707e813375e8f9da8bf989799ace9680/format_ndjson.md]. With them anyone can check the proofs without building the 19,775 modules of the proofs. We checked them on separate isolated machines, together with a sixth challenge that we extracted from the BSD proof, the elliptic curve Riemann hypothesis: all 48 checks passed, 8 for each challenge.
+
+Result: every check passed for all six challenges (48 of 48 checks exit 0): for each, comparator, both --compare checks and four more kernels accept the solution export against the challenge built independently on an isolated check machine, with only the axioms propext, Classical.choice and Quot.sound.
+
+ChallengeStatementTheoremVerdict (UTC, 20 December 2026)
+
+BSD.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/BSD.lean]Weak BSD over ℚ: for every elliptic curve E/ℚ, the L-series has a meromorphic continuation whose order of vanishing at s = 1 is the rank of E(ℚ)WeierstrassCurve.Affine.Rat.weakBSDall 8 checks pass
+04:24 UTC
+
+ShaFiniteness.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/ShaFiniteness.lean]The Tate–Shafarevich group of every elliptic curve over ℚ is finiteWeierstrassCurve.Affine.Rat.finite_tateShafarevichall 8 checks pass
+04:00 UTC
+
+ShaAV.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/ShaAV.lean]The Tate–Shafarevich group of every abelian variety over a number field is finiteSAV.AbVar.finite_tateShafarevichall 8 checks pass
+04:21 UTC
+
+FunctionFieldBSD.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/FunctionFieldBSD.lean]The full BSD formula, and finiteness of Sha, for abelian varieties over global function fieldsOAI.ArithmeticGeometry.FunctionField.Comparator.birch_swinnerton_dyerall 8 checks pass
+04:57 UTC
+
+TateDivisorsSurface.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/TateDivisorsSurface.lean]The Tate conjecture for divisors on smooth projective schemes of dimension at most 2 over a finite field, with ℚ_ℓ and ℤ_ℓ coefficientsOAI.ArithmeticGeometry.FunctionField.Comparator.tate_divisors_surface, OAI.ArithmeticGeometry.FunctionField.Comparator.tate_divisors_surface_integralall 8 checks pass
+04:08 UTC
+
+EllipticRH.lean [challenge/EllipticRH.lean] (ours, extracted [#ellipticrh])The elliptic curve Riemann hypothesis: for every elliptic curve over ℚ, every zero of the completed L-function has real part 1 (a challenge we extracted from the BSD proof)OAI.NumberTheory.EllipticRank.arithmetic (in the BSD export)all 8 checks pass
+06:30 UTC
+
+The size of the proofs: the modules of the repository that the solution modules import, directly or not, on top of Mathlib (and Lean’s library). These are exactly the modules the build machines compiled (their build logs list the same modules). Code lines are those that are neither blank nor comment.
+
+Solution module (challenges)ModulesLinesCode lines
+
+OAI.NumberTheory.BSD.WeakBSD (BSD, EllipticRH)14,6942,088,9681,623,746
+
+OAI.NumberTheory.ShaFiniteness.Comparator (ShaFiniteness)4,946632,242485,093
+
+OAI.NumberTheory.ShaAV.Comparator (ShaAV)5,493694,620531,495
+
+OAI.AlgebraicGeometry.FunctionFieldBSD.Comparator (FunctionFieldBSD, TateDivisorsSurface)3,585736,815558,412
+
+all six challenges together (the closures overlap)19,7752,937,7882,266,284
+
+An export is untrusted data: nothing about how it was made matters, because a kernel rechecks every declaration in it from scratch, and comparator checks that each theorem has exactly the statement of the challenge, built independently from the challenge file, and uses no other axioms. The exports were made with lean4export (its tag v4.34.0, built with Lean v4.34.1) on fresh machines whose network had been cut, after lake update, lake exe cache get and lake build <solution module> in lean/ as the repository’s instructions say; the command was lake env lean4export <solution module> -- $(cat names-X.txt).
+
+The statement of weak BSD that was proved
+
+Exactly as in the challenge file ComparatorChallenges/BSD.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/BSD.lean#L24-L61], which imports only Mathlib (Lean v4.34.1, Mathlib at its tag v4.34.1); comparator checked that the solution’s theorem has exactly this statement, with these two definitions and every Mathlib constant identical:
+
+namespace HasseWeil
+
+variable {K : Type*} [Field K] [NumberField K]
+
+/-- The $L$-series of `E` has the meromorphic continuation `L` if `L` is meromorphic on
+$\mathbb{C}$ and agrees with `E.LSeries` on $\operatorname{Re} s > 3/2$, where the series
+converges absolutely. -/
+def HasMeromorphicContinuation (E : WeierstrassCurve K) (L : ℂ → ℂ) : Prop :=
+ Meromorphic L ∧ ∀ s : ℂ, 3 / 2 < s.re → L s = E.LSeries s
+
+end HasseWeil
+
+namespace WeierstrassCurve.Affine
+
+open HasseWeil
+
+namespace NumberField
+
+variable {K : Type*} [Field K] [NumberField K] [DecidableEq K] (E : Affine K)
+
+/-- Weak BSD asserts that the L-series admits a meromorphic continuation
+whose order at one equals the Mordell–Weil rank. -/
+def WeakBSD : Prop :=
+ ∃ L : ℂ → ℂ, HasMeromorphicContinuation E L ∧ meromorphicOrderAt L 1 = Module.finrank ℤ E.Point
+
+end NumberField
+
+namespace Rat
+
+variable (E : Affine ℚ) [E.IsElliptic]
+
+/-- The **weak Birch and Swinnerton-Dyer conjecture** over `ℚ`, a Clay Millennium Prize Problem. -/
+theorem weakBSD : NumberField.WeakBSD E := by
+ sorry
+
+end Rat
+
+end WeierstrassCurve.Affine
+
+With the two definitions of the challenge unfolded, only Mathlib’s notions remain: WeierstrassCurve.LSeries (the Hasse–Weil L-series, below), Meromorphic (meromorphic at every point of ℂ), meromorphicOrderAt (the order of a zero or pole, in WithTop ℤ, ⊤ for a function vanishing near the point), Module.finrank and the group WeierstrassCurve.Affine.Point of points of E (the affine points and the point at infinity). Lean accepts the two statements as equal by definition (rfl; the file [record/statement/WeakBSD-expansion.lean], its output [record/statement/WeakBSD-expansion.out]):
+
+def weakBSDStmt : Prop :=
+ ∀ (E : WeierstrassCurve.Affine ℚ) [E.IsElliptic],
+ ∃ L : ℂ → ℂ,
+ (Meromorphic L ∧ ∀ s : ℂ, 3 / 2 < s.re → L s = WeierstrassCurve.LSeries E s) ∧
+ meromorphicOrderAt L 1 = Module.finrank ℤ E.Point
+
+/-- Lean accepts the unfolded statement as equal, by definition, to the challenge's. -/
+theorem weakBSDStmt_eq :
+ weakBSDStmt = ∀ (E : WeierstrassCurve.Affine ℚ) [E.IsElliptic], WeierstrassCurve.Affine.NumberField.WeakBSD E :=
+ rfl
+
+Here 3 / 2 < s.re is the half-plane where the Euler product converges absolutely, so L is a meromorphic continuation of the L-series to all of ℂ, and the theorem asserts that one exists. Its order at s = 1 does not depend on which continuation is taken (two meromorphic functions on ℂ that agree on a half-plane agree off a discrete set), and Module.finrank ℤ E.Point is the rank of E(ℚ), finitely generated by the Mordell–Weil theorem. The statement is the rank part of BSD for every elliptic curve over ℚ given by a Weierstrass equation, together with the meromorphic continuation of its L-function.
+
+The elaborated statement
+
+The kernels check elaborated terms, not source text. This is the unfolded statement printed with set_option pp.all true, so that every coercion, instance, implicit argument and universe level is shown, as elaborated against Mathlib alone (Lean v4.34.1, Mathlib d13f23b7), with none of the proof loaded. weakBSDStmt._proof_1 and _proof_2 are the proofs that 3 ≥ 2 and 2 ≥ 2 that Lean needs to write the numerals 3 and 2 in ℝ.
+
+def weakBSDStmt : Prop :=
+∀ (E : WeierstrassCurve.Affine.{0} Rat) [@WeierstrassCurve.IsElliptic.{0} Rat Rat.commRing E],
+ @Exists.{1} (Complex → Complex) fun (L : Complex → Complex) =>
+ And
+ (And
+ (@Meromorphic.{0, 0} Complex
+ (@DenselyNormedField.toNontriviallyNormedField.{0} Complex Complex.instDenselyNormedField) Complex
+ Complex.instNormedAddCommGroup
+ (@NonUnitalCStarAlgebra.toNormedSpace.{0} Complex
+ (@NonUnitalCommCStarAlgebra.toNonUnitalCStarAlgebra.{0} Complex
+ (@CommCStarAlgebra.toNonUnitalCommCStarAlgebra.{0} Complex instCommCStarAlgebraComplex)))
+ L)
+ (∀ (s : Complex),
+ @LT.lt.{0} Real Real.instLT
+ (@HDiv.hDiv.{0, 0, 0} Real Real Real
+ (@instHDiv.{0} Real (@DivInvMonoid.toDiv.{0} Real Real.instDivInvMonoid))
+ (@OfNat.ofNat.{0} Real (nat_lit 3)
+ (@instOfNatAtLeastTwo.{0} Real (nat_lit 3) Real.instNatCast weakBSDStmt._proof_1))
+ (@OfNat.ofNat.{0} Real (nat_lit 2)
+ (@instOfNatAtLeastTwo.{0} Real (nat_lit 2) Real.instNatCast weakBSDStmt._proof_2)))
+ (Complex.re s) →
+ @Eq.{1} Complex (L s) (@WeierstrassCurve.LSeries.{0} Rat Rat.instField Rat.numberField E s)))
+ (@Eq.{1} (WithTop.{0} Int)
+ (@meromorphicOrderAt.{0, 0} Complex
+ (@DenselyNormedField.toNontriviallyNormedField.{0} Complex Complex.instDenselyNormedField) Complex
+ Complex.instNormedAddCommGroup
+ (@NonUnitalCStarAlgebra.toNormedSpace.{0} Complex
+ (@NonUnitalCommCStarAlgebra.toNonUnitalCStarAlgebra.{0} Complex
+ (@CommCStarAlgebra.toNonUnitalCommCStarAlgebra.{0} Complex instCommCStarAlgebraComplex)))
+ L (@OfNat.ofNat.{0} Complex (nat_lit 1) (@One.toOfNat1.{0} Complex Complex.instOne)))
+ (@Nat.cast.{0} (WithTop.{0} Int) (@WithTop.natCast.{0} Int instNatCastInt)
+ (@Module.finrank.{0, 0} Int (@WeierstrassCurve.Affine.Point.{0} Rat Rat.commRing E) Int.instSemiring
+ (@AddCommGroup.toAddCommMonoid.{0} (@WeierstrassCurve.Affine.Point.{0} Rat Rat.commRing E)
+ (@WeierstrassCurve.Affine.Point.instAddCommGroup.{0} Rat Rat.instField E instDecidableEqRat))
+ (@AddCommGroup.toIntModule.{0} (@WeierstrassCurve.Affine.Point.{0} Rat Rat.commRing E)
+ (@WeierstrassCurve.Affine.Point.instAddCommGroup.{0} Rat Rat.instField E instDecidableEqRat)))))
+
+Mathlib’s L-series of a Weierstrass curve
+
+From Mathlib/AlgebraicGeometry/EllipticCurve/LFunction.lean [https://github.com/leanprover-community/mathlib4/blob/d13f23b723b8a846827a245b89c10fc7d3f11612/Mathlib/AlgebraicGeometry/EllipticCurve/LFunction.lean] at the tag v4.34.1 (copy [record/statement/Mathlib-AlgebraicGeometry-EllipticCurve-LFunction.lean]): the Euler product over all primes of the local factors of a minimal model, with the usual factors at primes of good, split multiplicative, nonsplit multiplicative and additive reduction. WeierstrassCurve.LSeries is Mathlib’s LSeries of these coefficients, which is their Dirichlet series where it converges.
+
+section LocalField
+
+variable (R : Type*) [CommRing R] [IsDomain R] [IsDiscreteValuationRing R] {K : Type*}
+ [Field K] [Algebra R K] [IsFractionRing R K] (W : WeierstrassCurve K)
+
+open Classical Polynomial in
+/-- The local polynomial associated to a Weierstrass curve `W` over a nonarchimedean local field.
+In the case of good reduction it is given by `1 - a T + q T ^ 2` where `q` is the cardinality of the
+residue field `κ` and `a = q + 1 - |W(κ)|`. Note that `q` (and also `|W(κ)|`) is defined via
+`Nat.card`, so `q` has junk value `0` when the residue field is infinite. -/
+noncomputable def localPolynomial : ℤ[X] :=
+ letI W' := W.minimal R
+ letI q : ℤ := Nat.card (IsLocalRing.ResidueField R)
+ letI a : ℤ := q + 1 - (Nat.card (W'.reduction R).toAffine.Point)
+ if W'.HasGoodReduction R then 1 - C a * X + C q * X ^ 2
+ else if W'.HasSplitMultiplicativeReduction R then 1 - X
+ else if W'.HasMultiplicativeReduction R then 1 + X
+ else 1
+
+/-- The local power series associated to a Weierstrass curve over a nonarchimedean local field. -/
+noncomputable def localPowerSeries : PowerSeries ℤ :=
+ PowerSeries.invOfUnit (W.localPolynomial R) 1
+
+/-- The local Euler factor associated to a Weierstrass curve over a nonarchimedean local field. -/
+noncomputable def localEulerFactor : ArithmeticFunction ℤ :=
+ .ofPowerSeries (Nat.card (IsLocalRing.ResidueField R)) (W.localPowerSeries R)
+
+end LocalField
+
+section NumberField
+
+open ArithmeticFunction IsDedekindDomain NumberField
+
+variable {K : Type*} [Field K] [NumberField K] (W : WeierstrassCurve K)
+
+/-- The L-function of a Weierstrass curve `W` over a number field `K` as a formal Dirichlet series.
+
+For each prime ideal `p` of the ring of integers of `K` with norm `‖p‖` residue field `κ_p`,
+we define the local polynomial `fₚ(T)` as:
+* `fₚ = 1 - aₚ T + ‖p‖ T ^ 2` where `aₚ = ‖p‖ + 1 - |W(κ_p)|` if `W` has good reduction at `p`,
+* `fₚ = 1 - T` if `W` has split multiplicative reduction at `p`,
+* `fₚ = 1 + T` if `W` has nonsplit multiplicative reduction at `p`,
+* `fₚ = 1` if `W` has additive reduction at `p`.
+Then the L-function of `W` is the formal Dirichlet series defined as the product of `1 / fₚ(‖p‖⁻ˢ)`
+as `p` ranges over all prime ideals of the ring of integers of `K`.
+-/
+noncomputable def LFunction : ArithmeticFunction ℤ :=
+ eulerProduct fun p : HeightOneSpectrum (𝓞 K) ↦
+ (W.baseChange (p.adicCompletion K)).localEulerFactor (p.adicCompletionIntegers K)
+
+/-- The L-series of a Weierstrass curve over a number field. -/
+protected noncomputable def LSeries (W : WeierstrassCurve K) (s : ℂ) :=
+ LSeries ((↑) ∘ W.LFunction) s
+
+The same statement as in Formal Conjectures
+
+The statement is word for word that of the theorem WeierstrassCurve.Affine.Rat.weakBSD in Formal Conjectures’ FormalConjectures/Millennium/BSD.lean [https://github.com/google-deepmind/formal-conjectures/blob/6d4b1f312c615f635929deee443bc13ca01d6110/FormalConjectures/Millennium/BSD.lean] (commit 6d4b1f31, the latest change to that file, 15 December 2026), with the same definition of WeakBSD and the definition of HasseWeil.HasMeromorphicContinuation from FormalConjectures/Wikipedia/HasseWeil.lean [https://github.com/google-deepmind/formal-conjectures/blob/6d4b1f312c615f635929deee443bc13ca01d6110/FormalConjectures/Wikipedia/HasseWeil.lean] (same name, binders and body), on the same Lean (v4.34.1) and Mathlib (d13f23b7) that Formal Conjectures uses. OpenAI’s challenge file is Formal Conjectures’ file (it says “This file was modified”) with everything else removed (the strong BSD conjecture, API lemmas, the attributes) and that one definition copied in, so that it imports only Mathlib. We compared the source texts (copies: BSD.lean [record/statement/formal-conjectures-Millennium-BSD.lean], HasseWeil.lean [record/statement/formal-conjectures-Wikipedia-HasseWeil.lean]); we did not compile Formal Conjectures’ files, which import Formal Conjectures’ own libraries.
+
+The elliptic curve Riemann hypothesis, extracted from the BSD proof
+
+None of the five challenges states the Riemann hypothesis for elliptic curves, which the scope document says Lean proves “as part of the rank argument”. The proof of weak BSD uses the theorem OAI.NumberTheory.EllipticRank.arithmetic (EllipticRank/Main.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/OAI/NumberTheory/EllipticRank/Main.lean]), so it is in the BSD export, and its statement is made of definitions in a file that imports only Mathlib, RankCircuits/Arithmetic.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/OAI/NumberTheory/RankCircuits/Arithmetic.lean]. We made a challenge from them: that file, verbatim, then the theorem with its proof replaced by sorry (EllipticRH.lean [challenge/EllipticRH.lean], its config [challenge/EllipticRH.json]). Its check machine fetched Arithmetic.lean from the commit, rebuilt the challenge from it, our header comment and the theorem, and found the sha256 of the file we had tested; it then checked the BSD export against it exactly as for the other challenges (check-erh in the table above).
+
+module
+/-
+Challenge extracted from openai/math at commit 25d68c071b4859f800ddbe07a3d51f37830104d2 (for the elliptic Riemann
+hypothesis). Everything above the last namespace is lean/OAI/NumberTheory/RankCircuits/Arithmetic.lean, verbatim
+(after this comment); the theorem is OAI.NumberTheory.EllipticRank.arithmetic of lean/OAI/NumberTheory/EllipticRank/
+Main.lean, with its proof replaced by sorry. Its statement includes, for every elliptic curve E over ℚ, HW.EllipticRH E:
+every zero of every completion Λ of the Hasse–Weil L-function of E has real part 1.
+-/
+public import Mathlib.AlgebraicGeometry.EllipticCurve.LFunction
+public import Mathlib.NumberTheory.Padics.PadicIntegers
+public import Mathlib.Analysis.Analytic.Order
+public import Mathlib.Analysis.SpecialFunctions.Gamma.Basic
+
+@[expose] public section
+
+namespace OAI.NumberTheory.RankCircuits
+
+open Filter
+open scoped Topology
+
+namespace HW
+
+variable (E : WeierstrassCurve ℚ)
+
+/-- Rank of E(ℚ) (cardinal-valued so we need not assume finite generation).
+`Point` includes the point at infinity. -/
+noncomputable def pointRank : Cardinal.{0} := Module.rank ℤ E.toAffine.Point
+
+/-- The Euler factor at a rational prime; using mathlib's local polynomial over ℚₚ,
+which uses a minimal Weierstrass model, Frobenius trace by point counting in
+good reduction, and split multiplicative / multiplicative reduction tests in
+bad reduction. -/
+noncomputable def localFactor (s : ℂ) (p : Nat.Primes) : ℂ :=
+ letI : Fact (Nat.Prime (p : ℕ)) := ⟨p.property⟩
+ let poly := (E.baseChange (Padic (p : ℕ))).localPolynomial (PadicInt (p : ℕ))
+ (poly.eval₂ (Int.castRingHom ℂ) (((p : ℕ) : ℂ) ^ (-s)))⁻¹
+
+/-- The Euler product in its half-plane of absolute convergence. -/
+def Euler (L : ℂ → ℂ) : Prop :=
+ ∀ s : ℂ, 3 / 2 < s.re → HasProd (localFactor E s) (L s)
+
+/-- L is the Hasse–Weil L-function: entire continuation of the actual Euler product. -/
+def IsLFunction (L : ℂ → ℂ) : Prop :=
+ Differentiable ℂ L ∧ Euler E L
+
+/-- Λ is the completed L-function, with its functional equation.
+We quantify over conductor candidates as there is no need to compute the conductor.
+The normalization on Re s > 0 suffices by analytic continuation. -/
+def IsCompletion (L Λ : ℂ → ℂ) : Prop :=
+ IsLFunction E L ∧
+ Differentiable ℂ Λ ∧
+ (∃ N : ℕ, 0 < N ∧ ∀ s : ℂ, 0 < s.re →
+ Λ s = (N : ℂ) ^ (s / 2) * (2 * (Real.pi : ℂ)) ^ (-s) * Complex.Gamma s * L s) ∧
+ (∃ w : ℂ, (w = 1 ∨ w = -1) ∧ ∀ s : ℂ, Λ (2 - s) = w * Λ s)
+
+/-- Rank inequality, including finiteness of the order at 1. -/
+def RankBound : Prop :=
+ ∀ L : ℂ → ℂ, IsLFunction E L →
+ ∃ a : ℕ, analyticOrderAt L 1 = a ∧ pointRank E ≤ a
+
+/-- Elliptic RH: every zero of the completed function is on the line Re s = 1. -/
+def EllipticRH : Prop :=
+ ∀ L Λ : ℂ → ℂ, IsCompletion E L Λ → ∀ s : ℂ, Λ s = 0 → s.re = 1
+
+/-- Direct radial/right half-plane formulation. -/
+def Radial : Prop :=
+ ∃ L : ℂ → ℂ, Euler E L ∧
+ (∀ s : ℂ, 1 < s.re → DifferentiableAt ℂ L s ∧ L s ≠ 0) ∧
+ ∀ r : ℕ, (r : Cardinal) ≤ pointRank E →
+ ∀ c : ℝ, c < r →
+ ∀ᶠ x : ℝ in 𝓝[>] 0,
+ c < x * (deriv L (1 + (x : ℂ)) / L (1 + (x : ℂ))).re
+
+end HW
+
+/-- The arithmetic branch. -/
+def Arithmetic : Prop :=
+ ∀ E : WeierstrassCurve ℚ, E.IsElliptic →
+ HW.RankBound E ∧ HW.EllipticRH E ∧ HW.Radial E
+
+def CompletionExistence : Prop :=
+ ∀ E : WeierstrassCurve ℚ, E.IsElliptic →
+ ∃ L Λ : ℂ → ℂ, HW.IsCompletion E L Λ
+
+end OAI.NumberTheory.RankCircuits
+
+namespace OAI.NumberTheory.EllipticRank
+open OAI.NumberTheory.RankCircuits
+
+theorem arithmetic : Arithmetic := by
+ sorry
+
+end OAI.NumberTheory.EllipticRank
+
+For every elliptic curve E over ℚ, Arithmetic gives RankBound E (the rank is at most the order of vanishing, which is finite), Radial E and EllipticRH E: every zero of every Λ with IsCompletion E L Λ has real part 1. IsCompletion asks that L be entire and equal, for Re s > 3/2, to the Euler product over all primes of the inverses of Mathlib’s local polynomials at p−s (minimal models, the usual factors at bad primes, as in WeierstrassCurve.LSeries); that Λ be entire and equal to Ns/2(2π)−sΓ(s)L(s) for Re s > 0, for some N > 0; and that Λ(2 − s) = ±Λ(s). So L is the Hasse–Weil L-function (it is determined by the Euler product), and N can only be the conductor, since for any other N the functional equation fails by a factor (N/NE)1−s; Λ is then the completed L-function, and EllipticRH E says that all its zeros have real part 1. The statement would be empty if no such L and Λ existed; they exist by the modularity theorem (Wiles, Breuil–Conrad–Diamond–Taylor), and the BSD export also proves their existence in Lean (RankCircuits.LT.modularity and XL.Modularity.completion), but that statement depends on further definitions of the repository, so it is not part of this challenge.
+
+Not covered: the Riemann hypothesis for the symmetric powers of elliptic curves, claimed in the paper but not formalized according to the scope document. Nor are the Riemann hypothesis for ζ and GRH for Dirichlet L-functions, proved in Lean in the proof announced on 20 November 2026 (our verification [https://math.mit.edu/~drew/grh/]), or the extended Riemann hypothesis for Dedekind zeta functions, proved in Lean in OpenAI’s repository (scope document 384) and verified on 12 December 2026 (our verification [https://math.mit.edu/~drew/erh/], at the commit 0a7d702b): they are not part of this run.
+
+The checks
+
+Each challenge is checked on a check machine of its own (an AWS instance started fresh for this, in a network of its own; it never receives the proofs’ sources). With the network on, it fetched only the challenge file and its config from the commit (checked against the hashes of the files we read), Lean’s toolchains, and the sources of Mathlib and its dependencies and of lean4export; then its network was cut from outside and its passwordless sudo removed. It built the challenge in our Mathlib-only project, with Mathlib and its dependencies compiled from source and no build cache, exported it, and, once the solution export had been copied in and matched the build machine’s hashes, ran these checks at once, each but comparator in a sandbox of its own (comparator sandboxes itself):
+
+challenge export: lake env lean4export ComparatorChallenges.X -- $(cat names-X.txt), which must write nothing to stderr;
+
+comparator (Lean v4.36.0): lake comparator --config X.json --challenge-from-export … --solution-from-export … with the authors’ X.json: every constant the challenge’s statements use is identical in the solution, each theorem has exactly the challenge’s statement and uses only the permitted axioms, and Lean’s kernel accepts the solution;
+
+con-leche --compare and con-ron --compare (Lean v4.37.0-rc2): each challenge theorem is matched by a solution theorem with the same statement, and both exports are checked;
+
+Lean paranoid, nanoda, con-leche, con-ron (Lean v4.36.0): four more kernels, each rechecking every declaration of the solution export.
+
+Challengechallenge exportcomparatorcon-leche --comparecon-ron --compareLean paranoidnanodacon-lechecon-ron
+
+BSD
+VERDICT: all 8 checks exit 0pass
+exit 0, 03:13 UTCpass
+exit 0, 04:15 UTCpass
+exit 0, 03:40 UTCpass
+exit 0, 03:41 UTCpass
+exit 0, 04:24 UTCpass
+exit 0, 03:46 UTCpass
+exit 0, 03:45 UTCpass
+exit 0, 04:17 UTC
+
+ShaFiniteness
+VERDICT: all 8 checks exit 0pass
+exit 0, 03:14 UTCpass
+exit 0, 03:56 UTCpass
+exit 0, 03:23 UTCpass
+exit 0, 03:23 UTCpass
+exit 0, 04:00 UTCpass
+exit 0, 03:25 UTCpass
+exit 0, 03:24 UTCpass
+exit 0, 03:27 UTC
+
+ShaAV
+VERDICT: all 8 checks exit 0pass
+exit 0, 03:14 UTCpass
+exit 0, 04:17 UTCpass
+exit 0, 03:42 UTCpass
+exit 0, 03:42 UTCpass
+exit 0, 04:21 UTCpass
+exit 0, 03:44 UTCpass
+exit 0, 03:43 UTCpass
+exit 0, 03:47 UTC
+
+FunctionFieldBSD
+VERDICT: all 8 checks exit 0pass
+exit 0, 03:20 UTCpass
+exit 0, 04:45 UTCpass
+exit 0, 03:25 UTCpass
+exit 0, 03:25 UTCpass
+exit 0, 04:57 UTCpass
+exit 0, 03:30 UTCpass
+exit 0, 03:26 UTCpass
+exit 0, 03:30 UTC
+
+TateDivisorsSurface
+VERDICT: all 8 checks exit 0pass
+exit 0, 03:19 UTCpass
+exit 0, 04:03 UTCpass
+exit 0, 03:25 UTCpass
+exit 0, 03:25 UTCpass
+exit 0, 04:08 UTCpass
+exit 0, 03:28 UTCpass
+exit 0, 03:26 UTCpass
+exit 0, 03:28 UTC
+
+EllipticRH (extracted [#ellipticrh])
+VERDICT: all 8 checks exit 0pass
+exit 0, 05:43 UTCpass
+exit 0, 06:21 UTCpass
+exit 0, 05:46 UTCpass
+exit 0, 05:46 UTCpass
+exit 0, 06:30 UTCpass
+exit 0, 05:51 UTCpass
+exit 0, 05:50 UTCpass
+exit 0, 06:24 UTC
+
+From the check machines’ timelines; “running” means started and not yet finished.
+
+The exports
+
+ChallengeTheoremExportsha256
+
+BSD.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/BSD.lean] (config [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/BSD.json])
+Weak BSD over ℚ: for every elliptic curve E/ℚ, the L-series has a meromorphic continuation whose order of vanishing at s = 1 is the rank of E(ℚ)WeierstrassCurve.Affine.Rat.weakBSD
+solution module OAI.NumberTheory.BSD.WeakBSDBSD-solution.ndjson.zst [exports/BSD-solution.ndjson.zst]
+1,152 MB compressed; 9.33 GB uncompressedcompressed c2327151e29c760b517d08201c5c254d08d567b52db6d2eed7fefb0361396481
+uncompressed f66afb7644f13b6a445796484080d253efd4f4417edd397941f5989379419e7e
+
+ShaFiniteness.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/ShaFiniteness.lean] (config [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/ShaFiniteness.json])
+The Tate–Shafarevich group of every elliptic curve over ℚ is finiteWeierstrassCurve.Affine.Rat.finite_tateShafarevich
+solution module OAI.NumberTheory.ShaFiniteness.ComparatorShaFiniteness-solution.ndjson.zst [exports/ShaFiniteness-solution.ndjson.zst]
+481 MB compressed; 3.83 GB uncompressedcompressed 291ab590fd748af1b8f23fff9f30e86acddb560ba9410667ceb555ffb9b04c9d
+uncompressed 19b4f6768e880cd1c95b3c775374d948124b0f605d31ead6f02ce3b9adbd5ab0
+
+ShaAV.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/ShaAV.lean] (config [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/ShaAV.json])
+The Tate–Shafarevich group of every abelian variety over a number field is finiteSAV.AbVar.finite_tateShafarevich
+solution module OAI.NumberTheory.ShaAV.ComparatorShaAV-solution.ndjson.zst [exports/ShaAV-solution.ndjson.zst]
+516 MB compressed; 4.11 GB uncompressedcompressed 82c56ed6e2e13e3414312d834295316515d08b7b3b340f768e44ee5d2dd50413
+uncompressed deea1ee91dd25e79e9e35595e8e3d24dd0ed5fe3871f19321c8db211500d05fc
+
+FunctionFieldBSD.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/FunctionFieldBSD.lean] (config [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/FunctionFieldBSD.json])
+The full BSD formula, and finiteness of Sha, for abelian varieties over global function fieldsOAI.ArithmeticGeometry.FunctionField.Comparator.birch_swinnerton_dyer
+solution module OAI.AlgebraicGeometry.FunctionFieldBSD.ComparatorFunctionFieldBSD-solution.ndjson.zst [exports/FunctionFieldBSD-solution.ndjson.zst]
+374 MB compressed; 2.94 GB uncompressedcompressed 1d2f1b45baf6758c6441a0f3f5492e176dd68f59f48bf6485e24c82a2cb7d7fd
+uncompressed ffbbd2f3e3558c5e4730c3b9ddcc2b892740233866a438c626ab62dff84a94e2
+
+TateDivisorsSurface.lean [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/TateDivisorsSurface.lean] (config [https://github.com/openai/math/blob/25d68c071b4859f800ddbe07a3d51f37830104d2/lean/ComparatorChallenges/TateDivisorsSurface.json])
+The Tate conjecture for divisors on smooth projective schemes of dimension at most 2 over a finite field, with ℚ_ℓ and ℤ_ℓ coefficientsOAI.ArithmeticGeometry.FunctionField.Comparator.tate_divisors_surface, OAI.ArithmeticGeometry.FunctionField.Comparator.tate_divisors_surface_integral
+solution module OAI.AlgebraicGeometry.FunctionFieldBSD.ComparatorTateDivisorsSurface-solution.ndjson.zst [exports/TateDivisorsSurface-solution.ndjson.zst]
+308 MB compressed; 2.42 GB uncompressedcompressed 472c6b123c82a02306e8a686cfc14da02f0ab6c4d9cc56688880d06850b55f6f
+uncompressed e972d1a7f876319bf233df23c883369baa0d0b76e7c1184b48c50976f4fc5d47
+
+The challenge exports
+
+Made on each check machine from the challenge file, built there with Mathlib from source (the files that comparator and the --compare checks compared against):
+
+ChallengeExportsha256
+
+BSDBSD-challenge.ndjson.zst [exports/BSD-challenge.ndjson.zst]
+36 MB compressed; 278 MB uncompressedcompressed a85a9f4a42badaa2f3c64eadf2e33788374a36e232bd9f61d573ffcb6980aef3
+uncompressed 13da703ca49ddd72d4c15e900abb12a7814aae1aeb587e7a3aa1ab32c53cca3f
+
+ShaFinitenessShaFiniteness-challenge.ndjson.zst [exports/ShaFiniteness-challenge.ndjson.zst]
+35 MB compressed; 269 MB uncompressedcompressed e1bff41b701f8a6b83f55f7a1d2f3967bb598f3e1fd06c765f5de1d36e84c13f
+uncompressed 35076a8cb082d72557fd0bafde64135b93856859805a794eb0cdc402f40aa8f5
+
+ShaAVShaAV-challenge.ndjson.zst [exports/ShaAV-challenge.ndjson.zst]
+83 MB compressed; 643 MB uncompressedcompressed e974c2bc81b79432bc6c413654170d9b84370af70d2a8c153eb6a5cf2c73cf15
+uncompressed fd8db81e3eb0f2c8acaf7bb09a9f2442450db753b890a81a081dc75491381d82
+
+FunctionFieldBSDFunctionFieldBSD-challenge.ndjson.zst [exports/FunctionFieldBSD-challenge.ndjson.zst]
+98 MB compressed; 770 MB uncompressedcompressed a4e78d9232a3d0ae319976386e55f20fab1fbb6f2dbe9a473200f41377df837d
+uncompressed 2ab98d8ac6f2beb85239750609f9bde8082991762fbfeb73eb24694914759369
+
+TateDivisorsSurfaceTateDivisorsSurface-challenge.ndjson.zst [exports/TateDivisorsSurface-challenge.ndjson.zst]
+57 MB compressed; 449 MB uncompressedcompressed e8f5a6b918874ca40eb9a33ca9362d07ed6151ddece7686fbf2a4d5ab5afec35
+uncompressed 742240e45ce9b1905a5b6fff6f11b72d6025bba371344b2dbcf51efef1345a03
+
+EllipticRHEllipticRH-challenge.ndjson.zst [exports/EllipticRH-challenge.ndjson.zst]
+35 MB compressed; 269 MB uncompressedcompressed 884644f0e3895c8fb0af56751603b2f95ce45d0bc1e9f2be3403e54c5abf5116
+uncompressed 4bf8a48c3c983f943d71eda5096c063360512d3beea0b810b9bea50613245ef2
+
+All the hashes: SHA256SUMS [exports/SHA256SUMS]. FunctionFieldBSD and TateDivisorsSurface share their solution module; their exports differ in the theorems exported.
+
+How to check an export
+
+Download it, then zstd -d X-solution.ndjson.zst and sha256sum -c SHA256SUMS (in the directory of the files).
+
+Every declaration, with any of the kernels bundled with Lean v4.36.0 (they read v4.34 exports): leanchecker --from-export X-solution.ndjson, leanchecker-paranoid --from-export X-solution.ndjson, con-leche X-solution.ndjson, con-ron X-solution.ndjson, or nanoda_bin with a configuration naming the export. A kernel checks that the export is a valid Lean environment; it does not say what the theorems state.
+
+Against the challenge: build the challenge yourself and compare. Our challenge project, used on the check machines: lakefile.toml [challenge/lakefile.toml] (Mathlib at its tag v4.34.1 and nothing else; the repository’s own lakefile.lean runs code when it is configured, so it is not used), lean-toolchain [challenge/lean-toolchain], lake-manifest.json [challenge/lake-manifest.json], and the name lists names-BSD.txt [challenge/names-BSD.txt], names-ShaFiniteness.txt [challenge/names-ShaFiniteness.txt], names-ShaAV.txt [challenge/names-ShaAV.txt], names-FunctionFieldBSD.txt [challenge/names-FunctionFieldBSD.txt], names-TateDivisorsSurface.txt [challenge/names-TateDivisorsSurface.txt], names-EllipticRH.txt [challenge/names-EllipticRH.txt] (each: the theorems of X.json, its permitted axioms and comparator’s built-in constants). Put ComparatorChallenges/X.lean and X.json from the commit beside them, and:
+
+lake build ComparatorChallenges.X # Mathlib from source: LAKE_NO_CACHE=1
+lake env lean4export ComparatorChallenges.X -- $(cat names-X.txt) > X-challenge.ndjson
+# lean4export: github.com/leanprover/lean4export at 076e8e57 (tag v4.34.0), built with Lean v4.34.1
+lake comparator --config X.json --challenge-from-export X-challenge.ndjson --solution-from-export X-solution.ndjson
+# in a directory whose lean-toolchain is leanprover/lean4:v4.36.0
+con-leche --compare X-challenge.ndjson X-solution.ndjson # Lean v4.37.0-rc2's con-leche (or con-ron)
+
+Why Lean v4.36 tools on v4.34.1 exports. Lean v4.34.1 has neither lake comparator nor a kernel that reads exports, and the comparator of that time exports the solution itself by loading its .olean files, which would run the proof’s code on the machine that judges it. The exports are in the same format that v4.36.0’s own exporter writes (format 3.1.0), and they are self-contained: every declaration down to Lean’s core library, as Lean v4.34.1 defines it, is in the file, and a kernel rechecks each one from scratch with nothing of its own library. The constants a kernel computes with natively (arithmetic and string literals) are in every export’s name list, and comparator requires the solution’s to be identical to the challenge’s, built from v4.34.1 on the check machine. A kernel that expects something a v4.34 export lacks refuses it rather than accepting it (v4.36’s lean4lean refuses them all, so it is not used). Tested: a correct toy solution passes, and a changed statement, an unpermitted axiom and a sorry are rejected.
+
+Comparator accepts only if every constant the challenge’s statements use is identical in the solution, each theorem has exactly the challenge’s statement, and only the permitted axioms are used.
+
+The record
+
+The machines’ timelines and logs, as copied off them by name (the machines’ public addresses and our workstation’s are replaced by placeholders). The scripts that ran: run.conf [record/scripts/run.conf] (the machines), build-vm.sh [record/scripts/build-vm.sh], check-vm.sh [record/scripts/check-vm.sh], aws.sh [record/scripts/aws.sh] (instances; the network cut), operate.sh [record/scripts/operate.sh] (the operator’s steps), operator-vm.sh [record/scripts/operator-vm.sh], operator-setup.sh [record/scripts/operator-setup.sh] and operator-policy.json [record/scripts/operator-policy.json] (the operator machine: a fresh AWS instance with a temporary IAM role, which started and removed every machine and copied the files); the operator log [record/operator/operator-log.txt]; the network state read back from AWS after each cut, in record/operator/network/. Two things to know: the first exports on the build machines stopped because lake env writes warnings about the authors’ patched packages to stderr, which our first script counted as a failure; the exports were made again with only lean4export’s stderr checked (the BSD export came out byte for byte the same); and the first ShaAV build machine, a spot instance, was reclaimed by AWS during its build, and a fresh one built it again. Every check machine’s three toolchains are identical, file by file, to independent downloads. As the repository’s lakefile.lean asks, nine modules of the BSD proof (OAI.NumberTheory.BSD.RADCOM.Chase) were compiled to native code and loaded during the build (precompileModules); that happened only on the build machine, and the exports contain only their declarations, which the kernels checked like any other.
+
+MachineLogs
+
+build-bsdtimeline.txt [record/build-bsd/timeline.txt], build.log [record/build-bsd/build.log], update.log [record/build-bsd/update.log], manifest-diff.txt [record/build-bsd/manifest-diff.txt], env.txt [record/build-bsd/env.txt]
+
+build-shafintimeline.txt [record/build-shafin/timeline.txt], build.log [record/build-shafin/build.log], update.log [record/build-shafin/update.log], manifest-diff.txt [record/build-shafin/manifest-diff.txt], env.txt [record/build-shafin/env.txt]
+
+build-shaavtimeline.txt [record/build-shaav/timeline.txt], build.log [record/build-shaav/build.log], update.log [record/build-shaav/update.log], manifest-diff.txt [record/build-shaav/manifest-diff.txt], env.txt [record/build-shaav/env.txt]
+
+build-ffbsdtimeline.txt [record/build-ffbsd/timeline.txt], build.log [record/build-ffbsd/build.log], update.log [record/build-ffbsd/update.log], manifest-diff.txt [record/build-ffbsd/manifest-diff.txt], env.txt [record/build-ffbsd/env.txt]
+
+check-bsdtimeline.txt [record/check-bsd/timeline.txt], challenge-build.log [record/check-bsd/challenge-build.log], packages.txt [record/check-bsd/packages.txt], env.txt [record/check-bsd/env.txt]
+BSD-challenge-export [record/check-bsd/BSD-challenge-export/log], BSD-comparator [record/check-bsd/BSD-comparator/log], BSD-con-leche [record/check-bsd/BSD-con-leche/log], BSD-con-leche-compare [record/check-bsd/BSD-con-leche-compare/log], BSD-con-ron [record/check-bsd/BSD-con-ron/log], BSD-con-ron-compare [record/check-bsd/BSD-con-ron-compare/log], BSD-lean-paranoid [record/check-bsd/BSD-lean-paranoid/log], BSD-nanoda [record/check-bsd/BSD-nanoda/log]
+
+check-shafintimeline.txt [record/check-shafin/timeline.txt], challenge-build.log [record/check-shafin/challenge-build.log], packages.txt [record/check-shafin/packages.txt], env.txt [record/check-shafin/env.txt]
+ShaFiniteness-challenge-export [record/check-shafin/ShaFiniteness-challenge-export/log], ShaFiniteness-comparator [record/check-shafin/ShaFiniteness-comparator/log], ShaFiniteness-con-leche [record/check-shafin/ShaFiniteness-con-leche/log], ShaFiniteness-con-leche-compare [record/check-shafin/ShaFiniteness-con-leche-compare/log], ShaFiniteness-con-ron [record/check-shafin/ShaFiniteness-con-ron/log], ShaFiniteness-con-ron-compare [record/check-shafin/ShaFiniteness-con-ron-compare/log], ShaFiniteness-lean-paranoid [record/check-shafin/ShaFiniteness-lean-paranoid/log], ShaFiniteness-nanoda [record/check-shafin/ShaFiniteness-nanoda/log]
+
+check-shaavtimeline.txt [record/check-shaav/timeline.txt], challenge-build.log [record/check-shaav/challenge-build.log], packages.txt [record/check-shaav/packages.txt], env.txt [record/check-shaav/env.txt]
+ShaAV-challenge-export [record/check-shaav/ShaAV-challenge-export/log], ShaAV-comparator [record/check-shaav/ShaAV-comparator/log], ShaAV-con-leche [record/check-shaav/ShaAV-con-leche/log], ShaAV-con-leche-compare [record/check-shaav/ShaAV-con-leche-compare/log], ShaAV-con-ron [record/check-shaav/ShaAV-con-ron/log], ShaAV-con-ron-compare [record/check-shaav/ShaAV-con-ron-compare/log], ShaAV-lean-paranoid [record/check-shaav/ShaAV-lean-paranoid/log], ShaAV-nanoda [record/check-shaav/ShaAV-nanoda/log]
+
+check-ffbsdtimeline.txt [record/check-ffbsd/timeline.txt], challenge-build.log [record/check-ffbsd/challenge-build.log], packages.txt [record/check-ffbsd/packages.txt], env.txt [record/check-ffbsd/env.txt]
+FunctionFieldBSD-challenge-export [record/check-ffbsd/FunctionFieldBSD-challenge-export/log], FunctionFieldBSD-comparator [record/check-ffbsd/FunctionFieldBSD-comparator/log], FunctionFieldBSD-con-leche [record/check-ffbsd/FunctionFieldBSD-con-leche/log], FunctionFieldBSD-con-leche-compare [record/check-ffbsd/FunctionFieldBSD-con-leche-compare/log], FunctionFieldBSD-con-ron [record/check-ffbsd/FunctionFieldBSD-con-ron/log], FunctionFieldBSD-con-ron-compare [record/check-ffbsd/FunctionFieldBSD-con-ron-compare/log], FunctionFieldBSD-lean-paranoid [record/check-ffbsd/FunctionFieldBSD-lean-paranoid/log], FunctionFieldBSD-nanoda [record/check-ffbsd/FunctionFieldBSD-nanoda/log]
+
+check-tatetimeline.txt [record/check-tate/timeline.txt], challenge-build.log [record/check-tate/challenge-build.log], packages.txt [record/check-tate/packages.txt], env.txt [record/check-tate/env.txt]
+TateDivisorsSurface-challenge-export [record/check-tate/TateDivisorsSurface-challenge-export/log], TateDivisorsSurface-comparator [record/check-tate/TateDivisorsSurface-comparator/log], TateDivisorsSurface-con-leche [record/check-tate/TateDivisorsSurface-con-leche/log], TateDivisorsSurface-con-leche-compare [record/check-tate/TateDivisorsSurface-con-leche-compare/log], TateDivisorsSurface-con-ron [record/check-tate/TateDivisorsSurface-con-ron/log], TateDivisorsSurface-con-ron-compare [record/check-tate/TateDivisorsSurface-con-ron-compare/log], TateDivisorsSurface-lean-paranoid [record/check-tate/TateDivisorsSurface-lean-paranoid/log], TateDivisorsSurface-nanoda [record/check-tate/TateDivisorsSurface-nanoda/log]
+
+check-erhtimeline.txt [record/check-erh/timeline.txt], challenge-build.log [record/check-erh/challenge-build.log], packages.txt [record/check-erh/packages.txt], env.txt [record/check-erh/env.txt]
+EllipticRH-challenge-export [record/check-erh/EllipticRH-challenge-export/log], EllipticRH-comparator [record/check-erh/EllipticRH-comparator/log], EllipticRH-con-leche [record/check-erh/EllipticRH-con-leche/log], EllipticRH-con-leche-compare [record/check-erh/EllipticRH-con-leche-compare/log], EllipticRH-con-ron [record/check-erh/EllipticRH-con-ron/log], EllipticRH-con-ron-compare [record/check-erh/EllipticRH-con-ron-compare/log], EllipticRH-lean-paranoid [record/check-erh/EllipticRH-lean-paranoid/log], EllipticRH-nanoda [record/check-erh/EllipticRH-nanoda/log]
