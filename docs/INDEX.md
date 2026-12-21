@@ -93,3 +93,4 @@
 | 2026 / 1217 | [谷歌拟付10亿美元，学校将可选搜索版本](2612/1217/doc_1217_publish.txt) | [配图说明](2612/1217/images/README.md) | [来源入口](2612/1217/sources/README.md) |
 | 2026 / 1218 | [下代Opus将拦预训练请求，内部模型豁免](2612/1218/doc_1218_publish.txt) | [配图说明](2612/1218/images/README.md) | [来源入口](2612/1218/sources/README.md) |
 | 2026 / 1219 | [OpenAI破千禧年难题？克雷仍列未解](2612/1219/doc_1219_publish.txt) | [配图说明](2612/1219/images/README.md) | [来源入口](2612/1219/sources/README.md) |
+| 2026 / 1220 | [EIM1游戏办婚礼，员工误配致联网](2612/1220/doc_1220_publish.txt) | [配图说明](2612/1220/images/README.md) | [来源入口](2612/1220/sources/README.md) |
