@@ -5,6 +5,10 @@
 //! `.gitignore`). Files are uploaded individually, several at a time, never
 //! zipped. Workflow: docs/workflow/publish.md.
 //!
+//! An upload also carries `doc_<MMDD>_publish.txt`, as a copy to read there:
+//! git stays its archive, so it has no row in `offsite.tsv`. `--text-only`
+//! sends nothing else.
+//!
 //! `[offsite]` in `barking.toml` can pin the archive directory, make
 //! `offsite.tsv` mean "uploaded and verified" and narrow what is archived.
 //! `--check-remote` logs in and lists the archive directory without uploading.
@@ -25,8 +29,7 @@ use crate::config::{Config, OffsiteRules};
 
 pub(crate) const MANIFEST: &str = "offsite.tsv";
 const MANIFEST_HEADER: &str = "# 存于 OpenList 的文件（见 docs/workflow/publish.md；1002 期起图片与原件不入 Git，更早期次的图片与原件已于历史改写时移出 Git，仍在网盘）。列：相对期次目录的路径	字节数	SHA-256";
-const USAGE: &str =
-    "用法：barking offsite <期次目录>... [--upload [--jobs N]]，或 barking offsite --check-remote";
+const USAGE: &str = "用法：barking offsite <期次目录>... [--upload [--text-only] [--jobs N]]，或 barking offsite --check-remote";
 /// `[offsite] verified_manifest`: first line of a manifest whose files were
 /// all found on OpenList with their local size.
 const VERIFIED: &str = "# openlist: size-verified";
@@ -48,7 +51,7 @@ const RETRY_WAIT: Duration = Duration::from_secs(3);
 const VERIFY_RETRIES: u32 = 3;
 const VERIFY_WAIT: Duration = Duration::from_secs(2);
 
-/// One git-ignored file of an issue. Owned strings: entries are few and are
+/// One git-ignored file of an issue, or its publish text. Owned strings: entries are few and are
 /// used after the `git ls-files` output buffer is gone.
 pub(crate) struct Entry {
     /// Path relative to the issue directory, `/`-separated.
@@ -62,6 +65,7 @@ pub(crate) struct Entry {
 struct Opts {
     dirs: Vec<String>,
     upload: bool,
+    text_only: bool,
     jobs: usize,
 }
 
@@ -106,7 +110,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     }
     let failed = if opts.upload {
-        upload_all(&targets, opts.jobs)
+        upload_all(&targets, opts.text_only, opts.jobs)
     } else {
         let mut failed = 0;
         for (d, root) in &targets {
@@ -129,12 +133,17 @@ pub fn run(args: &[String]) -> ExitCode {
 /// Uploads several issues. Every upload set is checked, and every remote
 /// directory listed, before anything is written or sent: one bad issue stops
 /// them all. Returns the number of failures.
-fn upload_all(targets: &[(&String, PathBuf)], jobs: usize) -> usize {
+fn upload_all(targets: &[(&String, PathBuf)], text_only: bool, jobs: usize) -> usize {
     let refused = |d: &str, e: String| println!("== {d}\nerror: {e}");
     let mut prepared: Vec<(&&String, Target)> = Vec::new();
     let mut failed = 0;
     for (d, root) in targets {
-        match prepare(root, Path::new(d), true) {
+        let found = if text_only {
+            prepare_text(root, Path::new(d))
+        } else {
+            prepare(root, Path::new(d), true)
+        };
+        match found {
             // The same issue named twice (say, relative and absolute) would
             // be planned twice from one listing and sent twice.
             Ok(t) if prepared.iter().any(|(_, p)| p.same_issue(&t)) => {
@@ -153,7 +162,7 @@ fn upload_all(targets: &[(&String, PathBuf)], jobs: usize) -> usize {
     // Every account's settings, offline, before the first login: a second
     // repository's missing password must not surface after the first one
     // has already been listed.
-    for (d, target) in prepared.iter().filter(|(_, t)| !t.entries.is_empty()) {
+    for (d, target) in prepared.iter().filter(|(_, t)| !t.is_empty()) {
         if let Err(e) = target
             .probe()
             .and_then(|()| Settings::load(&target.config).map(drop))
@@ -166,7 +175,7 @@ fn upload_all(targets: &[(&String, PathBuf)], jobs: usize) -> usize {
     let mut clients: Vec<(PathBuf, OpenList)> = Vec::new();
     let mut plans = Vec::new();
     for (d, target) in prepared {
-        if target.entries.is_empty() {
+        if target.is_empty() {
             plans.push((d, target, None));
             continue;
         }
@@ -213,6 +222,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut opts = Opts {
         dirs: Vec::new(),
         upload: false,
+        text_only: false,
         jobs: DEFAULT_JOBS,
     };
     let mut jobs_given = false;
@@ -220,6 +230,7 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--upload" => opts.upload = true,
+            "--text-only" => opts.text_only = true,
             "--jobs" => {
                 opts.jobs = parse_jobs(it.next().ok_or("--jobs 缺少取值")?)?;
                 jobs_given = true;
@@ -234,6 +245,9 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
     }
     if opts.dirs.is_empty() {
         return Err("缺少期次目录".into());
+    }
+    if opts.text_only && !opts.upload {
+        return Err("--text-only 只用于 --upload".into());
     }
     if jobs_given && !opts.upload {
         return Err("--jobs 只用于 --upload".into());
@@ -255,7 +269,10 @@ pub(crate) struct Target {
     issue: PathBuf,
     yymm: String,
     mmdd: String,
+    /// The files `offsite.tsv` lists.
     entries: Vec<Entry>,
+    /// `doc_<MMDD>_publish.txt`: sent with an upload, never listed.
+    text: Option<Entry>,
 }
 
 /// Enumerates and checks without writing or connecting. With `upload`, the
@@ -277,6 +294,11 @@ pub(crate) fn prepare(root: &Path, dir: &Path, upload: bool) -> Result<Target, S
             read_manifest(&issue.join("sources").join(MANIFEST))?;
         }
     }
+    let text = if upload && !config.offsite().materials_only {
+        publish_text(&issue, &mmdd)?
+    } else {
+        None
+    };
     Ok(Target {
         root: root.to_path_buf(),
         config,
@@ -284,16 +306,67 @@ pub(crate) fn prepare(root: &Path, dir: &Path, upload: bool) -> Result<Target, S
         yymm,
         mmdd,
         entries,
+        text,
     })
 }
 
+/// `--text-only`: the publish text alone. Neither the originals nor the
+/// manifest are looked at, so it works where the originals are not on this
+/// machine (older issues, a text fixed after the upload).
+fn prepare_text(root: &Path, dir: &Path) -> Result<Target, String> {
+    let (yymm, mmdd) = issue_key(root, dir)?;
+    let config = crate::config::for_dir(root)?;
+    if config.offsite().materials_only {
+        return Err("本仓库的 [offsite] materials_only 只归档素材，不传正文".into());
+    }
+    let issue = root.join("docs").join(&yymm).join(&mmdd);
+    let text = publish_text(&issue, &mmdd)?.ok_or(format!("没有 doc_{mmdd}_publish.txt"))?;
+    Ok(Target {
+        root: root.to_path_buf(),
+        config,
+        issue,
+        yymm,
+        mmdd,
+        entries: Vec::new(),
+        text: Some(text),
+    })
+}
+
+/// The issue's publish text; `None` while it has none.
+fn publish_text(issue: &Path, mmdd: &str) -> Result<Option<Entry>, String> {
+    let rel = format!("doc_{mmdd}_publish.txt");
+    let abs = issue.join(&rel);
+    match fs::symlink_metadata(&abs) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(format!("{rel} 不是普通文件，不上传")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{rel}: {e}")),
+    }
+    let bytes = fs::read(&abs).map_err(|e| format!("{rel}: {e}"))?;
+    Ok(Some(Entry {
+        rel,
+        abs,
+        size: bytes.len() as u64,
+        sha256: sha256_hex(&bytes),
+    }))
+}
+
 impl Target {
+    /// Everything an upload sends: the listed files, then the publish text.
+    fn sent(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().chain(&self.text)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.sent().next().is_none()
+    }
+
     /// What `ship` must know before it fetches, writes or commits: the
     /// account settings (offline) and, with `online` (a real run, not a
     /// rehearsal), that the manifest directory takes a file and that the
     /// account logs in and lists every remote directory of this upload.
     pub(crate) fn preflight(&self, online: bool) -> Result<(), String> {
-        if self.entries.is_empty() {
+        if self.is_empty() {
             return Ok(());
         }
         let settings = Settings::load(&self.config)?;
@@ -324,7 +397,7 @@ impl Target {
 
 /// What the remote holds for one target.
 struct Listing {
-    /// (remote path, local size), index-aligned with the target's entries.
+    /// (remote path, local size), index-aligned with [`Target::sent`].
     files: Vec<(String, u64)>,
     sizes: HashMap<String, u64>,
     /// Directories the remote does not have yet.
@@ -336,8 +409,7 @@ struct Listing {
 /// since what is there cannot be known.
 fn list_target(ol: &OpenList, t: &Target) -> Result<Listing, String> {
     let files: Vec<(String, u64)> = t
-        .entries
-        .iter()
+        .sent()
         .map(|e| {
             let path = format!("{}/{}/{}/{}", ol.root, t.yymm, t.mmdd, e.rel);
             (path, e.size)
@@ -366,7 +438,7 @@ pub(crate) fn process(
     if upload {
         target.probe()?;
     }
-    if target.entries.is_empty() {
+    if target.is_empty() {
         println!("没有不入库的原件");
         return Ok(0);
     }
@@ -394,22 +466,25 @@ fn transfer(ol: &OpenList, t: &Target, listing: Listing, jobs: usize) -> Result<
         sizes: remote,
         absent: missing,
     } = listing;
-    let (entries, issue) = (&t.entries, &t.issue);
+    let (listed, issue) = (&t.entries, &t.issue);
+    let entries: Vec<&Entry> = t.sent().collect();
     let verified = t.config.offsite().verified_manifest;
     // Fingerprints of the last verified upload: a file that changed without
     // changing size must be sent again.
-    let previous = if verified {
+    let previous = if listed.is_empty() {
+        HashMap::new()
+    } else if verified {
         // Before anything is sent: the manifest must be writable afterwards.
         checked_manifest_path(issue, MANIFEST)?;
         verified_fingerprints(issue)?
     } else {
-        write_manifest(issue, entries)?;
+        write_manifest(issue, listed)?;
         HashMap::new()
     };
 
-    let mut todo = unmatched(&files, &remote, 0..files.len());
+    let mut todo = unmatched(&files, &remote, 0..listed.len());
     if verified {
-        todo.extend((0..files.len()).filter(|&i| {
+        todo.extend((0..listed.len()).filter(|&i| {
             let e = &entries[i];
             remote.get(&files[i].0) == Some(&files[i].1)
                 && previous
@@ -417,6 +492,9 @@ fn transfer(ol: &OpenList, t: &Target, listing: Listing, jobs: usize) -> Result<
                     .is_none_or(|(size, sha)| *size != e.size || *sha != e.sha256)
         }));
     }
+    // The text always goes: replacing one Chinese character with another
+    // keeps the size, and no manifest row would tell.
+    todo.extend(listed.len()..files.len());
     let skipped = files.len() - todo.len();
     let same = if verified {
         "且本地指纹未变"
@@ -426,7 +504,7 @@ fn transfer(ol: &OpenList, t: &Target, listing: Listing, jobs: usize) -> Result<
     if todo.is_empty() {
         if verified {
             println!("远端已有全部 {skipped} 个文件，{same}");
-            write_state(issue, MANIFEST, VERIFIED, entries)?;
+            write_state(issue, MANIFEST, VERIFIED, listed)?;
         } else {
             println!("远端已有全部 {skipped} 个文件，{same}，跳过");
         }
@@ -454,7 +532,7 @@ fn transfer(ol: &OpenList, t: &Target, listing: Listing, jobs: usize) -> Result<
     let (seeds, rest) = split_seeds(&files, &todo, &missing);
     let done = AtomicUsize::new(0);
     let put = |&i: &usize| {
-        let r = put_with_retry(ol, &entries[i], &files[i].0, verified);
+        let r = put_with_retry(ol, entries[i], &files[i].0, verified);
         let k = done.fetch_add(1, Ordering::Relaxed) + 1;
         match &r {
             Ok(()) => println!("put [{k}/{}]: {}", todo.len(), entries[i].rel),
@@ -486,14 +564,14 @@ fn transfer(ol: &OpenList, t: &Target, listing: Listing, jobs: usize) -> Result<
         }
     }
     let uploaded = sent.len();
-    let bad = verify(ol, entries, &files, sent);
+    let bad = verify(ol, &entries, &files, sent);
     failed += bad;
     println!(
         "已上传并核对 {} 个，跳过 {skipped} 个，失败 {failed} 个",
         uploaded - bad
     );
-    if verified && failed == 0 {
-        write_state(issue, MANIFEST, VERIFIED, entries)?;
+    if verified && failed == 0 && !listed.is_empty() {
+        write_state(issue, MANIFEST, VERIFIED, listed)?;
     }
     Ok(failed)
 }
@@ -524,7 +602,7 @@ fn put_with_retry(ol: &OpenList, e: &Entry, remote: &str, unchanged: bool) -> Re
 /// Re-lists the directories of the uploaded files `sent` (indices into
 /// `files`) and reports every file whose remote size is not the local one.
 /// Returns how many.
-fn verify(ol: &OpenList, entries: &[Entry], files: &[(String, u64)], sent: Vec<usize>) -> usize {
+fn verify(ol: &OpenList, entries: &[&Entry], files: &[(String, u64)], sent: Vec<usize>) -> usize {
     let mut pending = sent;
     let mut round = 0;
     let (remote, absent) = loop {
@@ -1431,12 +1509,14 @@ mod tests {
         assert_eq!(args(&["d", "--upload", "--jobs", "1"]).unwrap().jobs, 1);
         assert_eq!(args(&["--jobs=8", "--upload", "d"]).unwrap().jobs, 8);
         assert_eq!(args(&["a", "b"]).unwrap().dirs, ["a", "b"]);
+        assert!(args(&["d", "--upload", "--text-only"]).unwrap().text_only);
         for bad in [
             &["d", "--upload", "--jobs", "0"][..],
             &["d", "--upload", "--jobs=17"],
             &["d", "--upload", "--jobs", "x"],
             &["d", "--upload", "--jobs"],
             &["d", "--jobs", "2"],
+            &["d", "--text-only"],
             &["d", "--force"],
             &["--upload"],
         ] {
@@ -1842,6 +1922,58 @@ mod tests {
             ]
         );
         assert_eq!(fs::read_to_string(&manifest).unwrap(), text);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_publish_text_goes_with_every_upload_and_stays_unlisted() {
+        let root = archive_repo("text", "");
+        let dir = root.join("docs/2612/1206");
+        let manifest = dir.join("sources/offsite.tsv");
+        fs::create_dir_all(dir.join("sources")).unwrap();
+        fs::write(dir.join("doc_1206_publish.txt"), "吠").unwrap();
+        // The remote has both files at their local size.
+        let (url, log) = fake(|line| match line {
+            "POST /api/auth/login" => ok(json!({ "token": "t" })),
+            "POST /api/fs/list" => ok(json!({ "content": [
+                { "name": "a.png", "size": 5, "is_dir": false },
+                { "name": "doc_1206_publish.txt", "size": 3, "is_dir": false },
+            ] })),
+            _ => ok(Value::Null),
+        });
+        let puts = || {
+            let mut log = log.lock().unwrap();
+            let puts: Vec<String> = log.drain(..).filter(|l| l.starts_with("PUT")).collect();
+            puts
+        };
+        let text = "PUT /api/fs/put /radar/2612/1206/doc_1206_publish.txt";
+        let mut client = Some(OpenList::connect(&fake_settings(&url, false), 1).unwrap());
+        assert_eq!(process(&root, &dir, true, 1, &mut client).unwrap(), 0);
+        assert_eq!(puts(), [text]);
+        let listed = fs::read_to_string(&manifest).unwrap();
+        assert!(listed.contains("images/a.png") && !listed.contains("doc_1206"));
+
+        // Text only: an original missing here neither stops it nor leaves the
+        // manifest.
+        fs::remove_file(dir.join("images/a.png")).unwrap();
+        assert!(prepare(&root, &dir, true).is_err());
+        let target = prepare_text(&root, &dir).unwrap();
+        let ol = client.as_ref().unwrap();
+        let listing = list_target(ol, &target).unwrap();
+        assert_eq!(transfer(ol, &target, listing, 1).unwrap(), 0);
+        assert_eq!(puts(), [text]);
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), listed);
+
+        fs::remove_file(dir.join("doc_1206_publish.txt")).unwrap();
+        assert!(prepare_text(&root, &dir).is_err());
+        let _ = fs::remove_dir_all(&root);
+
+        // A repository that archives materials only never sends the text.
+        let root = archive_repo("text-materials", "[offsite]\nmaterials_only = true\n");
+        let dir = root.join("docs/2612/1206");
+        fs::write(dir.join("doc_1206_publish.txt"), "吠").unwrap();
+        assert!(prepare(&root, &dir, true).unwrap().text.is_none());
+        assert!(prepare_text(&root, &dir).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

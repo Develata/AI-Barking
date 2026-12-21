@@ -10,5 +10,5 @@
 
 - 只给对照过一手来源的事实标 ✅。保留分母、单位、条件与主张者。主帖标题和封面避开敏感政治词，重要速览可中性署名收录。境外平台名按编辑规范处理。
 - 每期在 `docs/<YYMM>/<MMDD>/`。保留原稿，交付统一纯文本 `doc_<MMDD>_publish.txt`、正式图片目录 `images/publish/`、上传顺序与来源说明 `images/README.md` 的本地链接。
-- 图片、PDF、HTML、音视频等原件走 OpenList，Git 收文字与 `sources/offsite.tsv`。保护凭据、浏览器会话及他人的非公开信息。运营数据留在私有账本。
+- 图片、PDF、HTML、音视频等原件走 OpenList，Git 收文字与 `sources/offsite.tsv`，发布正文由脚本另传一份到 OpenList。保护凭据、浏览器会话及他人的非公开信息。运营数据留在私有账本。
 - 当期三批提交和修订已有推送授权。待推送历史混有当期以外的提交，或需打标签、改写历史时，先问 Develata。终审和平台发布由 Develata 负责。[交付约定](docs/workflow/publish.md)

@@ -111,11 +111,11 @@ fn visual_review_attaches_pictures_only_unless_asked() {
             [[annot.note]]\nquote = \"q\"\ngloss = \"g\"\n";
         fs::write(c.file("images/cards.toml"), spec).unwrap();
         fs::create_dir(c.file("images/publish")).unwrap();
-        let pictures = ["publish/00-cover.png", "publish/03-x.png", "x-raw.png"];
+        let pictures = ["publish/00-cover.png", "publish/04-x.png", "x-raw.png"];
         let cards = [
-            "publish/01-bark-1.png",
-            "publish/02-event-1.png",
-            "publish/04-roundup.png",
+            "publish/01-roundup.png",
+            "publish/02-bark-1.png",
+            "publish/03-event-1.png",
         ];
         for f in pictures.iter().chain(&cards) {
             fs::write(c.file(&format!("images/{f}")), "x").unwrap();

@@ -33,8 +33,8 @@ const USAGE: &str = "\
 用法：
   barking doctor                            本机环境自检：Chrome、poppler、Tesseract、oxipng、opencli、codex、claude、timeout、ffmpeg 与 .env 必填键（不显示值）
   barking lint [期次目录...]                定稿前机械检查；不给目录则检查 docs/<YYMM>/<MMDD> 下全部期次（如 docs/2609/0925）
-  barking offsite <期次目录>... [--upload [--jobs N]] | --check-remote  把不入库的原件（含 images/publish/ 下的上传图）记入 sources/offsite.tsv；--upload 同时上传 OpenList（默认 4 路并发，--jobs 1 串行）
-  barking card <期次目录> [文件名...|--all|--check] 按 images/cards.toml 渲染省流卡、速览聚合图、事件卡、吠点卡与批注截图（见 templates/cards/）；输入未变的跳过，--all 全部重渲，--check 只检查并列出输出清单（不渲染、不改文件）。1029 期起输出在 images/publish/，按上传顺序编号，序号变了会删旧编号的残留；1218 期起不出省流卡，每个主帖吠点卡在前，速览聚合图排最后
+  barking offsite <期次目录>... [--upload [--text-only] [--jobs N]] | --check-remote  把不入库的原件（含 images/publish/ 下的上传图）记入 sources/offsite.tsv；--upload 同时上传 OpenList（默认 4 路并发，--jobs 1 串行），并附发布正文 doc_<MMDD>_publish.txt（不记清单，每次重传）；--text-only 只传正文，不看原件与清单
+  barking card <期次目录> [文件名...|--all|--check] 按 images/cards.toml 渲染省流卡、速览聚合图、事件卡、吠点卡与批注截图（见 templates/cards/）；输入未变的跳过，--all 全部重渲，--check 只检查并列出输出清单（不渲染、不改文件）。1029 期起输出在 images/publish/，按上传顺序编号，序号变了会删旧编号的残留；1218 期起不出省流卡，每个主帖吠点卡在前；速览聚合图自 1221 期起紧跟封面（1218–1220 期排最后）
   barking cover-draw <期次目录> [--redraw|--seed N]  按 templates/cover-styles.toml 抽两组封面画风轴（A、B），排除前几期用过的取值；种子由期号定，重跑结果不变，--redraw 为允许的那一次重抽
   barking cover-badge <候选.png> <输出.png> [--corner br|bl|tr|tl]  复刻往期角标封面时叠圆形头像（短边 1/6，边距 1/30）
   barking cover-compare <期次目录> <候选.png>... [--out 文件]  前 3 期封面与候选拼成一张联系表，一次看完是否撞系列
@@ -42,7 +42,7 @@ const USAGE: &str = "\
   barking sheet <输出.png> <图片.png>... [--cols N] [--width W]  多张 PNG 拼成带编号的联系表，一次读图看完一批裁图或卡片
   barking publish-check <期次目录>          发布后检查七步：lint、标记行、oxipng、offsite 清单、大文件、身份、凭据（docs/workflow/publish.md）
   barking stage <期次目录> [--batch 1|2|3] [--add]  按提交约定分三批列出待提交文件与建议提交信息；--add 暂存该批（不 commit）
-  barking ship <期次目录> [--go] [--msgN 提交信息]  一键收尾：fetch → 当期外提交门禁 → publish-check → 三批提交 → 上传 OpenList → 推送并核对；不加 --go 只预演
+  barking ship <期次目录> [--go] [--msgN 提交信息]  一键收尾：fetch → 当期外提交门禁 → publish-check → 三批提交 → 上传 OpenList（原件与发布正文）→ 推送并核对；不加 --go 只预演
   barking scan-rows <期次目录> [--dry-run]  更新往期目录、daily-scan 的速览已收与已发过行
   barking status <期次目录>                 按文件、lint 与 git 状态列出本期阶段与下一步
   barking handoff <期次目录> --groups \"A=主题,B=速览\" [--note 要点]... [--force] [--out 文件] | --index | --slices  生成取证派工单，--slices 按组切片；--index 手动重建历史派工索引

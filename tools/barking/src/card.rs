@@ -108,11 +108,16 @@ pub const COVER_WIDE_OUT: &str = "00-cover-wide.png";
 /// keep the wide one they were published with (EDITORIAL.md 纠错: no rewrites).
 pub const WIDE_COVER_UNTIL: u32 = 2612_1204;
 /// Issues dated on or after this open a main post's images with its 吠点卡:
-/// no 省流卡, each post's 吠点卡 before its 事件卡, the 速览聚合图 last, and
+/// no 省流卡, each post's 吠点卡 before its 事件卡, the 速览聚合图 last (until
+/// [`ROUNDUP_FIRST_FROM`]), and
 /// `barking review --visual` without the text cards (Develata, 2026-12-19:
 /// the second image should already be the 吠点). Earlier issues keep the order they were published with (EDITORIAL.md 纠错: no rewrites). Applied
 /// in one place, [`CardRules::dated`].
 pub const BARK_FIRST_FROM: u32 = 2612_1218;
+/// Issues dated on or after this put the 速览聚合图 right after the cover, as
+/// 01, and its main-post entries point to the cards that follow (Develata,
+/// 2026-12-22). 1218–1220 keep it last. Applied in [`CardRules::dated`].
+pub const ROUNDUP_FIRST_FROM: u32 = 2612_1221;
 /// Mascot on the template covers, relative to the repo root.
 const AVATAR: &str = "common_images/profile_picture.png";
 /// 速览 entries per issue, main-post entries included (EDITORIAL.md 速览).
@@ -456,7 +461,7 @@ impl Spec {
         }
         // Cards find their heading by tag, so a shared one would put the first
         // post's heading on the second post's cards.
-        if self.layout.roundup_last {
+        if self.layout.bark_first {
             let tags: Vec<&str> = self.main_entries().map(|r| r.tag.as_str()).collect();
             if let Some((_, t)) = (tags.iter().enumerate()).find(|(i, t)| tags[..*i].contains(t)) {
                 errs.push(format!(
@@ -722,8 +727,8 @@ impl Spec {
     /// relative to `images/`. Old layout: the rendered files only, as flat
     /// `00-…` names. From [`PUBLISH_FROM`]: the whole of `images/publish/`,
     /// the covers first, then numbered 01, 02, … without gaps. The 速览聚合图
-    /// follows the covers (and the 省流卡), or from [`BARK_FIRST_FROM`] closes
-    /// the set.
+    /// follows the covers (and the 省流卡); from [`BARK_FIRST_FROM`] until
+    /// [`ROUNDUP_FIRST_FROM`] it closes the set.
     pub fn items(&self) -> Vec<(String, Job<'_>)> {
         if self.publish {
             self.publish_items()
@@ -1129,6 +1134,12 @@ pub(crate) fn issue_key(dir: &Path) -> Option<u32> {
             .and_then(|n| n.parse::<u32>().ok())
     };
     Some(four(dir.parent())? * 10_000 + four(Some(dir))?)
+}
+
+/// Whether an issue (by [`issue_key`]) opens its upload set with the 速览聚合图
+/// ([`ROUNDUP_FIRST_FROM`]). Unrecognised paths get the current rules.
+pub(crate) fn roundup_first_era(key: Option<u32>) -> bool {
+    key.is_none_or(|k| k >= ROUNDUP_FIRST_FROM)
 }
 
 /// Whether an issue (by [`issue_key`]) uses the `images/publish/` layout.
@@ -2003,7 +2014,12 @@ fn roundup_html(spec: &Spec) -> Result<String, String> {
             continue;
         }
         let (class, see) = if r.main {
-            (" main", r#"<span class="see">详见前页</span>"#)
+            let see = if spec.layout.bark_first && !spec.layout.roundup_last {
+                r#"<span class="see">详见后页</span>"#
+            } else {
+                r#"<span class="see">详见前页</span>"#
+            };
+            (" main", see)
         } else {
             ("", "")
         };
@@ -3111,9 +3127,9 @@ mod tests {
     fn example_spec_parses_and_lists_quoted_texts() {
         let mut spec: Spec =
             toml::from_str(include_str!("../../../templates/cards/example.toml")).unwrap();
-        // The sample is written for the layout of 1218 on.
+        // The sample is written for the layout of 1221 on.
         spec.publish = true;
-        spec.layout = std::mem::take(&mut spec.layout).dated(Some(BARK_FIRST_FROM));
+        spec.layout = std::mem::take(&mut spec.layout).dated(Some(ROUNDUP_FIRST_FROM));
         // The two main-post 速览 titles.
         assert_eq!(spec.quoted_texts().len(), 2);
         assert!(spec.retired_barks().is_empty());
@@ -3126,13 +3142,13 @@ mod tests {
         assert_eq!(
             spec.outputs(),
             [
-                "publish/01-bark-1.png",
-                "publish/02-event-1.png",
-                "publish/03-openai-dns-pause.png",
-                "publish/04-bark-2.png",
-                "publish/05-event-2.png",
-                "publish/06-claude-nine-loop.png",
-                "publish/07-roundup.png",
+                "publish/01-roundup.png",
+                "publish/02-bark-1.png",
+                "publish/03-event-1.png",
+                "publish/04-openai-dns-pause.png",
+                "publish/05-bark-2.png",
+                "publish/06-event-2.png",
+                "publish/07-claude-nine-loop.png",
             ]
         );
     }
@@ -4252,6 +4268,48 @@ note = []
         );
         assert!(!bark_first_era(Some(2612_1217)) && bark_first_era(Some(2612_1218)));
         assert!(bark_first_era(None));
+    }
+
+    #[test]
+    fn roundup_first_issues_put_it_after_the_cover_and_point_forward() {
+        let annots = [annot_toml("late", Some(2)), annot_toml("first", Some(1))].concat();
+        let last = bark_first_spec(&annots);
+        let mut spec = bark_first_spec(&annots);
+        spec.layout = CardRules::default().dated(Some(ROUNDUP_FIRST_FROM));
+        assert!(
+            spec.structure_errors().is_empty(),
+            "{:?}",
+            spec.structure_errors()
+        );
+        assert_eq!(
+            names(&spec),
+            [
+                "publish/01-roundup.png",
+                "publish/02-bark-1.png",
+                "publish/03-event-1.png",
+                "publish/04-first.png",
+                "publish/05-bark-2.png",
+                "publish/06-event-2.png",
+                "publish/07-late.png",
+                "publish/08-bark-3.png",
+                "publish/09-event-3.png",
+            ]
+        );
+        let html = roundup_html(&spec).unwrap();
+        assert!(html.contains(">详见后页<") && !html.contains(">详见前页<"));
+        // 1218–1220 keep their order and wording.
+        let html = roundup_html(&last).unwrap();
+        assert!(html.contains(">详见前页<") && !html.contains(">详见后页<"));
+        assert!(!roundup_first_era(Some(2612_1220)) && roundup_first_era(Some(2612_1221)));
+        // The checks that came with 1218 still apply.
+        spec.roundup[1].tag = "A".into();
+        spec.bark[1].tag = "A".into();
+        spec.event[1].tag = "A".into();
+        assert!(
+            spec.structure_errors()
+                .join("\n")
+                .contains("同一个 tag「A」")
+        );
     }
 
     #[test]

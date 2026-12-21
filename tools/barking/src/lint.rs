@@ -556,8 +556,9 @@ fn lint_structure(
 }
 
 fn is_hashtag_token(tok: &str) -> bool {
-    tok.strip_prefix('#')
-        .is_some_and(|rest| !rest.is_empty() && !rest.contains('#') && !rest.chars().any(char::is_whitespace))
+    tok.strip_prefix('#').is_some_and(|rest| {
+        !rest.is_empty() && !rest.contains('#') && !rest.chars().any(char::is_whitespace)
+    })
 }
 
 fn hashtag_line_error(line: &str) -> Option<String> {
@@ -1248,7 +1249,7 @@ fn lint_publish_dir(
 
     // 1218 on: every image of the set comes from cards.toml (or is the cover),
     // so a listed extra, such as a 省流卡 made by an older build, is an error.
-    if layout.roundup_last
+    if layout.bark_first
         && let Some(spec) = spec
     {
         let made: Vec<String> = (spec.items().iter())
@@ -1364,7 +1365,7 @@ fn lint_cards(
     for msg in card_text_errors(&spec.quoted_texts(), body_lines) {
         sink.error(None, msg);
     }
-    if layout.roundup_last {
+    if layout.bark_first {
         for msg in swapped_heading_errors(spec, body_lines) {
             sink.error(None, msg);
         }
@@ -1889,6 +1890,20 @@ mod tests {
         ];
         let errs = lint_disk("new", "1218", &body, &cards, &order);
         assert!(errs.is_empty(), "{errs:?}");
+
+        // 1221 on: the 速览聚合图 follows the cover, and a listed extra is still
+        // an error.
+        let roundup_first = [
+            "00-cover.png",
+            "01-roundup.png",
+            "02-bark-1.png",
+            "03-event-1.png",
+        ];
+        let errs = lint_disk("rfirst", "1221", &body, &cards, &roundup_first);
+        assert!(errs.is_empty(), "{errs:?}");
+        let errs = lint_disk("rlast", "1221", &body, &cards, &order).join("\n");
+        assert!(errs.contains("publish/01-roundup.png 尚未渲染"), "{errs}");
+        assert!(errs.contains("publish/03-roundup.png 不是本期"), "{errs}");
 
         // Missing, wrong-count, malformed, duplicate, extra-line or blocked
         // hashtags fail on 1218; a `# ` heading in the body still fails.

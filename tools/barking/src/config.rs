@@ -95,7 +95,8 @@ pub struct OffsiteRules {
     /// the last verified upload is sent again.
     pub verified_manifest: bool,
     /// Archive only images under `images/` and images, documents, pages and
-    /// media under `sources/`; refuse symlinks.
+    /// media under `sources/`; refuse symlinks, and do not send the publish
+    /// text along.
     pub materials_only: bool,
 }
 
@@ -225,13 +226,18 @@ pub struct CardRules {
     /// Markup of one 速览 row, relative to the template directory; empty for
     /// the built-in AI-Barking row.
     pub roundup_item: String,
-    /// The 速览聚合图 closes a main post's upload set instead of opening it.
-    /// Not a key: [`CardRules::dated`] sets it from the issue's date.
+    /// The layout of [`crate::card::BARK_FIRST_FROM`] on, with the checks that
+    /// came with it. Not a key: [`CardRules::dated`] sets it from the issue's
+    /// date.
+    #[serde(skip)]
+    pub bark_first: bool,
+    /// The 速览聚合图 closes a main post's upload set instead of opening it
+    /// (1218–1220 only). Not a key, like `bark_first`.
     #[serde(skip)]
     pub roundup_last: bool,
     /// `barking review --visual` attaches only the images a text check cannot
     /// cover (covers, annotated screenshots and their bases). Not a key, like
-    /// `roundup_last`.
+    /// `bark_first`.
     #[serde(skip)]
     pub slim_review: bool,
     /// Which dated keys `barking.toml` wrote itself: those hold for every
@@ -260,6 +266,7 @@ impl Default for CardRules {
             gloss_only: false,
             theme: String::new(),
             roundup_item: String::new(),
+            bark_first: false,
             roundup_last: false,
             slim_review: false,
             written: WrittenKeys::default(),
@@ -271,7 +278,8 @@ impl CardRules {
     /// These rules as they apply to one issue (by `card::issue_key`). The
     /// defaults describe the layout before [`crate::card::BARK_FIRST_FROM`];
     /// from there on a main post's images open with its 吠点卡: no 省流卡, 吠点卡
-    /// before 事件卡, 速览聚合图 last. Both `barking card` and `barking lint` go
+    /// before 事件卡, 速览聚合图 last (from [`crate::card::ROUNDUP_FIRST_FROM`]
+    /// right after the cover again). Both `barking card` and `barking lint` go
     /// through here, so they cannot disagree. One page per news item
     /// (`annot_post = "roundup"`) has no main post to lead with and keeps its
     /// order.
@@ -285,7 +293,8 @@ impl CardRules {
         if !self.written.post_cards {
             self.post_cards = vec![PostCard::Bark, PostCard::Event];
         }
-        self.roundup_last = true;
+        self.bark_first = true;
+        self.roundup_last = !crate::card::roundup_first_era(key);
         self.slim_review = true;
         self
     }
@@ -1009,7 +1018,8 @@ mod tests {
         assert_eq!(c.cards().clone().dated(Some(2612_1217)), *c.cards());
         for key in [Some(first), None] {
             let new = c.cards().clone().dated(key);
-            assert!(!new.tldr && new.roundup && new.roundup_last && new.slim_review);
+            assert!(!new.tldr && new.roundup && new.bark_first && new.slim_review);
+            assert_eq!(new.roundup_last, key.is_some());
             assert_eq!(new.post_cards, [PostCard::Bark, PostCard::Event]);
         }
         // Keys barking.toml writes hold for every issue, even at the default.

@@ -82,7 +82,7 @@ OPENLIST_ROOT = "/ai4edu-radar"
 | `theme` | 无 | 模板目录下的 CSS 文件，填进各卡片模板的 `{{THEME}}` |
 | `roundup_item` | 内置行 | 模板目录下一条速览行的 HTML，占位符 `{{TONE}}`（1–4 循环）、`{{NN}}`、`{{TAG}}`、`{{TEXT}}` |
 
-  1218 期起（`card::BARK_FIRST_FROM`，由 `CardRules::dated` 统一套用，`card` 与 `lint` 共用）主帖期的速览聚合图排在上传顺序最后，`lint` 另查主帖 tag 不重复、速览短标题没有取自别的主帖小节、“正式配图”没有 cards.toml 之外的图，`review --visual` 默认不附文字卡。`annot_post = "roundup"` 的仓库没有主帖，不受影响；速览专帖的速览图仍紧跟封面。
+  1218 期起（`card::BARK_FIRST_FROM`，由 `CardRules::dated` 统一套用，`card` 与 `lint` 共用）主帖期停用省流卡、吠点卡在前；速览聚合图 1218–1220 期排在上传顺序最后，1221 期起（`card::ROUNDUP_FIRST_FROM`）紧跟封面，主帖条目标“详见后页”（此前为“详见前页”）。1218 期起 `lint` 另查主帖 tag 不重复、速览短标题没有取自别的主帖小节、“正式配图”没有 cards.toml 之外的图，`review --visual` 默认不附文字卡。`annot_post = "roundup"` 的仓库没有主帖，不受影响；速览专帖的速览图仍紧跟封面。
 
   速览模板另有 `{{COUNT}}`；`annot_post = "roundup"` 时批注图模板另有 `{{TONE}}`、`{{CATEGORY}}`（该条的 tag）、`{{INDEX}}`（`NEWS 02`，两页时 `NEWS 02 · 1/2`）。互相矛盾的组合（如 `annot_post = "roundup"` 同时有 `post_cards`）加载时报错。版式里没有的卡种，cards.toml 里写了条目也报错。输出尺寸（1080×1440）与起始序号（01）两个现有仓库一致，没有做成键。
 
@@ -109,9 +109,10 @@ roundup_item = "cards/roundup-item.html"
 | `pinned_root` | 空 | 唯一允许写入的归档目录。设了以后：`OPENLIST_ROOT` 须与它一致；`OPENLIST_URL` 须为 HTTPS；不跟随重定向；登录后用 `/api/me` 核对账号基本路径——须是 `/`、该目录，或本机键 `OPENLIST_ACCOUNT_BASE_PATH` 指明的路径 |
 | `foreign_dirs` | `[]` | 账号基本路径里不许出现的目录名（不分大小写）：别的项目的归档 |
 | `verified_manifest` | false | `sources/offsite.tsv` 只在全部上传并核对后写，首行 `# openlist: size-verified`；只列清单时写 `sources/offsite-local.tsv`（应在 `.gitignore`）；远端大小一致、但本地指纹与上次核对不同的文件重传；上传前文件变了则报错。不能与 `[publish] steps` 的 `offsite` 同用 |
-| `materials_only` | false | 只归档 `images/` 下的图片与 `sources/` 下的图片、文档、网页、音视频；隐藏文件与控制字符文件名跳过，符号链接拒绝 |
+| `materials_only` | false | 只归档 `images/` 下的图片与 `sources/` 下的图片、文档、网页、音视频；隐藏文件与控制字符文件名跳过，符号链接拒绝；也不附传发布正文 |
 
   任何仓库的 `offsite --upload`（含 `ship`）在写清单和发请求之前拒绝：凭据或会话状态类文件名、含反斜杠的文件名、旧 `offsite.tsv` 有而本地没有的条目。一次传多期时，先查完全部期次、列完全部远端目录，任何一处不过就什么都不写、不传。只列清单（不带 `--upload`）只检查旧清单能读、文件名记得下。规则与账号取期次所在仓库的配置，与启动目录无关。
+  `offsite --upload`（含 `ship`）另把 `doc_<MMDD>_publish.txt` 传到期次目录下：它的存档是 Git，所以不进 `offsite.tsv`；每次都重传，因为汉字换汉字大小不变，按大小判重会漏。`--text-only` 只传正文，不枚举原件、不读写清单，原件不在本机的旧期次也能用。
   清单严格解析：`#` 行与空行之外每行须是“路径、字节数、64 位 SHA-256”三栏，坏行报错，不会在重写时丢掉；含制表符或换行的文件名拒绝；以 `#` 开头的文件名也拒绝（会被读成注释），旧清单里形如数据行的 `#` 行报错；清单先写同目录新建的独占临时文件再改名替换，不复用已存在的同名文件。不加锁：同一仓库上并发运行 `offsite`、`ship`、`publish-check` 不受支持。
   远端错误只报归类文字（HTTP 状态、接口 code、超时等），不回显服务器返回的内容与请求库的错误文本；目录按归档根下的相对路径打印。列目录要求 HTTP 成功、条目带名称、类型与大小；只有接口 code 为 500 且明确回 `object not found` 才当作新目录（OpenList `fs/list` 的写法），同样字样配其它 code 或缺 code 都中止上传。上传前还在期次目录（或 `sources/`）试建临时文件，写不进就不传；同一期次在一次命令里给两遍只传一遍；一次传多期时先离线读完全部仓库的账号设置，再登录第一个。
   固定归档根按账号基本路径换算：基本路径是固定根的前几段时去掉这几段（`/team` + `/team/radar` → `/radar`）；本机用 `OPENLIST_ACCOUNT_BASE_PATH` 指明的其它基本路径视为固定根的上级目录；位于固定根之内的基本路径拒绝。
