@@ -1,0 +1,433 @@
+Один флаг `is_public` на $31,337: разбор утечки заголовков чатов Gemini и чеклист изоляции SSE/WebSocket-стримов / Хабр
+
+ [/ru/feed]Все потоки [/ru/articles/]
+ [/ru/search/]
+ [/ru/sandbox/start/]
+
+Войти [https://habr.com/kek/v1/auth/habrahabr/?back=/ru/articles/1123064/&hl=ru]
+
+ [https://habr.com/ru/users/nokazoo_dev/]nokazoo_dev [https://habr.com/ru/users/nokazoo_dev/]1 час назад
+
+Краткое содержание статьи
+
+Один флаг `is_public` на $31,337: разбор утечки заголовков чатов Gemini и чеклист изоляции SSE/WebSocket-стримов [/ru/articles/1123064/]
+
+Средний
+
+9 мин
+2.7K
+
+Информационная безопасность * [/ru/hubs/infosecurity/]Искусственный интеллект [/ru/hubs/artificial_intelligence/]Веб-разработка * [/ru/hubs/webdev/]Программирование * [/ru/hubs/programming/]
+
+Туториал
+
+19 декабря 2026 года исследователь Paul Koeck опубликовал разбор [https://paul.koeck.dev/writeups/gemini-chat-titles] уязвимости в веб-версии Gemini. Он подключился к внутреннему сервису уведомлений Google под названием Punctual без аккаунта Google, без cookies и без OAuth-токена, и стал получать события о чужих чатах. В каждом событии был заголовок чата, который Gemini сгенерировал по запросу пользователя, причём ещё пока задача выполнялась.
+
+Причина оказалась в одном свойстве объектов. У каждого объекта в Punctual есть владелец, и у персональных уведомлений Gemini владелец был выставлен в is_public. ID пользователя входил в путь, по которому сервис сопоставлял события с подпиской, но приватными эти события не делал. Google выплатил за находку $31,337 по программе Vulnerability Reward Program. Разбор пригодится тем, кто пишет AI-приложения, бэкенды с SSE или WebSocket и MCP-серверы: долгий стрим живёт минутами и часами, и проверка прав только на входе в него легко превращается в такую же ошибку.
+
+Как браузер Gemini узнаёт, что задача закончилась
+
+Некоторые задачи Gemini выполняются долго. По описанию Koeck, за обновления отвечает Punctual: браузер сообщает сервису, какие изменения ему интересны, а Punctual присылает их потоком. Такую подписку Google называет watch.
+
+Каждое изменение адресуется путём объекта, то есть списком типизированных значений. Watch умеет совпадать только с началом пути, поэтому подписка работает как фильтр по префиксу. В той части пути, которую запрашивал браузер, стоял ID самого пользователя.
+
+Отсюда вопрос: он видит только свои обновления потому, что другие ему недоступны, или потому, что его браузер просто их не запрашивал? Проверка была простой. Он убрал из watch фильтр по своему аккаунту и ожидал ошибку. Watch открылся, и пошли обновления по чужим чатам. Затем он повторил то же самое без входа в аккаунт и получил ту же ленту.
+
+PoC состоял из четырёх HTTP-запросов через WebChannel поверх HTTPS:
+
+Открыть сессию Punctual и получить session token.
+
+Открыть WebChannel и получить channel ID.
+
+Зарегистрировать watch.
+
+Читать поток событий изменений из канала.
+
+Первые два шага лишь подтверждали, что запросы идут от одного клиента. Область подписки определялась на третьем шаге, а заголовки приходили на четвёртом.
+
+Где сломалась изоляция
+
+Проверка доступа в Punctual была, и Koeck показал, как она работает. Когда он без входа запрашивал приватные объекты, сервис отвечал [16] UNAUTHENTICATED. Но персональные уведомления Gemini были помечены владельцем is_public, поэтому для них эта проверка не срабатывала.
+
+Чтобы убедиться, что сервис не возвращает просто присланные ему данные, автор прогнал контрольные запросы без входа в аккаунт:
+
+Запрос без входа
+
+Watch
+
+Что пришло
+
+Приватные объекты
+
+Отклонён
+
+Потока нет
+
+Топик с опечаткой
+
+Принят
+
+Ничего
+
+Выдуманный ID пользователя
+
+Принят
+
+Ничего
+
+Лента Gemini
+
+Принят
+
+Заголовки и ID чатов разных аккаунтов
+
+Событие в ленте выглядело так (данные синтетические, структура из отчёта):
+
+{
+ "objectPath": {
+ "parts": [
+ { "string": "aaaaaaaaaaaaaaaaaaaaa" },
+ { "string": "demo-chat-train" },
+ { "string": "Vienna to Zurich by Train" },
+ { "string": "in_progress" },
+ { "string": "demo-turn-train" }
+ ]
+ },
+ "changeTimeMicros": "946684800000000",
+ "isDirect": true,
+ "isReplay": false
+}
+
+ [https://sourcecraft.dev/]
+
+В parts[2] лежал текст заголовка, и он появлялся уже при статусе in_progress. В parts[0] был стабильный псевдонимный идентификатор, одинаковый у событий одного пользователя. Имени он не раскрывал, зато позволял связать разные чаты одного человека в одну историю. Кроме того, в событии были ID чата, ID хода, статус, версия и метки времени. Полных запросов и ответов Gemini в событиях не было, и выгрузить историю чата из этой ленты было нельзя. При этом заголовки как раз и нужны, чтобы понять содержание чата, не открывая его.
+
+Koeck пишет, что считал события скриптом и не читал чужие заголовки.
+
+Почему такая ошибка опаснее обычного IDOR в REST
+
+В классическом IDOR атакующему нужен идентификатор чужого объекта, и перебор можно замедлить лимитами и неугадываемыми ID. Здесь идентификатор не понадобился: сервис сам рассылал события всех пользователей тому, кто подписался на ленту без фильтра. Жертве достаточно было, чтобы её чат получил обновление с заголовком.
+
+Кроме того, фильтр по префиксу пути выглядел как ограничение доступа, хотя был только условием выборки. Клиент решал, что запросить, а сервер должен был решать, что клиенту можно отдать. Если эти роли совпадают в одном поле запроса, изоляция держится на честности клиента.
+
+Как Google исправил и как проверяли исправление
+
+По таймлайну из отчёта:
+
+7 сентября 2026 года Koeck сообщил об утечке в Google.
+
+10 сентября Google принял отчёт и завёл баг для продуктовой команды.
+
+19 ноября Google отметил проблему как исправленную, через 70 дней после принятия отчёта.
+
+28 ноября автор повторил исходный тест без входа в аккаунт.
+
+3 декабря программа Google VRP подтвердила награду $31,337.
+
+На повторной проверке Punctual по-прежнему принимал watch, но события по чатам больше не приходили, и другие топики Gemini из отчёта тоже молчали. Что именно изменил Google внутри, автор не знает.
+
+Из этого следует вывод для тестов. Если смотреть только со стороны постороннего клиента, тишина означает одно из двух: либо доступ закрыт, либо события вообще перестали доставляться, например из-за сбоя. Отличить эти случаи можно, только если параллельно открыт браузер владельца чата и видно, что он своё обновление получил. Поэтому регрессионный тест на изоляцию стрима должен проверять обе стороны: владелец получает событие, а чужой аккаунт и анонимный клиент не получают.
+
+Почему AI-приложения и MCP-серверы особенно уязвимы
+
+Похожая схема встречается в любом сервисе, где сервер сам присылает клиенту события: в потоковой выдаче ответа модели, в уведомлениях о завершении фоновых задач агента, в событиях инструментов MCP. Вот где обычно возникают похожие ошибки.
+
+Долгие соединения. SSE-поток, Streamable HTTP в MCP или WebSocket живут долго. Если права проверили один раз при открытии, отзыв доступа, выход из аккаунта или смена владельца объекта не закроют уже открытый стрим.
+
+Переподключение. Клиент SSE при обрыве переподключается сам и присылает Last-Event-ID, чтобы получить пропущенные события. Если при возобновлении права не проверяются заново, старый клиент может дочитать историю уже чужой или закрытой сессии.
+
+Кеширование на прокси. Если nginx, CDN или другой промежуточный узел закеширует ответ text/event-stream без учёта авторизации, следующий клиент может получить чужой поток из кеша.
+
+Общие брокеры. В Redis Pub/Sub есть PSUBSCRIBE с шаблонами, в NATS подписка на > отдаёт все сообщения. Если имя канала собирается из данных клиента, один символ шаблона превращает подписку на свою сессию в подписку на все.
+
+Токены в query string. Браузерный EventSource не умеет задавать заголовок Authorization, поэтому токен часто кладут в URL. Такие URL попадают в логи прокси, CDN и в заголовок Referer.
+
+MCP-сессии. В Streamable HTTP сервер может выдать Mcp-Session-Id, и клиент дальше шлёт его в каждом запросе. Спецификация прямо говорит, что серверы с авторизацией обязаны проверять все входящие запросы и не должны использовать сессию для аутентификации, а идентификатор сессии стоит связывать с пользователем, например ключом <user_id>:<session_id>.
+
+Шаблон 1. Проверка владельца сессии при открытии SSE-стрима
+
+Ниже типовые инженерные шаблоны, написанные для этой статьи, без связи с кодом Google.
+
+Пример на FastAPI. Стрим открывается только после того, как сервер убедился, что сессия принадлежит текущему пользователю и его арендатору. Имя канала собирает сервер, клиент его не передаёт.
+
+# pip install fastapi uvicorn redis
+import re
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from redis.asyncio import Redis
+
+app = FastAPI()
+redis = Redis.from_url("redis://localhost:6379", decode_responses=True)
+SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$") # никаких *, ?, >, точек
+
+async def current_principal(request: Request) -> dict:
+ # Проверка токена из cookie или заголовка Authorization.
+ # Возвращает {"tenant_id": ..., "user_id": ...} или бросает 401.
+ ...
+
+async def load_session(session_id: str) -> dict | None:
+ # Загрузка сессии из БД: {"tenant_id": ..., "owner_id": ...}
+ ...
+
+def channel_for(tenant_id: str, user_id: str, session_id: str) -> str:
+ for part in (tenant_id, user_id, session_id):
+ if not SAFE_ID.match(part):
+ raise HTTPException(status_code=400, detail="bad identifier")
+ return f"t:{tenant_id}:u:{user_id}:s:{session_id}"
+
+@app.get("/sessions/{session_id}/events")
+async def session_events(session_id: str, principal: dict = Depends(current_principal)):
+ if not SAFE_ID.match(session_id):
+ raise HTTPException(status_code=400, detail="bad session id")
+
+ session = await load_session(session_id)
+ if (
+ session is None
+ or session["tenant_id"] != principal["tenant_id"]
+ or session["owner_id"] != principal["user_id"]
+ ):
+ # 404, чтобы не подтверждать существование чужой сессии
+ raise HTTPException(status_code=404, detail="not found")
+
+ channel = channel_for(principal["tenant_id"], principal["user_id"], session_id)
+
+ async def stream():
+ pubsub = redis.pubsub()
+ await pubsub.subscribe(channel) # точное имя, без psubscribe
+ try:
+ async for message in pubsub.listen():
+ if message["type"] != "message":
+ continue
+ yield f"data: {message['data']}\n\n"
+ finally:
+ await pubsub.unsubscribe(channel)
+ await pubsub.aclose()
+
+ return StreamingResponse(
+ stream(),
+ media_type="text/event-stream",
+ headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+ )
+
+ [https://sourcecraft.dev/]
+
+Канал здесь строится из данных сервера о владельце, поэтому подменить его через параметр запроса нельзя. Идентификаторы проходят через строгий шаблон, и символы шаблонов Redis и NATS в имя канала не попадут. Чужая сессия отвечает 404, как и несуществующая.
+
+Для долгого стрима стоит периодически, например раз в минуту, заново проверять токен и владельца и закрывать поток, если доступ пропал. При переподключении с Last-Event-ID запрос сначала снова авторизуют и только потом отдают пропущенные события.
+
+Шаблон 2. nginx перед приватным SSE-стримом
+
+Прокси не должен буферизовать и кешировать поток событий, а ответ не должен оседать в общих кешах.
+
+location ~ ^/sessions/[^/]+/events$ {
+ proxy_pass http://app_backend;
+ proxy_http_version 1.1;
+ proxy_set_header Connection "";
+
+ proxy_buffering off;
+ proxy_cache off;
+ proxy_request_buffering off;
+
+ proxy_read_timeout 1h;
+ add_header Cache-Control "no-store, private" always;
+ add_header X-Accel-Buffering "no" always;
+}
+
+ [https://sourcecraft.dev/]
+
+proxy_buffering off отдаёт события клиенту сразу, proxy_cache off запрещает кеш nginx, а Cache-Control: no-store, private запрещает сохранять ответ браузеру и промежуточным кешам. Если перед приложением стоит CDN, кеширование этих путей отключают и в его правилах.
+
+Шаблон 3. Изоляция сессий в MCP-сервере
+
+Спецификация MCP для Streamable HTTP требует проверять заголовок Origin на всех входящих соединениях против DNS rebinding, рекомендует аутентификацию для всех соединений и советует локальному серверу слушать только localhost. Middleware ниже проверяет Origin, достаёт пользователя из токена и сверяет владельца сессии.
+
+// npm i express
+import type { Request, Response, NextFunction } from "express";
+
+const ALLOWED_ORIGINS = new Set(["https://app.example.com"]);
+
+// sessionId -> { subject, tenantId }
+const sessions = new Map<string, { subject: string; tenantId: string }>();
+
+async function authenticate(req: Request): Promise<{ subject: string; tenantId: string } | null> {
+ // Проверка access token, выданного для этого MCP-сервера.
+ return null;
+}
+
+export async function mcpGuard(req: Request, res: Response, next: NextFunction) {
+ const origin = req.header("origin");
+ if (origin && !ALLOWED_ORIGINS.has(origin)) {
+ return res.status(403).json({ error: "origin not allowed" });
+ }
+
+ const user = await authenticate(req);
+ if (!user) return res.status(401).json({ error: "unauthorized" });
+
+ const sessionId = req.header("mcp-session-id");
+ if (sessionId) {
+ const bound = sessions.get(sessionId);
+ if (!bound || bound.subject !== user.subject || bound.tenantId !== user.tenantId) {
+ return res.status(404).json({ error: "session not found" });
+ }
+ }
+
+ res.locals.user = user;
+ next();
+}
+
+ [https://sourcecraft.dev/]
+
+После initialize сервер сохраняет выданный Mcp-Session-Id вместе с subject и tenantId из токена. GET-запрос, открывающий SSE-поток, проходит через тот же middleware, поэтому подключиться к потоку по одному лишь ID сессии не выйдет. Общий канал рассылки на всех клиентов не нужен: спецификация требует отправлять каждое JSON-RPC-сообщение только в один из подключённых потоков.
+
+Чеклист изоляции SSE и WebSocket-стримов
+
+Решите на сервере, кто владелец каждого канала или топика, и храните это рядом с самими данными. Пометка «публичный» на персональных событиях должна быть осознанным решением, а не значением по умолчанию.
+
+Не считайте фильтр подписки проверкой доступа. Даже если клиент запрашивает только свой ID, сервер должен сам ограничивать выдачу владельцем.
+
+Проверяйте права до открытия стрима: аутентификация, арендатор, владелец сессии. Для чужого объекта отвечайте так же, как для несуществующего.
+
+Собирайте имя канала на сервере из проверенных ID и запрещайте символы шаблонов вроде *, ? и >. Подписывайтесь только на точное имя, без PSUBSCRIBE.
+
+Повторно проверяйте права при переподключении, при возобновлении по Last-Event-ID и периодически внутри долгого стрима.
+
+Отключите буферизацию и кеширование приватных стримов на прокси и CDN, отдавайте Cache-Control: no-store.
+
+Не передавайте долгоживущие токены в query string. Если EventSource не позволяет иначе, используйте cookie с HttpOnly или короткий одноразовый билет для конкретного стрима.
+
+Напишите регрессионный тест с тремя клиентами: владелец, другой аккаунт и аноним. Тест проходит, только если владелец получил событие, а двое других нет.
+
+Для MCP-серверов к этому списку добавляются проверка Origin на всех соединениях, привязка Mcp-Session-Id к аутентифицированному пользователю и отказ от использования сессии как способа аутентификации.
+
+Разборы таких архитектурных ошибок и практические чеклисты по ИИ-агентам выходят в Telegram-канале https://t.me/newwayai [https://t.me/newwayai]
+
+Теги:
+
+информационная безопасность [/ru/search/?target_type=posts&order=relevance&q=[%D0%B8%D0%BD%D1%84%D0%BE%D1%80%D0%BC%D0%B0%D1%86%D0%B8%D0%BE%D0%BD%D0%BD%D0%B0%D1%8F+%D0%B1%D0%B5%D0%B7%D0%BE%D0%BF%D0%B0%D1%81%D0%BD%D0%BE%D1%81%D1%82%D1%8C]]
+
+gemini [/ru/search/?target_type=posts&order=relevance&q=[gemini]]
+
+контроль доступа [/ru/search/?target_type=posts&order=relevance&q=[%D0%BA%D0%BE%D0%BD%D1%82%D1%80%D0%BE%D0%BB%D1%8C+%D0%B4%D0%BE%D1%81%D1%82%D1%83%D0%BF%D0%B0]]
+
+sse [/ru/search/?target_type=posts&order=relevance&q=[sse]]
+
+websocket [/ru/search/?target_type=posts&order=relevance&q=[websocket]]
+
+mcp [/ru/search/?target_type=posts&order=relevance&q=[mcp]]
+
+pub-sub [/ru/search/?target_type=posts&order=relevance&q=[pub-sub]]
+
+изоляция данных [/ru/search/?target_type=posts&order=relevance&q=[%D0%B8%D0%B7%D0%BE%D0%BB%D1%8F%D1%86%D0%B8%D1%8F+%D0%B4%D0%B0%D0%BD%D0%BD%D1%8B%D1%85]]
+
+Хабы:
+
+Информационная безопасность [/ru/hubs/infosecurity/]
+
+Искусственный интеллект [/ru/hubs/artificial_intelligence/]
+
+Веб-разработка [/ru/hubs/webdev/]
+
+Программирование [/ru/hubs/programming/]
+
+0
+
+0
+
+0 [/ru/articles/1123064/comments/]
+
+ [https://habr.com/ru/users/nokazoo_dev/]
+
+4K+
+
+Охват за 30 дней
+
+0
+
+Карма
+
+Максим Почекутов@nokazoo_dev [https://habr.com/ru/users/nokazoo_dev/]
+
+Пользователь
+
+Подписаться
+
+ Комментировать [/ru/articles/1123064/comments/]
+
+ЕЖЕДНЕВНЫЙ ХАБР | 21 ДЕК 2026 [/ru/packs/daily/278/]
+58K
+
+Как Т‑Банк и MAX учат пользователей отключать защиту (и при чём тут Сбер) [/ru/articles/1122538/]
+
+В 03:05 ночи Т‑Банк прислал мне пуш. Не о подозрительном переводе и не о входе с нового устройства. Банк решил, что мне пора обновить его приложение, чтобы сохранить доступ. И, разумеется, для этого понадобится дополнительное разрешение.
+
+Я, вообще‑то, установил Т‑Банк из Galaxy Store. На моём Samsung есть магазин приложений, предусмотренный производителем телефона, и банк в этом магазине присутствует. Что мешает мне обновить его оттуда?
+
+Как выяснилось, вопрос этот можно адресовать не только Т‑Банку.
+
+8.8.8.8 из России: NXDOMAIN на YouTube и WhatsApp приходит от MSK-IX [/ru/articles/1122314/]
+
+Кнопочный телефон, Raspberry Pi и Николай, или Как я автоматизировал нежелание брать трубку [/ru/articles/1122534/]
+
+Почему ваша локальная модель глупее, чем кажется, и как это исправить — полезные ресурсы по теме [/ru/articles/1122628/]
+
+2Ещё [/ru/packs/daily/278/]
+
+Публикации
+
+Лучшие за суткиПохожие
+
+Показать лучшие за всё время
+
+Ваш аккаунт
+
+Войти [/kek/v1/auth/habrahabr/?back=/ru/articles/1123064/&hl=ru]
+
+Регистрация [/kek/v1/auth/habrahabr-register/?back=/ru/articles/1123064/&hl=ru]
+
+Разделы
+
+Статьи [/ru/articles/]
+
+Хабы [/ru/hubs/]
+
+Компании [/ru/companies/]
+
+Авторы [/ru/users/]
+
+Песочница [/ru/sandbox/]
+
+Хабр Бизнес [https://business.habr.com]
+
+Информация
+
+Устройство сайта [/ru/docs/help/]
+
+Для авторов [/ru/docs/authors/codex/]
+
+Для компаний [/ru/docs/companies/corpblogs/]
+
+Документы [/ru/docs/docs/transparency/]
+
+Соглашение [https://account.habr.com/info/agreement/?hl=ru_RU]
+
+Конфиденциальность [https://account.habr.com/info/confidential/?hl=ru_RU]
+
+Услуги
+
+Корпоративный блог [https://company.habr.com/ru/corporate-blogs/]
+
+Медийная реклама [https://company.habr.com/ru/advertising/]
+
+Нативные проекты [https://company.habr.com/ru/native-special/]
+
+Образовательные программы [https://company.habr.com/ru/education-programs/]
+
+Стартапам [https://company.habr.com/ru/hello-startup/]
+
+Хабр Оплата [/ru/docs/misc/payment/]
+
+Хабр Продукты [/ru/docs/misc/products/]
+
+ [https://vk.com/habr] [https://telegram.me/habr_com] [http://www.youtube.com/@Habr_com] [https://dzen.ru/habr]
+ Настройка языкаТехническая поддержка [/ru/feedback/]На информационном ресурсе применяются рекомендательные технологии [https://habr.com/docs/docs/recommendation-rules]
+© 2006–2026, Habr [https://company.habr.com/]

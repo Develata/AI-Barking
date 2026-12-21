@@ -1,0 +1,229 @@
+0 logins, 4 requests: Gemini titles streamed live - DEV Community
+
+ Skip to content [#main-content]
+
+ [/]
+
+ Powered by Algolia
+
+ [https://www.algolia.com/developers/?utm_source=devto&utm_medium=referral]
+
+ Log in
+ [/enter?signup_subforem=1]
+
+ Create account
+ [/enter?signup_subforem=1&state=new-user]
+
+DEV Community
+
+ Add reaction
+
+ Like
+
+ Unicorn
+
+ Exploding Head
+
+ Raised Hands
+
+ Fire
+
+ Jump to Comments
+
+ Save
+
+ Boost
+
+Pick as gem
+
+ Copy link
+
+Copied to Clipboard
+
+ Share to X
+ [https://twitter.com/intent/tweet?text=%220%20logins%2C%204%20requests%3A%20Gemini%20titles%20streamed%20live%22%20by%20frank%20chu%20%23DEVCommunity%20https%3A%2F%2Fdev.to%2Ffrankchu%2F0-logins-4-requests-gemini-titles-streamed-live-45l0]
+
+ Share to LinkedIn
+ [https://www.linkedin.com/shareArticle?mini=true&url=https%3A%2F%2Fdev.to%2Ffrankchu%2F0-logins-4-requests-gemini-titles-streamed-live-45l0&title=0%20logins%2C%204%20requests%3A%20Gemini%20titles%20streamed%20live&summary=Zero%20logins%2C%20four%20requests%2C%20a%20live%20feed%20of%20Gemini%20chat%20titles.%20I%20rebuilt%20the%20prefix-watch%20mechanism%20in%20miniature%3A%20dropping%20one%20filter%20widens%20delivery%201000x.&source=DEV%20Community]
+
+ Share to Facebook
+ [https://www.facebook.com/sharer.php?u=https%3A%2F%2Fdev.to%2Ffrankchu%2F0-logins-4-requests-gemini-titles-streamed-live-45l0]
+
+ Share to Mastodon
+ [https://s2f.kytta.dev/?text=https%3A%2F%2Fdev.to%2Ffrankchu%2F0-logins-4-requests-gemini-titles-streamed-live-45l0]
+
+ Share Post via... [#]
+
+ Report Abuse [/report-abuse]
+
+ [https://media2.dev.to/dynamic/image/width=1000,height=420,fit=cover,gravity=auto,format=auto/https%3A%2F%2Fraw.githubusercontent.com%2Ffrankchu91%2FWhatTechPost%2Fmain%2Fpublished%2F2026-12-21-gemini-0-logins%2Fcover.png]
+
+ [/frankchu]
+
+ frank chu [/frankchu]
+
+ Posted on Dec 21
+
+ 0 logins, 4 requests: Gemini titles streamed live
+
+ #ai [/t/ai]
+ #security [/t/security]
+ #gemini [/t/gemini]
+ #discuss [/t/discuss]
+
+Zero logins and four HTTP requests were enough to receive a live feed of other people's Gemini chat titles, according to Paul Koeck's December 19 write-up. The access check existed — private objects correctly returned [16] UNAUTHENTICATED — but Gemini's per-user notifications had their owner set to is_public, so the user ID in the subscription path was a filter, not a lock.
+
+I did not touch the real feed; Google marked the bug fixed on November 19 and Koeck confirmed on November 28 that his signed-out test received no conversation events. What I did is rebuild the mechanism in miniature, because the bug is a design pattern, not a Gemini quirk: prefix-matched pub/sub where the client supplies the prefix.
+
+ [#the-mechanism-in-his-account]
+ The mechanism, in his account
+
+Long-running Gemini tasks notify the browser through Punctual, Google's change-streaming service. The browser registers a watch — a prefix of an object path — and Punctual streams matching changes. Koeck noticed his own user ID in the path his browser requested, dropped that filter, and the watch still opened. Updates arrived for chats that were not his. Signed out, no cookies, no OAuth token: same feed.
+
+His controls are the cleanest part of the report:
+
+signed out, private objects -> rejected, [16] UNAUTHENTICATED
+signed out, typo'd topic -> accepted, nothing arrives
+signed out, made-up user ID -> accepted, nothing arrives
+signed out, Gemini feed, no filter -> chat titles + IDs across accounts
+
+Each event's path was [user_id, chat_id, title, status, turn_id] — the generated chat title itself sat in parts[2], present while the task was still in_progress. No full prompts, no replies, no chat history. But a title is a summary the product writes precisely so you can tell what a chat was about without opening it, and parts[0] was a stable pseudonymous ID, so successive titles linked to the same account.
+
+ [#my-toy-model-of-the-same-shape]
+ My toy model of the same shape
+
+events = [(f"u{u}", f"c{u}-{c}", f"title-{u}-{c}", status, f"t{u}-{c}")
+ for u in range(1000) for c in range(5)
+ for status in ("in_progress", "completed")]
+
+def deliver(prefix, owner_public, authed):
+ if not owner_public and not authed:
+ return None # UNAUTHENTICATED
+ return [e for e in events if list(e[:len(prefix)]) == prefix]
+
+events total=10000 mine=10 unfiltered_public=10000 ratio=1000x
+unique chats=5000 events/unique=2.0 naive overcount=100%
+users linked=1000 titles/user min=5 max=5
+private objects, signed out -> None (rejected)
+
+Three numbers generalize beyond my synthetic 1,000 users. First, the amplification is exactly the user count: dropping one path component widens delivery from 1 account to every account publishing on the topic, and the server cannot tell a malicious omission from a legitimate broad subscription if the owner flag says public. Second, events double-count chats — in_progress plus completed for the same turn — so anyone estimating exposure from event volume without deduplicating on chat ID overstates by 2x; Koeck says he counted events with a script and did not read titles, which is the right restraint and also means the true affected-chat count is not public. Third, linkage is perfect by construction: a stable first path component groups every title by account with zero inference. Pseudonymous is not anonymous when the same pseudonym signs a salary question, a notice-period question, and a train ticket.
+
+ [#the-timeline-is-the-other-number]
+ The timeline is the other number
+
+Sep 7 reported to Google
+Sep 10 accepted, bug filed (+3 days)
+Nov 19 marked fixed (+73 days from report)
+Nov 28 signed-out retest: watch accepted, no events
+Dec 19 write-up published (+103 days from report)
+
+Seventy-three days from report to fix for a feed readable without an account. I cannot tell from outside how much of that was engineering versus queue, and Koeck explicitly does not know what Google changed internally. His sharpest point is about the retest: after the fix, the watch was still accepted and simply stayed quiet — which looks identical, from a signed-out browser, to the owner also receiving nothing. A regression test needs three clients (owner, another account, signed out) and only passes when the owner gets the event and the other two do not. "The leak stopped" and "the feature broke" produce the same silence.
+
+My read: this is the pub/sub version of a classic IDOR, one layer up. REST IDORs ask "can I fetch your object by guessing its ID?" Subscription systems must also ask "can I widen my watch until it includes your objects?" If authorization lives in an owner flag on the topic while scoping lives in a client-supplied path prefix, those two must agree — per-user data on a public topic is a contradiction the type system should reject, not a configuration a reviewer might catch. Next time you audit a notification system, don't just check who can open the chat. Check who gets told it changed.
+
+Sources: Paul Koeck, "How I Got a Live Feed of Everyone's Gemini Chat Titles" (2026-12-19), https://paul.koeck.dev/writeups/gemini-chat-titles [https://paul.koeck.dev/writeups/gemini-chat-titles] — mechanism, controls, and timeline are his; the 1,000-user model and its ratios are mine, run locally on synthetic events. I did not access Gemini's feed.
+
+ Top comments (0)
+
+ Subscribe
+
+ Submit
+ Preview
+ Dismiss [/404.html]
+
+ Code of Conduct [/code-of-conduct]
+ •
+ Report abuse [/report-abuse]
+
+ frank chu
+
+ [/frankchu]
+
+ Follow
+
+ Work
+
+ Meta
+
+ Joined
+
+ Jul 21, 2026
+
+ More from frank chu [/frankchu]
+
+ 15,000 messages: OpenAI agents planned a wedding
+
+ #ai
+ #agents
+ #openai
+ #discuss
+
+ [/frankchu/15000-messages-openai-agents-planned-a-wedding-14o]
+
+ 100x cheaper engineers: geohot says IP is over
+
+ #ai
+ #career
+ #opensource
+ #discuss
+
+ [/frankchu/100x-cheaper-engineers-geohot-says-ip-is-over-58j3]
+
+ DEV Community [/] — A space to discuss and keep up software development and manage your software career
+
+ Home
+ [/]
+
+ DEV Challenges
+ [/challenges]
+
+ DEV++
+ [/++]
+
+ Videos
+ [/videos]
+
+ DEV Help
+ [/help]
+
+ Advertise on DEV
+ [/advertise]
+
+ Organization Accounts
+ [/organizations]
+
+ Organization Showcase
+ [/orgs]
+
+ About
+ [/about]
+
+ Contact
+ [/contact]
+
+ DEV Shop
+ [https://shop.forem.com/]
+
+ MLH
+ [https://mlh.io/]
+
+ Code of Conduct
+ [/code-of-conduct]
+
+ Privacy Policy
+ [/privacy]
+
+ Terms of Use
+ [/terms]
+
+Built on Forem [https://www.forem.com] — the open source [https://dev.to/t/opensource] software that powers DEV [https://dev.to] and other inclusive communities.
+
+Made with love and Ruby on Rails [https://dev.to/t/rails]. DEV Community © 2016 - 2026.
+
+ We're a place where coders share, stay up-to-date and grow their careers.
+
+ Log in
+ [/enter?signup_subforem=1]
+
+ Create account
+ [/enter?signup_subforem=1&state=new-user]
