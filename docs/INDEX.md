@@ -96,3 +96,4 @@
 | 2026 / 1220 | [EIM1游戏办婚礼，员工误配致联网](2612/1220/doc_1220_publish.txt) | [配图说明](2612/1220/images/README.md) | [来源入口](2612/1220/sources/README.md) |
 | 2026 / 1221 | [VS Code开文件夹可执行代码？已修复](2612/1221/doc_1221_publish.txt) | [配图说明](2612/1221/images/README.md) | [来源入口](2612/1221/sources/README.md) |
 | 2026 / 1222 | [OpenAI自报至少41次暂停模型输出](2612/1222/doc_1222_publish.txt) | [配图说明](2612/1222/images/README.md) | [来源入口](2612/1222/sources/README.md) |
+| 2026 / 1223 | [OpenAI改口：员工故意移除安全监控](2612/1223/doc_1223_publish.txt) | [配图说明](2612/1223/images/README.md) | [来源入口](2612/1223/sources/README.md) |
