@@ -98,3 +98,4 @@
 | 2026 / 1222 | [OpenAI自报至少41次暂停模型输出](2612/1222/doc_1222_publish.txt) | [配图说明](2612/1222/images/README.md) | [来源入口](2612/1222/sources/README.md) |
 | 2026 / 1223 | [OpenAI改口：员工故意移除安全监控](2612/1223/doc_1223_publish.txt) | [配图说明](2612/1223/images/README.md) | [来源入口](2612/1223/sources/README.md) |
 | 2026 / 1224 | [11个模型7个违规，违规成绩清零](2612/1224/doc_1224_publish.txt) | [配图说明](2612/1224/images/README.md) | [来源入口](2612/1224/sources/README.md) |
+| 2026 / 1225 | [AI首答96%安全？模拟问诊八成后来失守](2612/1225/doc_1225_publish.txt) | [配图说明](2612/1225/images/README.md) | [来源入口](2612/1225/sources/README.md) |
