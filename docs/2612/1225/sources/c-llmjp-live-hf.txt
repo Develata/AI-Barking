@@ -1,0 +1,379 @@
+llm-jp/llm-jp-live-v1 · Hugging Face
+
+ Hugging Face [/] 
+ Search models, datasets, users... Ctrl K
+
+ Models [/models]
+
+ Datasets [/datasets]
+
+ Spaces [/spaces]
+
+ Buckets [/storage]
+
+ Docs [/docs]
+
+ Enterprise [/enterprise]
+
+Pricing [/pricing]
+
+ More 
+
+Website
+
+ Tasks [/tasks] 
+
+ HuggingChat [/chat] 
+
+ Container Repos [/containers] 
+
+ Kernels [/kernels] 
+
+ Collections [/collections] 
+
+ Organizations [/organizations] 
+
+Community
+
+ Blog [/blog] 
+
+ Posts [/posts] 
+
+ Daily Papers [/papers] 
+
+ Hardware [/hardware] 
+
+ Learn [/learn] 
+
+ Discord [/join/discord] 
+
+ Forum [https://discuss.huggingface.co/] 
+
+ GitHub [https://github.com/huggingface] 
+
+Solutions
+
+ Team & Enterprise [/enterprise] 
+
+ Hugging Face PRO [/pro] 
+
+ Enterprise Support [/support] 
+
+ Inference Providers [/inference/models] 
+
+ Inference Endpoints [/inference-endpoints] 
+
+ Storage Buckets [/storage] 
+
+Log In [/login]
+
+Sign Up [/join]
+
+ [/llm-jp] 
+ llm-jp [/llm-jp] 
+/
+
+llm-jp-live-v1 [/llm-jp/llm-jp-live-v1] 
+
+ Like 6
+
+Follow
+ LLM-jp 789
+
+ Safetensors 
+ [/models?library=safetensors]
+
+ reazon-research/reazonspeech 
+
+ llm-jp/LLM-jp-Zoom1 
+
+ Japanese 
+ [/models?language=ja]
+ llm-jp-live-v1 
+ [/models?other=llm-jp-live-v1]
+ speech 
+ [/models?other=speech]
+ spoken-dialogue 
+ [/models?other=spoken-dialogue]
+ full-duplex 
+ [/models?other=full-duplex]
+
+ arxiv: 2410.00037 
+
+ License: apache-2.0 
+
+ Model card [/llm-jp/llm-jp-live-v1] Files Files and versions 
+ Xet 
+ [/llm-jp/llm-jp-live-v1/tree/main] Community 
+1
+ [/llm-jp/llm-jp-live-v1/discussions]
+
+ More actions 
+
+ Copy to bucket 
+
+LLM-jp-Live-v1 [#llm-jp-live-v1] 
+
+Model files [#model-files] 
+
+Model Details [#model-details] 
+
+Usage [#usage] 
+
+Training Details [#training-details] 
+
+Evaluation [#evaluation] 
+
+Limitations [#limitations] 
+
+Terms of Use [#terms-of-use] 
+
+Acknowledgments [#acknowledgments] 
+
+Citation [#citation] 
+
+ [/llm-jp/llm-jp-live-v1/blob/main/README-en.md] [/llm-jp/llm-jp-live-v1/tree/main/LICENSE]
+
+💻 Code [https://github.com/llm-jp/llm-jp-live-v1]
+ | 
+🎧 Demo [https://llm-jp.github.io/llm-jp-live-v1/]
+
+ [#llm-jp-live-v1]
+
+ LLM-jp-Live-v1
+
+LLM-jp-Live-v1は，日本語のfull-duplex（同時双方向）音声対話モデルです．日本語の大規模言語モデル LLM-jp-4-8B-Instruct [https://huggingface.co/llm-jp/llm-jp-4-8b-instruct] を土台とし，ユーザの音声を80ミリ秒ごとに聞きながら，同時にシステムのテキストと音声を80ミリ秒ごとに生成します．発話の区切りを外部から与える必要はなく，相づち，割り込まれたときに話すのを止めること，相手が黙ったときに話し直すことを，1つのモデルで行います．
+
+本モデルは試作段階であり，応答が不自然な場合や，事実と異なる内容を話す場合があります．
+
+ [#model-files]
+
+ Model files
+
+model.safetensors - 学習した部分の重み（約9.6億パラメータ，BF16，約1.9 GB）
+
+config.json - モデルの構成，実行時に取得する部品の版，生成の既定値
+
+土台のLLM（llm-jp/llm-jp-4-8b-instruct [https://huggingface.co/llm-jp/llm-jp-4-8b-instruct]），音声エンコーダ（openai/whisper-large-v3 [https://huggingface.co/openai/whisper-large-v3]），音声コーデックMimi（kyutai/moshiko-pytorch-bf16 [https://huggingface.co/kyutai/moshiko-pytorch-bf16]）は重みを変更せずに使っているため，リポジトリには含めていません．初回の実行時に，推論コードが各リポジトリから自動で取得します．
+
+ [#model-details]
+
+ Model Details
+
+80ミリ秒ごとに，次の処理を行います．
+
+ユーザの音声をWhisper large-v3のエンコーダに通します．先の音声は使わず，その時点までの音声だけを使います．エンコーダは30秒の窓で動きます．窓を区切り直すときは，直前の約3秒の音声を重ねて通します（そのため2回目以降は約27秒ごとに区切り直します）．
+
+接続部が，エンコーダの出力をLLMの入力の大きさにそろえます．
+
+LLMが，ユーザの音声，直前に出したシステムのテキスト，直前に出したシステムの音声を受け取り，次のテキストトークンを1つ出します．話さないときは，無音を表すトークンを出します．
+
+Depth Transformerが，LLMの中間層の出力とテキストから，音声のコードを8段ぶん生成します．
+
+音声コーデックMimiが，コードを24 kHzの音声に戻します．
+
+部品
+内容
+パラメータ数
+本リポジトリに含むか
+
+LLM
+LLM-jp-4-8B-Instruct（固定）
+約80億
+含まない
+
+音声エンコーダ
+Whisper large-v3のエンコーダ（固定）
+約6億
+含まない
+
+音声コーデック
+Mimi（固定）
+–
+含まない
+
+LoRA
+全32層，rank 64
+約1.68億
+含む
+
+接続部
+2層の全結合層と正規化
+約3,780万
+含む
+
+システム音声の入力
+Mimiのコード8段の埋め込み
+約6,710万
+含む
+
+Depth Transformer
+6層，入出力の層を含む．Moshiの重みから追加学習
+約6.86億
+含む
+
+システムの声は，架空の1話者の声です．
+
+ [#usage]
+
+ Usage
+
+本モデルは構成がMoshiと異なるため，moshi.serverでは動作しません．推論コード，必要な環境，使い方はGitHubリポジトリ [https://github.com/llm-jp/llm-jp-live-v1]を参照してください．
+
+ [#training-details]
+
+ Training Details
+
+土台のLLMとWhisperの重みは固定し，LLMに加えたLoRA，音声の接続部，音声を生成するDepth Transformerなどを学習しました．段1〜3は教師あり学習，段4は話すタイミングの強化学習です．
+
+段目的データ量
+
+1音声の入力をLLMにつなぎ，音声で聞いた指示・質問に答えるReazonSpeech [https://research.reazon.jp/projects/ReazonSpeech/]5,000時間
+
+合成音声の指示・質問応答4,040時間
+
+2複数ターンの対話を学び，応答の文字を80ミリ秒ごとの時間軸に並べて音声を生成する合成音声の複数ターン対話約320万対話
+
+3重なり・割り込み・相づちを含むfull-duplex対話を学び，システムの声を1話者にそろえる多話者の合成full-duplex対話8,770時間
+
+システム側が1話者の合成full-duplex対話5,378時間
+
+LLM-jp-Zoom1167時間
+
+4話すタイミングの強化学習段3のデータから切り出した場面約30.6万場面
+
+合成対話の作り方は次のとおりです．
+
+台本：Gemma 4 31B [https://huggingface.co/google/gemma-4-31B-it] で生成しました．
+
+音声：Qwen3-TTS [https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base] と FireRedTTS-2 [https://huggingface.co/FireRedTeam/FireRedTTS2] で合成しました．FireRedTTS-2はfull-duplex対話に使い，LLM-jp-Zoom1で追加学習したものを使用しています．
+
+参照音声：システムの声の参照音声には，LLM-jp-Zoom1の1話者の音声を使用しています．ユーザ側などの参照音声には，DuplexChat [https://github.com/sarulab-speech/DuplexChat]（ポッドキャストの対話音声のデータセット）から切り出した音声も使用しています．
+
+声変換：合成した後，システムの声を声変換（RVC，Applio [https://github.com/IAHispano/Applio]）で架空の1話者の声に変換しました．LLM-jp-Zoom1の対話167時間も，システム側の話者の声を同じ方法で変換して使用しています．変換先の声は，音声合成で作った架空の声から学習したもので，実在の人の録音は使っていません．
+
+間・重なりの配置：vap_jp_kyoto [https://huggingface.co/maai-kyoto/vap_jp_kyoto] を使用しました．
+
+ [#evaluation]
+
+ Evaluation
+
+日本語で話せるfull-duplex音声対話モデルと，人による一対比較（Spoken Dialogue Arena），日本語ベンチマーク，会話のタイミング（Full-Duplex-Bench-JA・割り込み）で比べました．結果はGitHubリポジトリのREADME [https://github.com/llm-jp/llm-jp-live-v1#evaluation]を，測り方とすべての値はEVALUATION.md [https://github.com/llm-jp/llm-jp-live-v1/blob/main/EVALUATION.md]を参照してください．
+
+ [#limitations]
+
+ Limitations
+
+聞き取り：同じ質問でも，音声で与えるとテキストで与えたときより正答率が下がります．固有名詞や数字の聞き取りは特に苦手です．
+
+言語能力：土台のLLMより下がっています．テキストで測ったllm-jp-evalの平均は，土台のLLMが0.519，本モデルが0.442です．
+
+応答の長さと形式：話し言葉で短く答えるように学習しているため，長い説明や，指定した書式での回答は苦手です．
+
+タイミング：ユーザが話し終えても答え始めないことや，質問の途中で話し始めることがあります．
+
+声：声を選ぶことはできません．長い発話，数字，固有名詞で音声が崩れることがあります．
+
+音声の環境：雑音，エコー，複数人の声がある環境での性能は，十分に確かめていません．
+
+安全性：安全性の調整は限られています．
+
+ [#terms-of-use]
+
+ Terms of Use
+
+LLM-jp-Live-v1は Apache License, Version 2.0 [/llm-jp/llm-jp-live-v1/tree/main/LICENSE] の下で公開されています．ただし，重みにはKyutaiのMoshi（kyutai/moshiko-pytorch-bf16 [https://huggingface.co/kyutai/moshiko-pytorch-bf16]，CC BY 4.0 [https://creativecommons.org/licenses/by/4.0/]）を初期値として追加学習した部分が含まれます．第三者の著作物の表示は NOTICE [/llm-jp/llm-jp-live-v1/tree/main/NOTICE] を参照してください．
+本モデルは，なりすましや詐欺などの悪意ある目的での使用を意図したものではありません．また，本モデルの出力には，学習データに起因するバイアス，不正確な情報，または不適切もしくは攻撃的な内容が含まれる可能性があります．
+我々はその使用によって生じるいかなる損害についても責任を負いません．
+
+ [#acknowledgments]
+
+ Acknowledgments
+
+本研究では，国立研究開発法人産業技術総合研究所および株式会社AIST Solutionsが提供するAI橋渡しクラウド（ABCI）3.0を，「ABCI 3.0開発加速利用」の支援を受けて実施しました．
+
+ [#citation]
+
+ Citation
+
+LLM-jp-Live-v1を使用する場合は，以下を引用してください．
+
+@inproceedings{kojima2026fullduplex,
+ title={日本語大規模言語モデルを起点とした全二重音声対話モデルの構築と学習方法の検討},
+ author={小島啓吾 and 藤江真也 and 高道慎之介 and 小川哲司 and 東中竜一郎},
+ booktitle={人工知能学会 言語・音声理解と対話処理研究会（SLUD）第108回研究会},
+ pages={244--249},
+ year={2026},
+ month={Nov},
+ doi={10.11517/jsaislud.108.0_244}
+}
+
+本モデルが使用しているMoshiの文献は次のとおりです．
+
+@article{defossez2024moshi,
+ title={Moshi: a speech-text foundation model for real-time dialogue},
+ author={D{\'e}fossez, Alexandre and Mazar{\'e}, Laurent and Orsini, Manu and Royer, Am{\'e}lie and P{\'e}rez, Patrick and J{\'e}gou, Herv{\'e} and Grave, Edouard and Zeghidour, Neil},
+ journal={arXiv preprint arXiv:2410.00037},
+ year={2024}
+}
+
+Downloads last month
+
+139
+
+Safetensors [https://huggingface.co/docs/safetensors]
+
+Model size
+
+1.0B params
+
+Tensor type
+
+BF16 
+·
+
+Files info
+
+ Inference Providers NEW [https://huggingface.co/docs/inference-providers]
+
+This model isn't deployed. 🙋 Ask for provider support [/spaces/huggingface/InferenceSupport/discussions/new?title=llm-jp/llm-jp-live-v1&description=React%20to%20this%20comment%20with%20an%20emoji%20to%20vote%20for%20%5Bllm-jp%2Fllm-jp-live-v1%5D(%2Fllm-jp%2Fllm-jp-live-v1)%20to%20be%20supported%20by%20Inference%20Providers.%0A%0A(optional)%20Which%20providers%20are%20you%20interested%20in%3F%20(Novita%2C%20Hyperbolic%2C%20Together%E2%80%A6)%0A]
+
+ Model tree for llm-jp/llm-jp-live-v1 [/docs/hub/model-cards#specifying-a-base-model]
+
+Base model
+
+ kyutai/moshiko-pytorch-bf16 [/kyutai/moshiko-pytorch-bf16]
+
+ Finetuned
+ (14 [/models?other=base_model:finetune:kyutai/moshiko-pytorch-bf16]) 
+
+this model
+
+ Dataset used to train llm-jp/llm-jp-live-v1
+
+reazon-research/reazonspeech
+
+ Updated Nov 10, 2024 • 1.18k • 144 
+
+ [/datasets/reazon-research/reazonspeech]
+
+ Space using llm-jp/llm-jp-live-v1 1
+
+🎙️
+
+hugging-apps/llm-jp-live-v1
+ [/spaces/hugging-apps/llm-jp-live-v1] 
+
+ Paper for llm-jp/llm-jp-live-v1
+
+Moshi: a speech-text foundation model for real-time dialogue
+
+ Paper • 2410.00037 • Published Sep 17, 2024 • 21 
+ [/papers/2410.00037]
+
+ System theme 
+
+Company
+ TOS [/terms-of-service] Privacy [/privacy] About [/huggingface] Careers [https://apply.workable.com/huggingface/] [/] 
+Website
+ Models [/models] Datasets [/datasets] Spaces [/spaces] Pricing [/pricing] Docs [/docs]

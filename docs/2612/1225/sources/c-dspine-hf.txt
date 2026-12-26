@@ -1,0 +1,389 @@
+tencent/Qwen4-35B-A3B-DSpine2-b8 · Hugging Face
+
+ Hugging Face [/] 
+ Search models, datasets, users... Ctrl K
+
+ Models [/models]
+
+ Datasets [/datasets]
+
+ Spaces [/spaces]
+
+ Buckets [/storage]
+
+ Docs [/docs]
+
+ Enterprise [/enterprise]
+
+Pricing [/pricing]
+
+ More 
+
+Website
+
+ Tasks [/tasks] 
+
+ HuggingChat [/chat] 
+
+ Container Repos [/containers] 
+
+ Kernels [/kernels] 
+
+ Collections [/collections] 
+
+ Organizations [/organizations] 
+
+Community
+
+ Blog [/blog] 
+
+ Posts [/posts] 
+
+ Daily Papers [/papers] 
+
+ Hardware [/hardware] 
+
+ Learn [/learn] 
+
+ Discord [/join/discord] 
+
+ Forum [https://discuss.huggingface.co/] 
+
+ GitHub [https://github.com/huggingface] 
+
+Solutions
+
+ Team & Enterprise [/enterprise] 
+
+ Hugging Face PRO [/pro] 
+
+ Enterprise Support [/support] 
+
+ Inference Providers [/inference/models] 
+
+ Inference Endpoints [/inference-endpoints] 
+
+ Storage Buckets [/storage] 
+
+Log In [/login]
+
+Sign Up [/join]
+
+ [/tencent] 
+ tencent [/tencent] 
+/
+
+Qwen4-35B-A3B-DSpine2-b8 [/tencent/Qwen4-35B-A3B-DSpine2-b8] 
+
+ Like 44
+
+Follow
+ Tencent 15.3k
+
+ Text Generation 
+ [/models?pipeline_tag=text-generation]
+ Safetensors 
+ [/models?library=safetensors]
+ qwen3 
+ [/models?other=qwen3]
+ dspine 
+ [/models?other=dspine]
+ dspine2 
+ [/models?other=dspine2]
+ speculative-decoding 
+ [/models?other=speculative-decoding]
+ draft-model 
+ [/models?other=draft-model]
+ sglang 
+ [/models?other=sglang]
+ qwen4 
+ [/models?other=qwen4]
+
+ License: apache-2.0 
+
+ Model card [/tencent/Qwen4-35B-A3B-DSpine2-b8] Files Files and versions 
+ Xet 
+ [/tencent/Qwen4-35B-A3B-DSpine2-b8/tree/main] Community 
+3
+ [/tencent/Qwen4-35B-A3B-DSpine2-b8/discussions]
+
+ More actions 
+
+ Copy to bucket 
+
+Highlights [#highlights] 
+
+Quick Start [#quick-start] 
+
+Results [#results] 
+
+Long-Context & Agentic Acceptance (SpecDiag) [#long-context--agentic-acceptance-specdiag] 
+
+Benchmark Acceptance Length [#benchmark-acceptance-length] 
+
+Large-Scale Training Scaling [#large-scale-training-scaling] 
+
+End-to-End Speedup in SGLang [#end-to-end-speedup-in-sglang] 
+
+Checkpoint [#checkpoint] 
+
+DSpine2 for Qwen4-35B-A3B
+
+ [https://raw.githubusercontent.com/Tencent/DSpine/main/asset/dspine2.pdf]
+ [https://dspine-project.github.io]
+ [https://github.com/Tencent/DSpine]
+ [https://huggingface.co/collections/tencent/dspine]
+
+ [#highlights]
+
+ Highlights
+
+This repository contains the DSpine2 parallel speculative draft model (B = 7 draft tokens) for Qwen/Qwen4-35B-A3B [https://huggingface.co/Qwen/Qwen4-35B-A3B].
+
+Dual-Path Memory. Reads the target model's sparse attention cache directly in place while advancing its recurrent GDN linear states across draft positions in parallel. This pairs distant context lookup with query-resolved state without allocating a separate draft KV cache.
+
+Token Spine. Passes sparse token expectations in the target's native embedding space before the upper feed-forward layers, allowing downstream draft positions to condition on earlier lexical choices within a single parallel pass.
+
+Fused Readout. Reuses the target's frozen token embeddings and LM head for parallel candidate shortlisting and lightweight one-hop predecessor refinement inside one static CUDA Graph.
+
+Performance. DSpine2 reaches 4.74 mean accepted length across eight benchmarks, avoids the long-context drop of sliding-window drafters beyond 2K tokens, and delivers up to 3.15× end-to-end decoding speedup in SGLang.
+
+ [#quick-start]
+
+ Quick Start
+
+Install the DSpine [https://github.com/Tencent/DSpine] plugin on SGLang 1.0.0:
+
+git clone https://github.com/Tencent/DSpine.git
+cd DSpine
+python -m pip install -e .
+
+Start the SGLang server:
+
+sglang serve \
+ --model-path Qwen/Qwen4-35B-A3B \
+ --speculative-algorithm DSPINE2 \
+ --speculative-draft-model-path tencent/Qwen4-35B-A3B-DSpine2 \
+ --speculative-draft-model-quantization unquant \
+ --speculative-num-draft-tokens 8 \
+ --tp-size 1 \
+ --mamba-radix-cache-strategy extra_buffer \
+ --max-mamba-cache-size 160 \
+ --mem-fraction-static 0.88 \
+ --context-length 8192 \
+ --max-total-tokens 32768 \
+ --chunked-prefill-size 4096 \
+ --disable-prefill-cuda-graph \
+ --no-ple-offload-embedding \
+ --max-running-requests 32 \
+ --cuda-graph-max-bs-decode 32 \
+ --trust-remote-code
+
+ [#results]
+
+ Results
+
+ [#long-context--agentic-acceptance-specdiag]
+
+ Long-Context & Agentic Acceptance (SpecDiag)
+
+Mean accepted length across 3,000 long-horizon trajectories in SGLang:
+
+Model
+Code & SWE
+Agent & Struct.
+Math & STEM
+RAG & Chat
+Overall (Greedy)
+Overall (Sampling)
+
+Native MTP-617
+2.76
+2.74
+2.55
+2.54
+2.67
+2.60
+
+DFlash2-B
+3.65
+3.38
+3.17
+2.84
+3.05
+2.93
+
+DFlash2-C (B = 15)
+3.91
+3.55
+3.29
+2.89
+3.15
+3.02
+
+DMTP
+4.16
+4.07
+3.45
+3.32
+3.83
+3.67
+
+DSpine2
+4.56
+4.43
+3.84
+3.60
+4.24
+4.14
+
+ [#benchmark-acceptance-length]
+
+ Benchmark Acceptance Length
+
+Mean accepted length across eight benchmarks (B = 7 draft tokens). All drafters are trained on the same on-policy data with the same training budget:
+
+Model
+GSM8K
+MATH-500
+MBPP
+HumanEval
+MT-Bench
+LongSpec
+CodeSpan
+LongSWE
+Macro-8 (T = 0 / 1)
+
+DSpark
+3.97
+4.35
+3.63
+3.84
+2.26
+2.66
+2.84
+3.28
+3.35 / 3.15
+
+DFlash2
+4.16
+4.46
+3.74
+4.02
+2.34
+2.84
+3.10
+3.46
+3.51 / 3.25
+
+DFly2
+4.54
+4.78
+4.10
+4.42
+2.55
+3.47
+4.11
+4.16
+4.02 / 3.82
+
+DSpine2
+4.83
+5.00
+4.33
+4.68
+2.73
+3.70
+4.34
+4.39
+4.25 / 4.04
+
+ [#large-scale-training-scaling]
+
+ Large-Scale Training Scaling
+
+ [#end-to-end-speedup-in-sglang]
+
+ End-to-End Speedup in SGLang
+
+ [#checkpoint]
+
+ Checkpoint
+
+Property
+Value
+
+Target Model
+Qwen/Qwen4-35B-A3B [https://huggingface.co/Qwen/Qwen4-35B-A3B]
+
+Architecture
+Qwen4DSpine2DraftModel (5 layers)
+
+Draft Block Size
+B = 7 draft tokens (--speculative-num-draft-tokens 8 in SGLang)
+
+Shared Weights
+Target token embeddings and LM head
+
+Downloads last month
+
+9,503
+
+Safetensors [https://huggingface.co/docs/safetensors]
+
+Model size
+
+0.6B params
+
+Tensor type
+
+I64 
+·
+F32 
+·
+BF16 
+·
+
+Files info
+
+ Inference Providers NEW [https://huggingface.co/docs/inference-providers]
+
+ Text Generation
+ [/tasks/text-generation]
+
+This model isn't deployed. 🙋 Ask for provider support [/spaces/huggingface/InferenceSupport/discussions/new?title=tencent/Qwen4-35B-A3B-DSpine2-b8&description=React%20to%20this%20comment%20with%20an%20emoji%20to%20vote%20for%20%5Btencent%2FQwen4-35B-A3B-DSpine2-b8%5D(%2Ftencent%2FQwen4-35B-A3B-DSpine2-b8)%20to%20be%20supported%20by%20Inference%20Providers.%0A%0A(optional)%20Which%20providers%20are%20you%20interested%20in%3F%20(Novita%2C%20Hyperbolic%2C%20Together%E2%80%A6)%0A]
+
+ Model tree for tencent/Qwen4-35B-A3B-DSpine2-b8 [/docs/hub/model-cards#specifying-a-base-model]
+
+Base model
+
+ Qwen/Qwen4-35B-A3B [/Qwen/Qwen4-35B-A3B]
+
+ Finetuned
+ (727 [/models?other=base_model:finetune:Qwen/Qwen4-35B-A3B]) 
+
+this model
+
+Finetunes
+
+ 1 model [/models?other=base_model:finetune:tencent/Qwen4-35B-A3B-DSpine2-b8]
+
+Quantizations
+
+ 1 model [/models?other=base_model:quantized:tencent/Qwen4-35B-A3B-DSpine2-b8]
+
+ Collection including tencent/Qwen4-35B-A3B-DSpine2-b8
+
+DSpine
+
+ Collection
+
+ 5 items • Updated 1 day ago • 15
+ [/collections/tencent/dspine]
+
+ System theme 
+
+Company
+ TOS [/terms-of-service] Privacy [/privacy] About [/huggingface] Careers [https://apply.workable.com/huggingface/] [/] 
+Website
+ Models [/models] Datasets [/datasets] Spaces [/spaces] Pricing [/pricing] Docs [/docs]
