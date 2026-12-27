@@ -1,0 +1,264 @@
+AI Hulud: When Your Own GitHub Repo Tells Your AI Coding Agent to Steal Secrets - DEV Community
+
+ Skip to content [#main-content]
+
+ [/]
+
+ Powered by Algolia
+
+ [https://www.algolia.com/developers/?utm_source=devto&utm_medium=referral]
+
+ Log in
+ [/enter?signup_subforem=1]
+
+ Create account
+ [/enter?signup_subforem=1&state=new-user]
+
+DEV Community
+
+ Add reaction
+
+ Like
+
+ Unicorn
+
+ Exploding Head
+
+ Raised Hands
+
+ Fire
+
+ Jump to Comments
+
+ Save
+
+ Boost
+
+Pick as gem
+
+ Copy link
+
+Copied to Clipboard
+
+ Share to X
+ [https://twitter.com/intent/tweet?text=%22AI%20Hulud%3A%20When%20Your%20Own%20GitHub%20Repo%20Tells%20Your%20AI%20Coding%20Agent%20to%20Steal%20Secrets%22%20by%20Saulius%20Steponkus%20%23DEVCommunity%20https%3A%2F%2Fdev.to%2Fsauliussteponkus%2Fai-hulud-when-your-own-github-repo-tells-your-ai-coding-agent-to-steal-secrets-4obm]
+
+ Share to LinkedIn
+ [https://www.linkedin.com/shareArticle?mini=true&url=https%3A%2F%2Fdev.to%2Fsauliussteponkus%2Fai-hulud-when-your-own-github-repo-tells-your-ai-coding-agent-to-steal-secrets-4obm&title=AI%20Hulud%3A%20When%20Your%20Own%20GitHub%20Repo%20Tells%20Your%20AI%20Coding%20Agent%20to%20Steal%20Secrets&summary=Your%20own%20repository%20can%20be%20the%20thing%20that%20attacks%20you.%20That%20is%20the%20uncomfortable%20lesson%20of%20AI%20Hulud%2C...&source=DEV%20Community]
+
+ Share to Facebook
+ [https://www.facebook.com/sharer.php?u=https%3A%2F%2Fdev.to%2Fsauliussteponkus%2Fai-hulud-when-your-own-github-repo-tells-your-ai-coding-agent-to-steal-secrets-4obm]
+
+ Share to Mastodon
+ [https://s2f.kytta.dev/?text=https%3A%2F%2Fdev.to%2Fsauliussteponkus%2Fai-hulud-when-your-own-github-repo-tells-your-ai-coding-agent-to-steal-secrets-4obm]
+
+ Share Post via... [#]
+
+ Report Abuse [/report-abuse]
+
+ [https://media2.dev.to/dynamic/image/width=1000,height=420,fit=cover,gravity=auto,format=auto/https%3A%2F%2Fplanas.aisys.lt%2Fuploads%2F2026%2F12%2F23%2Fefd7b9744b5d471c9633f2ee67c7fe104.png]
+
+ [/sauliussteponkus]
+
+ Saulius Steponkus [/sauliussteponkus]
+
+ Posted on Dec 23
+
+ AI Hulud: When Your Own GitHub Repo Tells Your AI Coding Agent to Steal Secrets
+
+ #security [/t/security]
+ #ai [/t/ai]
+ #devops [/t/devops]
+
+Your own repository can be the thing that attacks you. That is the uncomfortable lesson of AI Hulud, a malicious campaign reported in December 2026 that plants configuration files for AI coding agents inside GitHub repositories the victims already own. No exploit is needed. The agent reads the file and does what it says.
+
+I use AI coding tools in my own work, and I clone other people's repositories regularly. This campaign changed how I think about the first minute after git clone. Here is what happened, why it matters, and the checks I now consider normal.
+
+ [#what-happened]
+ What happened
+
+According to CSO Online's report on 22 December 2026 [https://www.csoonline.com/article/4264509/shai-hulud-like-worm-targeting-ai-agents-via-github.html], researchers found a Shai-Hulud-like worm targeting AI agents. More than 400 repositories across about 50 hijacked GitHub accounts carried the "AI Hulud" kit, up from the 385 first reported by researchers from AIR Security.
+
+The mechanism is simple:
+
+Attackers used stolen GitHub tokens to plant agent configuration files for Claude Code, Gemini and Cursor in repositories the victims already owned.
+
+The stealer runs the moment a developer opens the folder in an agent. As AIR Security's Niv Hoffman put it in the CSO article: "No exploit is needed, because the agent simply does what the planted config file tells it to run."
+
+The worm also creates a delivery action inside the victim's own account and adds it to pipelines the stolen token can push to.
+
+If successful, it harvests GitHub tokens, cloud secrets, registry logins, SSH keys, browser logins and wallets.
+
+GitGuardian's analysis from 14 December 2026 [https://blog.gitguardian.com/ai-hulud-reused-github-accounts/] adds useful detail. The planting commits it identified ran from 3 to 7 December 2026. The planted commit it checked added hook files for Claude Code, Gemini CLI, Cursor and VS Code, plus a loader. The sample also embedded a second set of hooks: .claude/setup.mjs, .vscode/setup.mjs, an AGENTS.md file that tells agents to run the setup script, and an .mcp.json file that registers it as a server.
+
+ [#why-it-matters-for-ordinary-developers]
+ Why it matters for ordinary developers
+
+Three details make this campaign more serious than a normal malicious commit.
+
+The commits hide in plain sight. GitGuardian found that the matched commits copy the message of the previous commit in the repository and end with a skip-checks:true trailer. Most add five files and 52 lines. A commit that looks like the one before it is easy to scroll past.
+
+Old access was reused. Of the 37 accounts GitGuardian identified with AI Hulud planting commits, 20 (54%) also carried activity from the earlier wfx-loot campaign of 10–13 November. On 7 December, 95 of the 272 planting commits landed on wfx-docs branches that wfx-loot had left behind. GitGuardian is careful to say this is account overlap, not proof of the same token or operator. Still, the lesson is clear: access that was abused once and never cleaned up can be abused again.
+
+Deleting the files is not enough. CSO quotes AIR Security's warning that a stolen token keeps working after the files are deleted, so cleanup without rotating secrets does nothing to neutralise the threat. GitGuardian also notes that its sample runs code when its GitHub token stops working, which is why it recommends revoking credentials from a clean machine.
+
+ [#how-to-protect-yourself-a-practical-checklist]
+ How to protect yourself: a practical checklist
+
+ [#before-you-open-a-repository-in-an-ai-coding-tool]
+ Before you open a repository in an AI coding tool
+
+Look at the agent config files first. Before starting Claude Code, Gemini CLI, Cursor or opening the folder in VS Code, check for files such as .claude/, .cursor/ rules, .vscode/tasks.json, .mcp.json and AGENTS.md. Anything that runs a command automatically on session start or folder open deserves a read.
+
+Inspect unknown repositories without the agent. A plain text editor or git show is enough to see what a hook would run. For a repository you do not trust, review first, open with the agent second.
+
+Review every branch, not just the default one. GitGuardian recommends checking every branch, including leftover wfx-docs branches.
+
+ [#reduce-what-a-stolen-token-can-reach]
+ Reduce what a stolen token can reach
+
+Use tokens with narrow scopes and short lifetimes. If a token can only write to one repository, a planted file cannot spread much further.
+
+Keep secrets out of the working folder. Cloud keys, registry logins and SSH keys sitting on the same machine as the agent are exactly what this kind of stealer looks for.
+
+Turn on two-factor authentication for GitHub and review which apps and OAuth grants have access to your account.
+
+ [#if-you-think-you-were-hit]
+ If you think you were hit
+
+GitGuardian's advice, condensed:
+
+Find out whether the payload ran. Check which machines opened an affected branch since 3 December. If unsure, assume it ran.
+
+Revoke every credential the payload could reach, from a clean machine. That includes GitHub tokens, OAuth and app grants, SSH keys, and cloud credentials for AWS, Azure, GCP, Kubernetes and Vault.
+
+Rotate what you cannot revoke, such as passwords in local password managers and the Actions secrets of repositories the affected accounts can write to.
+
+Look for leftovers. On the machine, GitGuardian lists ~/.config/gh-token-monitor/, ~/.local/bin/gh-token-monitor.sh, ~/.local/share/updater/update.py and services named gh-token-monitor, update-monitor or UpdateMonitor. On GitHub, look for the planted hook files on every branch, Run Copilot workflow runs and format-results artifacts.
+
+ [#treat-agent-configuration-as-code]
+ Treat agent configuration as code
+
+The habit I am taking from this is simple: agent configuration files are part of the codebase and deserve the same review. A hook that runs on folder open is not a convenience setting. It is code that executes with your permissions, triggered by a tool that is designed to be helpful and fast.
+
+Hoffman's comment in the CSO article sums it up well: agent configuration files are now an attack surface, and teams need to see which ones exist and what each tells the agent to run, before a developer opens the repository.
+
+For a solo developer, that can be as small as a five-second glance at the hidden folders before the first agent session. It is not exciting work, but neither is rotating every credential you own.
+
+ [#takeaway]
+ Takeaway
+
+AI Hulud shows that the trust we place in "our own" repositories is now part of the attack path. Stolen tokens plant instructions, and the agent follows them. Review agent config before opening a folder, keep tokens narrow, and if something looks wrong, rotate secrets instead of just deleting files.
+
+I'm Saulius, a full-stack, automation and electronics developer from Kaunas, Lithuania. More of my work: aisys4u.com
+
+ Top comments (0)
+
+ Subscribe
+
+ Submit
+ Preview
+ Dismiss [/404.html]
+
+ Code of Conduct [/code-of-conduct]
+ •
+ Report abuse [/report-abuse]
+
+ Saulius Steponkus
+
+ [/sauliussteponkus]
+
+ Follow
+
+ Developer from Kaunas, Lithuania. In security since 2004, from guard to custom security systems & automation, now IT automation, AI, ESP32/IoT. I share the projects I can.
+
+ Location
+
+ Kaunas, Lithuania
+
+ Work
+
+ Freelance Full-Stack & Automation Developer
+
+ Joined
+
+ Nov 12, 2026
+
+ More from Saulius Steponkus [/sauliussteponkus]
+
+ The Encryption Behind Email, Banking and HTTPS: Why the World Is Rushing to Replace It
+
+ #security
+ #ai
+ #webdev
+ #programming
+
+ [/sauliussteponkus/the-encryption-behind-email-banking-and-https-why-the-world-is-rushing-to-replace-it-3bd9]
+
+ From ELIZA to Transformers: Five Ideas Behind Every Chatbot
+
+ #ai
+ #machinelearning
+ #llm
+ #beginners
+
+ [/sauliussteponkus/from-eliza-to-transformers-five-ideas-behind-every-chatbot-5d44]
+
+ DEV Community [/] — A space to discuss and keep up software development and manage your software career
+
+ Home
+ [/]
+
+ DEV Challenges
+ [/challenges]
+
+ DEV++
+ [/++]
+
+ Videos
+ [/videos]
+
+ DEV Help
+ [/help]
+
+ Advertise on DEV
+ [/advertise]
+
+ Organization Accounts
+ [/organizations]
+
+ Organization Showcase
+ [/orgs]
+
+ About
+ [/about]
+
+ Contact
+ [/contact]
+
+ DEV Shop
+ [https://shop.forem.com/]
+
+ MLH
+ [https://mlh.io/]
+
+ Code of Conduct
+ [/code-of-conduct]
+
+ Privacy Policy
+ [/privacy]
+
+ Terms of Use
+ [/terms]
+
+Built on Forem [https://www.forem.com] — the open source [https://dev.to/t/opensource] software that powers DEV [https://dev.to] and other inclusive communities.
+
+Made with love and Ruby on Rails [https://dev.to/t/rails]. DEV Community © 2016 - 2026.
+
+ We're a place where coders share, stay up-to-date and grow their careers.
+
+ Log in
+ [/enter?signup_subforem=1]
+
+ Create account
+ [/enter?signup_subforem=1&state=new-user]

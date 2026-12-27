@@ -1,0 +1,295 @@
+AI Hulud: 54% of Accounts Were Already Hit by wfx-loot
+
+ [https://blog.gitguardian.com]
+
+Website [https://www.gitguardian.com/]
+
+Interactive Demo [https://www.gitguardian.com/interactive-demo]
+
+Learning Center [https://www.gitguardian.com/secrets-detection]
+
+NHI [https://blog.gitguardian.com/tag/nhi/]
+
+Search
+ [#/search]
+
+ AI Hulud Reused GitHub Accounts Already Abused in wfx-loot
+
+ [https://www.linkedin.com/company/gitguardian/]
+ [https://www.youtube.com/channel/UCHGxYyzf4eXzpMz5kyqVZSQ]
+ [https://github.com/GitGuardian]
+
+ Book a demo [https://www.gitguardian.com/book-a-demo]
+
+ Breach explained [/tag/breach-explained/]
+ Security Research [/tag/security-research/]
+ Artificial Intelligence [/tag/artificial-intelligence/]
+
+AI Hulud Reused GitHub Accounts Already Abused in wfx-loot
+
+AIR Security found and named AI Hulud: commits that plant AI coding agent hooks, which run a credential stealer when a developer opens the repository. Their report covers the mechanism. This post adds what our public GitHub data and our analysis of one payload sample show.
+
+Cybersecurity research team
+
+Read more posts [/author/cybersecurity/] by this author.
+
+ [/author/cybersecurity/]
+
+Cybersecurity research team [/author/cybersecurity/]
+
+ 14 Dec 2026
+ •
+ 9 min read
+
+ Follow us on
+
+ [https://www.linkedin.com/company/gitguardian/]
+
+ [https://bsky.app/profile/gitguardian.com]
+
+Table of contents
+
+TL;DR
+
+Recycled access: Of the 37 accounts we identified, 20 (54%) were already used in the wfx-loot campaign from Nov. 10 to Nov. 13.
+
+Leftover branches: On Dec. 7, 95 of the 272 planting commits we identified landed on wfx-docs branches that wfx-loot had left behind.
+
+Payload: The sample encrypts its findings for the operator alone and contains a backdoor that takes signed commands from public GitHub commits.
+
+More than half of AI Hulud's accounts were already abused in wfx-loot
+
+wfx-loot [https://blog.gitguardian.com/wfx-loot-a-ci-secret-stealer-pushed-with-stolen-github-credentials/] used stolen GitHub credentials to push a CI secret stealer in November. It first opened test pull requests from a branch named wfx-docs to check that an account could write.
+
+Four weeks later, AI Hulud used many of the same accounts.
+
+Shared accounts: 37 accounts carry AI Hulud planting commits between Dec. 3 and Dec. 7. Twenty of them also carry wfx-loot activity.
+
+Shared branches: The wfx-docs branches were still there in December. AI Hulud pushed its hooks onto them.
+
+This is account overlap. We cannot tell whether the same token was used, or whether the two campaigns share an operator. The simplest explanation is access that still worked a month after a public campaign.
+
+The pattern is not new. In our wfx-loot analysis, 431 of its 2,367 accounts had already been hit by GhostAction [https://blog.gitguardian.com/ghostaction-github-actions-supply-chain-attack-returns/].
+
+How to spot AI Hulud planting commits
+
+The commits we matched share three traits:
+
+The message copies the message of the previous commit in the repository.
+
+It ends with a skip-checks:true trailer.
+
+Most add five files and 52 lines.
+
+We checked the pattern against a planted commit on GitHub. It added hook files for Claude Code, Gemini CLI, Cursor, and VS Code, plus a loader.
+
+The pattern comes from the payload itself. The sample holds the five file paths as constants. Its commit routine reads the branch's latest commit, reuses that message, and appends skip-checks:true. With no earlier commit, it falls back to chore: update dependencies.
+
+Within an account, repositories were hit seconds apart. That points to a scripted sweep with credentials in hand, not to malware spreading from machine to machine. We saw no commit with this pattern after 02:25 UTC on Dec. 7, through Dec. 13.
+
+What the AI Hulud payload does beyond stealing credentials
+
+We analyzed one sample statically. 
+
+Findings only the operator can read. Collected data is compressed, encrypted with a random AES-256-GCM key, and that key is wrapped with an embedded RSA-4096 public key. A victim who finds a result file cannot learn what was taken.
+
+Result files in public repositories. The sample commits results/results-<timestamp>-<n>.json to repositories it creates. We saw two such repositories with a result file, created on Dec. 13 and Dec. 14. We retrieved one file before the repositories went offline. It holds a 512-byte wrapped key and a 7,891-byte encrypted envelope, as the code predicts. The upload step works.
+
+A backdoor driven by GitHub commit search. A monitor polls commit search for the word firedalazer, checks an RSA signature, then downloads and runs the signed URL. It carries persistence for Linux, macOS, and Windows. We found no such commit in our data from Dec. 1 to Dec. 13.
+
+A workflow that dumps Actions secrets. An embedded workflow named Run Copilot writes the repository's secrets to an artifact named format-results.
+
+Code that runs on token revocation. A second monitor checks whether the stolen GitHub token still works and runs a handler when it stops working.
+
+Cloud collection. Nineteen modules are built to read secrets from AWS, Azure, GCP, Kubernetes, HashiCorp Vault, and local password managers.
+
+An EDR check with no effect. The sample looks for endpoint security tools by file path and by process name, 17 names in all. In the three places that call the check, the code ignores the answer and continues. In this sample, it detects but does not evade.
+
+A second set of hooks. Besides the five files planted on Dec. 7, the sample embeds .claude/setup.mjs, .vscode/setup.mjs, an AGENTS.md that tells agents to run the setup script, and an .mcp.json that registers it as a server.
+
+What to do if you were hit
+
+Determine whether the payload ran. The hooks fire when a developer opens the repository in Claude Code, Gemini CLI, Cursor, or VS Code. Check which machines opened an affected branch since Dec. 3. If unsure, assume it ran.
+
+Revoke every credential the payload could reach. Do it from a clean machine: the sample runs code when its GitHub token stops working.
+
+GitHub: the account that pushed the planting commit, and any account signed in on a machine where the payload ran. Remove personal access tokens, OAuth and app grants, and SSH keys.
+
+Cloud and infrastructure: AWS, Azure, and GCP keys and active sessions, Kubernetes credentials, and HashiCorp Vault tokens present on that machine.
+
+Rotate what you cannot revoke. That covers passwords held in local password managers and the Actions secrets of every repository the GitHub accounts can write to.
+
+Look for what the payload left behind.
+
+On the machine: ~/.config/gh-token-monitor/, ~/.local/bin/gh-token-monitor.sh, ~/.local/share/updater/update.py, and services, launch agents, or scheduled tasks named gh-token-monitor, update-monitor, or UpdateMonitor.
+
+On GitHub: the planted hook files on every branch, wfx-docs included, Run Copilot workflow runs, and format-results artifacts.
+
+How GitGuardian can help
+
+We found this campaign through GitGuardian Public Secrets Monitoring, the same dataset we used for GhostAction and the Shai-Hulud waves [https://blog.gitguardian.com/shai-hulud-a-persistent-secret-leaking-campaign/]. If you operate CI at scale, the harder problem after rotation is knowing which machine identities and tokens a compromised job could even reach. GitGuardian NHI Governance maps those identities and their access so you can cut what a leaked token is allowed to do, not just rotate it.
+
+Scan your repos [https://dashboard.gitguardian.com/auth/signup?ref=blog.gitguardian.com]
+
+FAQ
+
+ What is AI Hulud?
+
+ AI Hulud is a campaign, found and named by AIR Security, that pushes commits planting AI coding agent hooks into existing GitHub repositories. The hooks run a credential stealer when a developer opens the repository in Claude Code, Gemini CLI, Cursor, or VS Code.
+
+ The planting commits we identified ran from Dec. 3 to Dec. 7, 2026.
+
+ How is AI Hulud connected to wfx-loot?
+
+ The two campaigns share GitHub accounts. Of the 37 accounts we identified with AI Hulud planting commits, 20 (54%) also carry wfx-loot activity from Nov. 10 to Nov. 13. On Dec. 7, 95 of the 272 planting commits we identified landed on wfx-docs branches that wfx-loot had left behind.
+
+ This is account overlap. We cannot tell whether the same token was used, or whether the two campaigns share an operator.
+
+ How do I spot an AI Hulud planting commit?
+
+ The commits we matched share three traits: the message copies the message of the previous commit in the repository, it ends with a skip-checks:true trailer, and most add five files and 52 lines. When the branch has no earlier commit, the payload falls back to the message chore: update dependencies.
+
+ Check every branch, including any leftover wfx-docs branch.
+
+ Which AI coding tools trigger the AI Hulud payload?
+
+ The planted commit we checked added hook files for Claude Code, Gemini CLI, Cursor, and VS Code, plus a loader. The hooks fire when a developer opens the repository in one of those tools.
+
+ The sample we analyzed also embeds a second set of hooks: .claude/setup.mjs, .vscode/setup.mjs, an AGENTS.md file that tells agents to run the setup script, and an .mcp.json file that registers it as a server.
+
+ Does AI Hulud spread from machine to machine?
+
+ Our data points to a scripted sweep. Within an account, repositories were hit seconds apart, which is consistent with an operator holding credentials and not with malware spreading from machine to machine.
+
+ We saw no commit with the planting pattern after 02:25 UTC on Dec. 7, through Dec. 13.
+
+ What should I do if AI Hulud hit my repository?
+
+ First determine whether the payload ran by checking which machines opened an affected branch since Dec. 3. If unsure, assume it ran. Then revoke every credential the payload could reach, working from a clean machine, because the sample runs code when its GitHub token stops working.
+
+ Rotate what you cannot revoke, including passwords held in local password managers and the Actions secrets of every repository the affected GitHub accounts can write to. Finally, look for what the payload left behind: the planted hook files on every branch, Run Copilot workflow runs, format-results artifacts, and the gh-token-monitor and update-monitor persistence files on the machine.
+
+React2STEAL Exploits React2Shell via GitHub Actions
+
+React2STEAL uses GitHub Actions in hijacked accounts to exploit React2Shell (CVE-2025-55182) on Next.js servers, then commits stolen environment variables, cloud keys, and AI API keys to public repositories. Patch, then revoke every secret the server could reach.
+
+GitGuardian Blog - Take Control of Your Secrets SecurityDwayne McDaniel
+
+ [https://blog.gitguardian.com/react2steal-hijacked-github-accounts-exploit-react2shell-and-publish-stolen-secrets/]
+
+Claude Code settings.local.json Secrets: GitHub, Docker Hub
+
+31,088 secrets in Claude Code’s .claude/settings.local.json on public GitHub, 5,343 valid at detection, 23,276 repositories. 613 more in Docker Hub images, 99 valid. Validity, timeline, Docker Hub, who is affected.
+
+GitGuardian Blog - Take Control of Your Secrets SecurityGuillaume Valadon
+
+ [https://blog.gitguardian.com/claude-code-settings-local-json-secrets-docker-hub/]
+
+AI Hooks for Claude Code, Cursor, and Codex: Block Secrets
+
+AI coding assistants are unpredictable by design. Learn how AI hooks add deterministic controls and how GitGuardian ggshield blocks secrets before agents can use them.
+
+GitGuardian Blog - Take Control of Your Secrets SecurityDwayne McDaniel
+
+ [https://blog.gitguardian.com/ai-hooks-ai-coding-assistants/]
+
+ [https://www.gitguardian.com/interactive-demo?ref=blog.gitguardian.com]
+
+ Share this article on 
+ Twitter [https://twitter.com/intent/tweet?text=AI Hulud Reused GitHub Accounts Already Abused in wfx-loot&url=https://blog.gitguardian.com/ai-hulud-reused-github-accounts/], 
+ HackerNews [https://news.ycombinator.com/submitlink?u=https://blog.gitguardian.com/ai-hulud-reused-github-accounts/&t=AI Hulud Reused GitHub Accounts Already Abused in wfx-loot], 
+ LinkedIn [https://www.linkedin.com/sharing/share-offsite/?url=https://blog.gitguardian.com/ai-hulud-reused-github-accounts/], 
+ or 
+ Reddit [https://www.reddit.com/submit?title=AI Hulud Reused GitHub Accounts Already Abused in wfx-loot&url=https://blog.gitguardian.com/ai-hulud-reused-github-accounts/].
+
+Related Articles
+
+ Start your journey to secrets-free source code
+
+ And keep your secrets out of sight
+
+ Start for free
+ [https://dashboard.gitguardian.com/auth/signup?utm_source=website&utm_medium=product&utm_campaign=blog_home_page]
+
+ Book a demo
+ [https://www.gitguardian.com/book-a-demo]
+
+ [#]
+
+GitGuardian is the code security platform for
+ the DevOps generation.
+
+With automated secrets detection and
+ remediation, our platform enables Dev, Sec, and Ops to advance together
+ towards the Secure Software Development Lifecycle.
+
+Subscribe to our newsletter to receive the latest content
+ and updates from GitGuardian.
+
+Thank you! Your submission has been received!
+
+Oops! Something went wrong while submitting the form.
+
+By submitting this form, I agree to
+ GitGuardian's
+ Privacy Policy [https://www.gitguardian.com/legal/privacy-policy]
+
+PLATFORM
+
+ Secrets Detection [https://www.gitguardian.com/monitor-internal-repositories-for-secrets]
+ Honeytoken [https://www.gitguardian.com/honeytoken]
+ Public Monitoring [https://www.gitguardian.com/monitor-public-github-for-secrets]
+
+GITGUARDIAN VS
+
+ GitHub Advanced Security [https://www.gitguardian.com/comparisons/github-advanced-security]
+ GitLab Secret Detection [https://www.gitguardian.com/comparisons/gitlab-secret-detection]
+ truffleHog v3 [https://www.gitguardian.com/comparisons/trufflehog-v3]
+ More alternatives [https://www.gitguardian.com/comparisons]
+
+DEVELOPERS
+
+ GitGuardian CLI [https://www.gitguardian.com/ggshield]
+ Documentation [https://docs.gitguardian.com/]
+ API Documentation [https://api.gitguardian.com/docs]
+ Good Samaritan [https://www.gitguardian.com/good-samaritan]
+ Labs [https://labs.gitguardian.com/]
+ GitHub [https://github.com/GitGuardian]
+ Roadmap [https://roadmap.gitguardian.com/c/49-welcome-to-gitguardian-roadmap]
+ API Status [https://gitguardian.statuspage.io/]
+ Security Champions [https://www.gitguardian.com/security-champions/]
+
+RESOURCES
+
+ Blog [https://blog.gitguardian.com/]
+ Learning Center [https://www.gitguardian.com/secrets-detection]
+ Dev & Sec resources [https://www.gitguardian.com/resources]
+ State of Secrets Sprawl [https://www.gitguardian.com/state-of-secrets-sprawl-report-2024]
+ Events [https://www.gitguardian.com/events]
+ GitHub Security Audit [https://www.gitguardian.com/github-security-audit]
+
+PRICING
+
+ Plans [https://www.gitguardian.com/pricing]
+ Value Calculator [https://www.gitguardian.com/value-calculator] 
+
+COMPANY
+
+ About Us [https://www.gitguardian.com/about-us]
+ Wall of fame [https://www.gitguardian.com/wall-of-love]
+ Careers [https://www.gitguardian.com/careers]
+ Contact us [https://www.gitguardian.com/contact-us]
+ FAQ [https://www.gitguardian.com/faq]
+ Partners [https://www.gitguardian.com/partners]
+ Newsroom [https://www.gitguardian.com/newsroom]
+
+© 2026 GitGuardian. All Rights Reserved.
+
+ Term & Conditions [https://www.gitguardian.com/legal/terms-of-use]
+ Privacy Policy [https://www.gitguardian.com/legal/privacy-policy]
+ Public Security Policy [https://www.gitguardian.com/legal/public-security-policy]
+ Cookies [https://www.gitguardian.com/legal/cookie-policy]
+
+ [https://www.linkedin.com/company/gitguardian/]
+ [https://www.youtube.com/channel/UCHGxYyzf4eXzpMz5kyqVZSQ]
+ [https://github.com/GitGuardian]
