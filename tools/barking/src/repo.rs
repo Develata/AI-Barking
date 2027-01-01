@@ -260,15 +260,57 @@ pub fn beijing_now() -> String {
 /// Unix seconds in the `beijing_now` format, for timestamps that arrive from
 /// elsewhere (API responses) rather than from the clock.
 pub fn beijing_stamp(unix: i64) -> String {
-    let secs = unix + 8 * 3600;
+    iso_stamp(unix, 480)
+}
+
+/// Unix seconds as local time `offset_min` minutes east of UTC,
+/// `YYYY-MM-DDTHH:MM:SS±HH:MM`.
+pub(crate) fn iso_stamp(unix: i64, offset_min: i32) -> String {
+    let secs = unix + i64::from(offset_min) * 60;
     let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let (sign, off) = (
+        if offset_min < 0 { '-' } else { '+' },
+        offset_min.unsigned_abs(),
+    );
     format!(
-        "{}T{:02}:{:02}:{:02}+08:00",
+        "{}T{:02}:{:02}:{:02}{sign}{:02}:{:02}",
         Date::from_days(days).iso(),
         rem / 3600,
         rem % 3600 / 60,
-        rem % 60
+        rem % 60,
+        off / 60,
+        off % 60
     )
+}
+
+/// Unix seconds of an [`iso_stamp`]; `None` for any other shape.
+pub(crate) fn parse_stamp(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    let shape = b"0000-00-00T00:00:00+00:00";
+    let fits = b.len() == shape.len()
+        && b.iter().zip(shape).all(|(c, want)| match want {
+            b'0' => c.is_ascii_digit(),
+            b'+' => matches!(c, b'+' | b'-'),
+            _ => c == want,
+        });
+    if !fits {
+        return None;
+    }
+    // ASCII by now, so byte ranges are character ranges.
+    let num = |from: usize, to: usize| s[from..to].parse::<u32>().ok();
+    let date = Date::new(num(0, 4)? as i32, num(5, 7)?, num(8, 10)?)?;
+    let (h, m, sec) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    let (oh, om) = (num(20, 22)?, num(23, 25)?);
+    if h > 23 || m > 59 || sec > 59 || oh > 14 || om > 59 {
+        return None;
+    }
+    let offset = i64::from(oh * 3600 + om * 60);
+    let local = date.days() * 86_400 + i64::from(h * 3600 + m * 60 + sec);
+    Some(if b[19] == b'-' {
+        local + offset
+    } else {
+        local - offset
+    })
 }
 
 /// `git <args>` in `root`; stdout as text, trailing newline trimmed.
@@ -352,6 +394,30 @@ pub fn human_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stamps_round_trip_in_any_zone() {
+        assert_eq!(iso_stamp(0, 0), "1970-01-01T00:00:00+00:00");
+        assert_eq!(iso_stamp(0, -270), "1969-12-31T19:30:00-04:30");
+        assert_eq!(beijing_stamp(0), "1970-01-01T08:00:00+08:00");
+        for off in [-720, -270, 0, 330, 480, 840] {
+            assert_eq!(
+                parse_stamp(&iso_stamp(1_798_819_199, off)),
+                Some(1_798_819_199)
+            );
+        }
+        for bad in [
+            "",
+            "2027-01-02T00:00:00",
+            "2027-01-02T00:00:00Z",
+            "2027-02-30T00:00:00+08:00",
+            "2027-01-02T24:00:00+08:00",
+            "2027-01-02 00:00:00+08:00",
+            "２027-01-02T00:00:00+08:0",
+        ] {
+            assert_eq!(parse_stamp(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn civil_days_round_trip() {

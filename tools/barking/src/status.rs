@@ -154,6 +154,9 @@ fn report(dir: &Path) -> Result<String, String> {
             confirm.join("、")
         ));
     }
+    out.push('\n');
+    let config = crate::config::for_dir(&issue.root)?;
+    out.push_str(&crate::timing::report(&config, &issue));
     out.push_str("（origin/main 是本地跟踪引用，本命令不 fetch；OpenList 上传与远端核对以 barking ship / offsite 的回执为准。）\n");
     Ok(out)
 }
@@ -320,7 +323,7 @@ fn offsite_paths(path: &Path) -> BTreeSet<String> {
 }
 
 /// Terminal columns: CJK and other non-ASCII characters take two.
-fn cols(s: &str) -> usize {
+pub(crate) fn cols(s: &str) -> usize {
     s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
 }
 
@@ -336,7 +339,7 @@ fn state(done: bool) -> State {
 fn steps(f: &Facts, rel: &str, mmdd: &str) -> Vec<Step> {
     let review = |mode: &str| {
         format!(
-            "barking review {rel} --{mode} --reviewer codex|claude --executor <本家族> --run（须与主执行方异家族；Gemini/DeepSeek 用 --reviewer print-only 生成提示词）"
+            "barking review {rel} --{mode} --reviewer codex|claude --executor <本家族> --run（须与主执行方异家族；家族名可填 claude、gpt、gemini、deepseek、minimax 或其他；改用别家复核时 --reviewer print-only 生成提示词）"
         )
     };
     let shipped = f.dirty == 0 && f.shared_dirty == 0 && f.commits > 0 && f.unpushed == 0;
@@ -360,7 +363,7 @@ fn steps(f: &Facts, rel: &str, mmdd: &str) -> Vec<Step> {
             state: State::Todo,
             detail: format!(".handoff/{name} 还有占位符或“待填”"),
             next: format!(
-                "填好 .handoff/{name} 各组“已知情况”与取证清单，再 barking handoff {rel} --slices"
+                "填好 .handoff/{name} 各组“待核主张”与“关键问号”，再 barking handoff {rel} --slices"
             ),
         },
         Some(name) => Step {

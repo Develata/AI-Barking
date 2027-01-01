@@ -32,6 +32,8 @@ fn draft_review_overlaps_isolated_reviewers_and_preserves_both_results() {
         let same = ["review", ISSUE, "--draft", "--executor", "gpt", "--run"];
         c.cli_env(&same, 1, &env);
         assert!(!c.root.join("reverse.started").exists() && !c.root.join("style.started").exists());
+        let clock = c.root.join("tmp/barking-timing/0102.tsv");
+        assert!(!clock.exists(), "a refused review is not timed");
 
         let draft = ["review", ISSUE, "--draft", "--executor", "claude", "--run"];
         let receipt = c.cli_env(&draft, 0, &env);
@@ -39,6 +41,12 @@ fn draft_review_overlaps_isolated_reviewers_and_preserves_both_results() {
             !receipt.contains("BACKEND_") && !receipt.contains("COMPLETE_REPORT"),
             "{receipt}"
         );
+        // Both reviewers together are one stretch of one stage.
+        let log = fs::read_to_string(&clock).unwrap();
+        let ticks: Vec<Vec<&str>> = log.lines().map(|l| l.split('\t').collect()).collect();
+        assert_eq!(ticks.len(), 2, "{log}");
+        assert_eq!(ticks[0][1..3], ["review_draft", "start"]);
+        assert_eq!(ticks[1][1..3], ["review_draft", "end"]);
         let work = c.root.join("tmp/barking-review/0102");
         for mode in ["style", "reverse"] {
             let report = fs::read_to_string(work.join(format!("{mode}-report.md"))).unwrap();
@@ -86,6 +94,10 @@ fn draft_review_overlaps_isolated_reviewers_and_preserves_both_results() {
             "--brief",
         ];
         assert!(c.cli_env(&single, 1, &env).contains("报告不存在或为空"));
+        // Failed runs close their stretch too.
+        let log = fs::read_to_string(&clock).unwrap();
+        assert_eq!(log.matches("\tstart\t").count(), 3, "{log}");
+        assert_eq!(log.matches("\tend\t").count(), 3, "{log}");
     });
 }
 

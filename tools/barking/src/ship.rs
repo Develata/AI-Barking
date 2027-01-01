@@ -9,12 +9,14 @@
 //! a single commit is made. The 已发过 summary stays hand-written; batch ①
 //! refuses while its placeholder is still there.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::offsite;
 use crate::publish;
 use crate::repo::{self, Issue};
+use crate::timing::{self, Stage};
 
 const USAGE: &str =
     "用法：barking ship <期次目录> [--go] [--msg1 提交信息] [--msg2 提交信息] [--msg3 提交信息]";
@@ -60,13 +62,30 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match ship(&opts) {
+    match timed(&opts) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// [`ship`], then the timing table, passed or not. Nothing here changes the
+/// result: where the issue or its rules cannot be read, `ship` has said so.
+fn timed(opts: &Opts) -> Result<(), String> {
+    let result = ship(opts);
+    if let Ok(issue) = Issue::resolve(&opts.dir)
+        && let Ok(config) = crate::config::for_dir(&issue.root)
+    {
+        if opts.go && result.is_ok() {
+            // Delivered: the stage is over even if it was started by hand.
+            timing::end_auto(&issue, Stage::Ship);
+        }
+        // Not `print!`, which panics on a closed stdout.
+        let _ = std::io::stdout().write_all(timing::report(&config, &issue).as_bytes());
+    }
+    result
 }
 
 /// Commit subjects in `origin/main..HEAD` that are not this issue's.
@@ -258,6 +277,10 @@ fn ship(opts: &Opts) -> Result<(), String> {
     // now (read-only), so a missing password or a refused listing stops the
     // run before anything is written or committed.
     offsite::prepare(&root, &issue.dir, true)?.preflight(opts.go)?;
+    // Only now may `--go` write anything, the clock included.
+    let _clock = opts
+        .go
+        .then(|| timing::start_auto(&issue, Stage::Ship, "ship --go"));
 
     if opts.go {
         println!("== [1/6] 同步远端与门禁（git fetch origin）");

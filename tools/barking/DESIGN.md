@@ -29,7 +29,7 @@
 
 - **两类设置分开**。机器键（程序路径、凭据、执行方家族、OpenList 根目录等）按“命令行参数 > 进程环境变量 > 仓库根 `.env` > `barking.toml` 的 `[machine]` > 内置默认”取值，空值视为未设（命令行的 `--executor=` 等空值也一样）。仓库根是最近的、带 `.git` 且有 `barking.toml` 或 `EDITORIAL.md` 的上级目录，子目录里的 `barking.toml` 不算；整条路径上都没有 `.git` 时（测试、临时副本）取最近的有这两个文件之一的目录。带期次目录的 `review`、`status`、`ship`、`offsite` 用期次所在仓库的配置。编辑规则只写在入库的 `barking.toml`（`[lint]`、`[cards]` 等节随规则从代码里抽出来逐步加入），环境变量与 `.env` 不能覆盖规则：定时任务换一台机器跑，套用的仍是仓库里审过的那套。
 - **没有 `barking.toml` 就是 AI-Barking 自己的默认行为**；文件里有拼错的节名或键名（含 `[machine]` 里的未知键）直接报错，不会悄悄退回默认规则。`.env` 或 `barking.toml` 不存在与读不了分开处理：读不了是错误。仓库外读机器键只看进程环境变量。`.git` 若是文件，须指向有效的工作树；仓库根的 `barking.toml` 是悬空链接时报错，不算仓库外。
-- **已提交的 `barking.toml` 不能悄悄消失**：HEAD 里有它而工作区缺失或改过时，除只读命令（`lint`、`status`、`doctor`、`card --check`、帮助）外一律拒绝，只读命令打印警告。从未提交过它的仓库不受此限：未提交的文件照样生效（`publish-check`、`ship` 除外，见 `[publish]`）。
+- **已提交的 `barking.toml` 不能悄悄消失**：HEAD 里有它而工作区缺失或改过时，除只读命令（`lint`、`status`、`doctor`、`card --check`、`timing show`、`timing --limits`、帮助）外一律拒绝，只读命令打印警告。从未提交过它的仓库不受此限：未提交的文件照样生效（`publish-check`、`ship` 除外，见 `[publish]`）。
 - **键名与环境变量同名**（`BARKING_CHROME`、`OPENLIST_ROOT`）。`[app] env_prefix = "RADAR"` 时，`BARKING_X` 在每一层都先找 `RADAR_X`、再找 `BARKING_X`。
 - **模板运行时读取**：`[templates] dir`（默认 `templates/`）下的 `cards/*.html`、`reverse-review.md`、`style-review.md`、`cards/visual-review.md`、`handoff-evidence.md`。缺哪个，用到它的命令就报错并给出路径，不会退回 AI-Barking 的模板。`[app] name` 须是单个路径段；模板目录与模板文件不得越出仓库根（含符号链接）。卡片模板按原始字节使用，提示词与派工模板仍把 CRLF 归一。
 - **`.env` 语法**：`KEY=VALUE`，可带 `export ` 前缀与一对引号，`#` 注释；不展开 `$VAR`，不执行任何内容。值从不打印，`barking doctor` 只报每个必填键来自哪一层。
@@ -138,6 +138,8 @@ scan_rows = "print"
 visual_sections = ["新闻页", "速览"]
 ```
 
+- **`[timing]`**：各阶段活跃时间上限（分钟）：`total` 30、`plan` 3、`evidence` 8（`evidence_warn` 15 催交、`evidence_cap` 20 硬截断）、`draft` 6、`review_draft` 6、`visual_build` 4、`review_visual` 4、`ship` 3。阶段会重叠，所以各项相加大于 `total`。只用来标记，不阻断任何命令。用法见第 8 节。
+
 - **已知限制**（2026-12-09 复审后接受）：
   - 程序路径（Chrome、Poppler 等）与执行方、模型名不算机密，可以打印；`doctor` 仍报每个键来自哪一层。`review` 拒绝某个执行方或模型值时只报键名与来源层。
   - 跨检出的换行：在 LF 检出上编译的引擎去处理 CRLF 检出的内容仓库，输出可能只差 CR 字节；逐字节一致只在同一检出内保证。`offsite` 的诊断改打相对路径是有意的。
@@ -177,7 +179,7 @@ barking stage <期次目录> [--batch 1|2|3] [--add]
 
 - ①仓库层：往期目录、`daily-scan.md`、`.handoff/*-<MMDD>-*.md`。
 - ③本期成品：`docs/<YYMM>/<MMDD>/doc_<MMDD>_publish.txt`、`images/README.md`、`images/cards.toml`、`sources/README.md`、`sources/fact-check.md`、`sources/evidence.md`、`sources/capture-log.md`（存在且有改动的）。
-- ②取证存档：本期目录下其余全部待提交文件（含 `sources/evidence-<组>.md`、`capture-log-<组>.md`、`offsite.tsv`、脚本、文本存档）。`CORRECTION.md` 不属于三批（发布后修订单独提交），若出现，单独列出并提示。
+- ②取证存档：本期目录下其余全部待提交文件（含 `sources/evidence-<组>.md`、旧期次的 `capture-log-<组>.md`、`offsite.tsv`、脚本、文本存档）。`CORRECTION.md` 不属于三批（发布后修订单独提交），若出现，单独列出并提示。
 
 默认打印三批的文件清单（计数、> 1 MiB 的标出）和建议提交信息：
 - ① `<MMDD>：仓库层——往期目录、daily-scan 已发过与近 3 天速览已收、取证派工单`（按实际存在的部分裁剪）；
@@ -213,6 +215,7 @@ barking scan-rows <期次目录> [--dry-run]
 barking handoff <期次目录> --groups "A=OpenAI 数学撤稿,B=Anthropic 使用政策,C=速览" [--force]
 barking handoff --index
 ```
+- 2027-01-02 起的变化（下一条是最初的设计，占位符以模板与 `handoff.rs` 为准）：去掉 `{PREV_ISSUES}`，新增 `{EVIDENCE_LIMITS}`（取自 `[timing]`）；各组骨架改为“待核主张／已知一手 URL／关键问号”。
 - 先从 `.handoff/2026-10-09-1009-evidence.md` 与 `2026-10-08-1008-evidence.md` 提炼模板 `templates/handoff-evidence.md`：两份派工单的“目标／先读／通用规则／授权与范围／验收／回报”六节措辞几乎逐字相同，只差期次、基线 commit、未跟踪清单、组号、截图编号区间。模板保留**最新（1009）**的措辞（含“不要运行会读取本机浏览器 Cookie 的工具”等踩坑经验），把可变处改成占位符：`{MMDD}`、`{YYMM}`、`{TITLE_GROUPS}`（`A OpenAI 数学撤稿｜B Anthropic 使用政策｜C 速览`）、`{GROUP_COUNT_ZH}`（三/四）、`{GROUP_LETTERS}`（`A/B/C`）、`{BASELINE}`（`git rev-parse --short HEAD`）、`{UNTRACKED}`（`git status --short` 中除本期目录与本派工单外的条目，写成“工作区已知的未提交改动，一律不要碰：…”；没有就写“工作区干净”）、`{PREV_ISSUES}`（最近两期目录，用于“参考上期脚本”一句——改为指向 `barking shot / html2txt / heat` 命令，并仍可参考上期 `capture-log-*.md`）、`{UNPUBLISHED}`（已有目录但 `daily-scan.md`“已发过”里还没有的期次：列“另加尚未写进 daily-scan 的 X 期：主帖 = <标题>；速览 = <非主帖条目 text 用“、”连接>”，从各期 `publish_txt` 与 `cards.toml` 读；没有就留空）、`{IMAGE_RANGES}`（按组在派工单中的位置分配，每组 12 张：第 1 组 01–12，第 2 组 13–24，第 3 组 25–36，第 4 组 37–48（2026-10-13 起按 1011/1012 实际用法）；主题为“速览”的组写“不需要截图”，但仍占所在位置的区间，所以截图组最多 4 个且须在前 4 位；全部为速览组时（没有主帖的速览专帖）图片一行改写为“本期没有截图组，只存档与摘句”，编号区间句与“截图在本组区间内”的验收项省略）、`{ISSUE_NOTES}`（通用规则一节里每期不同的隐私/风控要点，如 1009 的受害人姓名脱敏、“政府/议员”字样提示；命令行参数 `--note "<一条>"` 可重复，每条成一个 `- ` 项；没有则留一行 `- 本期无额外隐私/风控要点。`）、`{GROUP_SECTIONS}`（每组一节骨架：`# X 组：<主题>`、`主帖第 n 条。`/`速览`、`## 已知情况（Claude {日期} 已读，须独立复核）`、`## 取证清单` 表头 `| # | 说法 | 要求 |`、`候选配图（X 组 NN–NN）：`；速览组按 1009 的 D 组格式给四列表头 `| # | 条目 | 已知线索（须核） | 要求 |`）。
 - 生成 `.handoff/20<YY>-<MM>-<DD>-<MMDD>-evidence.md`（已存在则失败，`--force` 覆盖）；若本期 `images/`、`sources/` 目录不存在则创建空目录（派工单写“已新建空目录”）。
 - 当前布局用 `handoff --index` 按需重建 `.handoff/README.md`，旧布局生成派工单时仍自动刷新：保留现有开头两段与结尾一段说明文字，中间列表改为全部 `.handoff/*.md`（README 除外）按文件名倒序，链接文字取各文件第一行标题（去掉 `# `）。生成 `--slices` 时只附本组内容和事实分级，只有速览组另附速览规范及近三天已收。
@@ -280,6 +283,7 @@ barking heat <期次目录> <组前缀> [--hn "<查询>"]... [--reddit "<查询>
 ```
 - `html2txt`：复现 `docs/2610/1007/sources/a-html2txt.py` 的行为（纯 Rust，无依赖）：去掉 `<script|style|noscript|svg>…</…>` 与注释（找这些元素时整段跳过注释与其他标签，所以注释里或属性值里的 `<script>` 不算元素；找注释时同样整段跳过其他标签，所以属性值里的 `<!--`（如 `<p title="<!--">`）不算注释起点、不吞正文；未闭合的元素与注释不吞后文）；`<a href="…">文字</a>` → `文字 [href]`；块级标签（p、div、br、li、h1–h6、tr、section、article、ul、ol、table、header、footer、main、blockquote、figure、figcaption，以及 pre、hr、nav、aside、dt、dd、title）换行；去其余标签；解码 HTML 实体（命名实体：amp/lt/gt/quot/apos、Latin-1 全块 U+00A0–U+00FF 共 96 个（nbsp…yuml，含 eacute/euml/ntilde 等）、mdash/ndash/hellip/ldquo/rdquo/lsquo/rsquo/trade/bull/euro/dagger/Dagger/larr/rarr/uarr/darr/minus/equiv，区分大小写，其余原样保留；数字实体 `&#NNN;`/`&#xHH;`，C1 段按 Windows-1252）；输入与解码结果中的 `\r\n`、`\r` 一律变 `\n`；空白折叠（空格、`\t`、U+00A0），多个空行折成一个；末尾加换行。输入开头的 BOM 去掉，非法 UTF-8 变 U+FFFD。每一遍只向前扫描，对“从某处起找不到”的 `>`、`-->`、闭合标签做记忆，缺终止符的输入也是线性时间。输出已存在且无 `--force` 则拒绝；`--force` 用 `offsite::write_if_changed`（内容未变不写）。单元测试覆盖每条规则。
 - `heat`：HN Algolia `https://hn.algolia.com/api/v1/search?query=…&tags=story&numericFilters=created_at_i>SINCE&hitsPerPage=20`（`--since` 缺省为 7 天前）、条目 `https://hn.algolia.com/api/v1/items/<id>`（原样存为 `sources/<组>-hn-<id>.json`）、Reddit `https://old.reddit.com/search.json?q=…&sort=relevance&t=week&limit=25`（UA 用桌面 Chrome 字符串，仿 a-heat.py）。用 `ureq`（已在依赖；用法参考 `offsite.rs` 的 Agent 构造）。汇总写 `sources/<组>-heat.json`：`{"fetched_bj", "hn": {查询: [{id, points, comments, time_bj, title, url}]}, "reddit": {查询: [{sub, score, comments, time_bj, title, permalink, url}]}, "items": [id…], "errors": [...]}`；API 缺的计数与时间（`points`、`comments`、`score`、`time_bj`）写 `null`，不补 0；单个请求失败记入 `errors` 不中断，错误信息带 HTTP 状态与最终 URL，响应不是 JSON 时再带 Content-Type（Reddit 被拦时常重定向到 HTML 页）；终端打印摘要（每条一行）。条目响应正文以 `{` 开头（忽略前导空白）即原样保存，解析只用于摘要行，解析失败仍保留文件并打印 warn。全部请求失败时仍写出汇总文件（hn/reddit 为空、errors 保留），退出码 1；重跑须改组前缀或先删除该文件。文件已存在则拒绝（提示改组前缀或删除）。
+- `fetch --no-html`（2027-01-02 起，速览组默认用）：HTML 页成功转出 `.txt` 后不留 `.html`，日志照记响应字节与 sha256，原因栏注明；`.txt` 写不进时改留 `.html`。blocked、failed 的页面和非 HTML 原件不受影响。
 - `fetch`、`html2txt` 与 `digest` 的同源对照见[网页取证验收](tests/README.md)。`heat` 的热度接口另需联网验证。
 
 ## 7. `review`（模块 `review.rs` + 模板 `templates/reverse-review.md`）
@@ -297,8 +301,22 @@ barking review <期次目录> (--visual [--all-images] | --reverse [--full]) [--
 - 2026-11-01 起按主机分支：Windows 照下文经 WSL；其他主机（Linux）直接用本机 Codex 跑同一段脚本，命令为 `bash -c '<同上脚本>' <codex> <期次或仓库根的绝对路径> <报告> <提示词> <effort> <秒数>`，不做路径转换，Codex 路径取环境变量 `BARKING_CODEX`（默认 PATH 上的 `codex`）。
 - 路径转换（Windows）：`wsl -d <distro> -e wslpath -a <Windows 绝对路径>`（传 Windows 形式如 `E:\…`，不要传 `/e/…` 或 `/mnt/…`）。环境变量：`BARKING_WSL_DISTRO`（默认 `Debian`）、`BARKING_WSL_CODEX`（默认 `/home/deve/.bun/bin/codex`）。超时：effort `medium` 为 1200 秒，其余 0（不限）。
 - 默认只打印：提示词路径、报告路径、附图数、完整命令（可直接粘到 Git Bash 运行）、以及提醒“结论记入 sources/fact-check.md 的“视觉复核”/“反向核验”节”。`--run` 则同步执行该命令（stdout/stderr 直通），结束后打印退出码（124 = 超时）、用时、报告路径与报告首 40 行。
+- 主执行方家族只由 `review::Family::parse` 校验，`doctor` 也用它。已知家族之外，至多 32 个 ASCII 字母、数字、`-`、`_` 的名字记为其他家族并放行；名字里含 claude、opus、gpt、codex 等两个复核后端家族的词时报错，免得把 `claude-opus` 当成异家族。
 - 单元测试：占位符替换、附图清单生成（给定 Spec 与存在文件集合）、命令字符串拼装（不实际调用 wsl）。
 - 验收：对 `docs/2610/1009` 分别跑 `--visual` 与 `--reverse`（不加 `--run`），回报打印的命令；再用 `wsl -d Debian -e wslpath -a E:\gitclone\AI-Barking` 验证路径转换可用。
+
+## 8. `timing`（模块 `timing.rs`，2027-01-02 起）
+
+```
+barking timing <期次目录> start|end|pause|resume <阶段> [--note 文本]
+barking timing <期次目录> show
+barking timing --limits
+```
+- 记录写到 `$TMPDIR/<程序名>-timing/<MMDD>.tsv`，只追加，每行 `时间<TAB>阶段<TAB>事件<TAB>备注`，时间是带时区偏移的本地时间。放在仓库外，`ship --go` 才不会把它提交进去；`TMPDIR` 指到仓库内时拒绝记录。文件名没有年份，所以备注开头带标记 `[<YYMM>/<MMDD>]`，读取时只认本期的行。记录时锁住文件，先核对再追加；只接受普通文件。
+- 阶段各有一只手动表，每次自动运行另有自己的表（标记写成 `[<YYMM>/<MMDD> run-<进程号>-<序号>]`），互不收尾。阶段之间、同阶段的表之间都可以重叠。活跃时间扣除 `pause`，同一阶段重开后累加。阶段与整期的活跃时间都取区间的并集，墙钟时间从第一个事件算到最后一个事件，有阶段开着就算到现在。
+- 命令行拒绝前后不接的事件（没 `start` 就 `end` 等），日志里若有这种行，计算时跳过并报条数。时钟回拨按没有经过时间算。
+- 自动打点：`handoff` 写出派工单时开始 `plan`（`--out` 预览不算），`--slices` 结束它；`review --run` 包住 `review_draft` 或 `review_visual`；`ship --go` 从登录预检通过后开始包住 `ship`。手动 `end`、`--slices` 与成功的 `ship --go` 会收掉该阶段所有开着的表，包括被强行终止的命令留下的；收掉之前表里显示“进行中”。打点失败只打 warn。
+- `lint`、`status`、`timing show`、`--limits` 与 `ship` 预演只读，连目录也不建。`status` 与 `ship` 末尾输出计时表和 `sources/` 体量（`.md` 总 KB、文件总数）。
 
 ## 回报格式（每个代理）
 

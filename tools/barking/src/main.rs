@@ -22,6 +22,7 @@ mod ship;
 mod shot;
 mod status;
 mod textlayer;
+mod timing;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -44,10 +45,11 @@ const USAGE: &str = "\
   barking stage <期次目录> [--batch 1|2|3] [--add]  按提交约定分三批列出待提交文件与建议提交信息；--add 暂存该批（不 commit）
   barking ship <期次目录> [--go] [--msgN 提交信息]  一键收尾：fetch → 当期外提交门禁 → publish-check → 三批提交 → 上传 OpenList（原件与发布正文）→ 推送并核对；不加 --go 只预演
   barking scan-rows <期次目录> [--dry-run]  更新往期目录、daily-scan 的速览已收与已发过行
-  barking status <期次目录>                 按文件、lint 与 git 状态列出本期阶段与下一步
+  barking status <期次目录>                 按文件、lint 与 git 状态列出本期阶段、下一步、阶段计时与 sources/ 体量
+  barking timing <期次目录> start|end|pause|resume <阶段> [--note 文本] | show；或 timing --limits  记录与查看各阶段活跃、墙钟耗时（存系统临时目录，不入库）；handoff、review --run、ship --go 自动打点
   barking handoff <期次目录> --groups \"A=主题,B=速览\" [--note 要点]... [--force] [--out 文件] | --index | --slices  生成取证派工单，--slices 按组切片；--index 手动重建历史派工索引
   barking shot <期次目录> <组前缀> <动作>   batch <清单.toml> <联系表.png> 批量按摘句截图；单页与 PDF 可用 page|blocks|block|render|pdf|lines|crop|cropbox|stack
-  barking fetch <期次目录> <组前缀> <清单|-> [--jobs 6] [--force] [--digest \"词;别名\"]...  批量存档网页与 PDF、转换文本；可同时生成关键词索引
+  barking fetch <期次目录> <组前缀> <清单|-> [--jobs 6] [--force] [--no-html] [--digest \"词;别名\"]...  批量存档网页与 PDF、转换文本；可同时生成关键词索引；--no-html 不留已转出文本的原始 .html
   barking digest <期次目录> <组前缀> [\"词;别名\"]... [--width 60] [--brief]  写 sources/<组前缀>-digest.md；--brief 只回显路径与统计
   barking html2txt <in> <out> [--force]     把保存的网页转成纯文本：去 script/style，保留链接目标
   barking heat <期次目录> <组前缀> [选项]   取 HN / Reddit 热度存入 sources/<组前缀>-heat.json（--hn --reddit --item --since）
@@ -62,6 +64,7 @@ fn main() -> ExitCode {
         Some((cmd, rest)) => match cmd.as_str() {
             "lint" | "status" | "doctor" | "help" | "--help" | "-h" => true,
             "card" => rest.iter().any(|a| a == "--check"),
+            "timing" => timing::is_read_only(rest),
             _ => false,
         },
         None => true,
@@ -82,6 +85,7 @@ fn main() -> ExitCode {
         Some((cmd, rest)) if cmd == "stage" => publish::run_stage(rest),
         Some((cmd, rest)) if cmd == "ship" => ship::run(rest),
         Some((cmd, rest)) if cmd == "status" => status::run(rest),
+        Some((cmd, rest)) if cmd == "timing" => timing::run(rest),
         Some((cmd, rest)) if cmd == "doctor" => doctor::run(rest),
         Some((cmd, rest)) if cmd == "scan-rows" => scan::run(rest),
         Some((cmd, rest)) if cmd == "handoff" => handoff::run(rest),

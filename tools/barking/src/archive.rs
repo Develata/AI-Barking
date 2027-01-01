@@ -57,6 +57,9 @@
 //!   Blocked and failed items keep their body and `.headers` (what the server
 //!   answered is itself evidence) but get no `.txt`, so no gate page is ever
 //!   grepped as if it were the source; `.txt` only ever holds usable text.
+//! - `--no-html` drops the `.html` of a page whose `.txt` was written (the
+//!   速览 groups never reopen it); the log keeps the body's size and SHA-256
+//!   and says so. Everything else keeps its original.
 //! - Nothing is overwritten without `--force`: the whole batch is refused
 //!   before any request if any item already has outputs, and every file is
 //!   written to a temp file and moved onto a name reserved with `create_new`.
@@ -86,7 +89,7 @@ use crate::repo::{self, Issue};
 use crate::shot::{jsonl, log_url, pick_tool, poppler_dirs};
 
 const USAGE: &str = "\
-用法：barking fetch <期次目录> <组前缀> <清单文件|-> [--jobs 6] [--force] [--digest \"词;别名\"]...
+用法：barking fetch <期次目录> <组前缀> <清单文件|-> [--jobs 6] [--force] [--no-html] [--digest \"词;别名\"]...
 
 清单每行一条：name<TAB>url（空行与 # 开头的行忽略；- 表示从标准输入读；URL 不得带 user:pass@）。
   name 只许小写字母、数字与 -，输出在 sources/<组前缀>-<name>.*：
@@ -99,6 +102,7 @@ const USAGE: &str = "\
   401/402/403/429、Cloudflare 质询与疑似验证页、付费墙、过短正文记为 blocked：保留正文与 .headers，不生成 .txt。
   字符集无法识别或正文含无效字节、PDF 转文本失败或无可提取文本等记为 failed（正文保留，原因写明）。
   任一条目已有输出则整批拒绝；加 --force 时，每条写入前先删去该条上次的全部输出（同一 name 只留一版）。
+  --no-html：成功转出 .txt 的 HTML 页不留原始 .html，只留 .txt 与 .headers（日志仍记响应字节与 sha256，原因栏注明）；blocked、failed 的页面与 PDF、JSON、图片等原件照常保留。
   每条在 sources/<组前缀>-fetch-log.jsonl 追加一行（北京时间、清单 URL（凭据类查询参数打码）、最终 URL、状态、字节、sha256、输出、结果与归类后的原因；详细报错只打到 stderr）。
   部分条目失败仍以 0 退出，末行写明失败数；用法错误、拒绝覆盖与日志写入失败以非 0 退出。
   pdftotext 先找环境变量 BARKING_POPPLER 指定的目录，再找 ~/scoop/apps/poppler/current/bin（Windows），最后 PATH（Linux 用 apt 的 poppler-utils，macOS 用 brew install poppler）。";
@@ -199,6 +203,7 @@ struct Args {
     terms: Vec<Vec<String>>,
     jobs: usize,
     force: bool,
+    no_html: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -219,7 +224,7 @@ fn is_slug(s: &str) -> bool {
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut positional: Vec<&String> = Vec::new();
     let mut terms = Vec::new();
-    let (mut jobs, mut force) = (DEFAULT_JOBS, false);
+    let (mut jobs, mut force, mut no_html) = (DEFAULT_JOBS, false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let (flag, inline) = match a.split_once('=') {
@@ -228,6 +233,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         };
         match flag {
             "--force" if inline.is_none() => force = true,
+            "--no-html" if inline.is_none() => no_html = true,
             "--digest" => {
                 let raw = inline
                     .as_ref()
@@ -264,6 +270,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         terms,
         jobs,
         force,
+        no_html,
     })
 }
 
@@ -1792,7 +1799,8 @@ struct Outcome {
     content_type: Option<String>,
     /// Length of the (decoded) body received.
     bytes: Option<u64>,
-    /// Of the body file written, so `None` when none was.
+    /// Of the body file written, or of the HTML body `--no-html` left out;
+    /// `None` when there was no body or writing it failed.
     sha256: Option<String>,
     /// File names written under `sources/`.
     outputs: Vec<String>,
@@ -1830,6 +1838,8 @@ struct Job<'a> {
     issue: &'a Issue,
     group: &'a str,
     force: bool,
+    /// Keep only `.txt` and `.headers` of a page whose text came out.
+    no_html: bool,
     net: Net,
     pdftotext: PathBuf,
 }
@@ -1885,7 +1895,8 @@ impl Job<'_> {
 
     /// Judges one response and writes its files: `.headers` first (if that
     /// fails, nothing else is written), then the body, then — only for an ok
-    /// item — the text archive.
+    /// item — the text archive. With `--no-html` an ok page's body is written
+    /// only if its text archive could not be.
     fn archive(&self, sources: &Path, base: &str, g: Got) -> Outcome {
         let ext = choose_ext(&g.content_type, &g.body);
         let mut verdict = status_verdict(g.status);
@@ -1964,6 +1975,26 @@ impl Job<'_> {
             return o;
         }
         o.outputs.push(headers_file);
+        // A body that does not open with a tag may be JSON or another format
+        // mislabelled or sniffed as HTML: its text alone would lose it.
+        if self.no_html
+            && o.verdict == Verdict::Ok
+            && page.is_some_and(|p| p.trim_start().starts_with('<'))
+            && let Some(text) = &html_text
+        {
+            let txt = format!("{base}.txt");
+            match put(sources, &txt, text.as_bytes()) {
+                Ok(()) => {
+                    o.outputs.push(txt);
+                    o.txt_lines = Some(text.lines().count());
+                    o.sha256 = Some(sha256_hex(&g.body));
+                    o.reasons.push("--no-html：未留原始 .html".into());
+                    return o;
+                }
+                // Fall through: the page itself is then the only evidence.
+                Err(e) => o.fail(e),
+            }
+        }
         let body_file = format!("{base}.{body_ext}");
         if !g.body.is_empty() {
             if let Err(e) = put(sources, &body_file, &g.body) {
@@ -2155,6 +2186,7 @@ pub fn run(args: &[String]) -> ExitCode {
         issue: &issue,
         group: &a.group,
         force: a.force,
+        no_html: a.no_html,
         net: Net::new(),
         pdftotext: pick_tool(&dirs, "pdftotext"),
     };
@@ -2327,6 +2359,7 @@ mod tests {
             issue,
             group: "a",
             force,
+            no_html: false,
             net: test_net(MAX_BODY),
             pdftotext: issue.root.join("no-such-pdftotext"),
         }
@@ -2401,6 +2434,13 @@ mod tests {
         assert_eq!(a.group, "a");
         assert_eq!(a.manifest, "list.tsv");
         assert_eq!((a.jobs, a.force), (DEFAULT_JOBS, false));
+        assert!(!a.no_html);
+        assert!(
+            parse_args(&s(&["d", "b", "-", "--no-html"]))
+                .unwrap()
+                .no_html
+        );
+        assert!(parse_args(&s(&["d", "b", "-", "--no-html=1"])).is_err());
         let a = parse_args(&s(&["d", "b2", "-", "--jobs", "3", "--force"])).unwrap();
         assert_eq!((a.manifest.as_str(), a.jobs, a.force), ("-", 3, true));
         assert_eq!(
@@ -3640,6 +3680,75 @@ mod tests {
         let o = job(&issue, true).no_response(&src, "a-doc", &item, "请求失败：timeout".into());
         assert_eq!(o.outputs, s(&["a-doc.headers"]));
         assert_eq!(existing_outputs(&src, "a-doc"), s(&["a-doc.headers"]));
+        let _ = fs::remove_dir_all(&issue.root);
+    }
+
+    #[test]
+    fn no_html_drops_only_pages_whose_text_came_out() {
+        let issue = test_issue("nohtml");
+        let src = issue.sources();
+        let slim = |force| Job {
+            no_html: true,
+            ..job(&issue, force)
+        };
+        let page = || got(200, "text/html", ARTICLE.as_bytes());
+        let o = slim(false).archive(&src, "a-page", page());
+        assert_eq!(o.verdict, Verdict::Ok, "{:?}", o.reasons);
+        assert_eq!(o.outputs, s(&["a-page.headers", "a-page.txt"]));
+        assert_eq!(
+            existing_outputs(&src, "a-page"),
+            s(&["a-page.headers", "a-page.txt"])
+        );
+        assert_eq!(o.sha256, Some(sha256_hex(ARTICLE.as_bytes())));
+        assert!(o.txt_lines.is_some_and(|n| n > 0));
+        assert!(o.reasons.iter().any(|r| r.contains("--no-html")));
+
+        // The same text as a run that keeps the page, and a forced re-run
+        // takes the older page away.
+        job(&issue, false).archive(&src, "a-old", page());
+        let bytes = |n: &str| fs::read(src.join(n)).unwrap();
+        assert_eq!(bytes("a-old.txt"), bytes("a-page.txt"));
+        assert!(src.join("a-old.html").exists());
+        slim(true).archive(&src, "a-old", page());
+        assert!(!src.join("a-old.html").exists());
+
+        // What was not read as text keeps its original.
+        let article = ARTICLE.as_bytes();
+        let rows: [(&str, u16, &str, &[u8], &str); 6] = [
+            ("a-gate", 403, "text/html", article, "html"),
+            ("a-gone", 404, "text/html", article, "html"),
+            (
+                "a-shell",
+                200,
+                "text/html",
+                b"<html><body></body></html>",
+                "html",
+            ),
+            ("a-api", 200, "application/json", b"{}", "json"),
+            ("a-doc", 200, "application/pdf", b"%PDF-1.4 x", "pdf"),
+            ("a-pic", 200, "image/png", b"\x89PNG\r\n\x1a\n", "png"),
+        ];
+        for (name, status, ct, body, kept) in rows {
+            let o = slim(false).archive(&src, name, got(status, ct, body));
+            let file = format!("{name}.{kept}");
+            assert!(o.outputs.contains(&file), "{name}: {:?}", o.outputs);
+            assert_eq!(fs::read(src.join(&file)).unwrap(), body, "{name}");
+        }
+
+        // JSON that quotes a page is no page, whatever its label.
+        let json = format!("{{\"snippet\": {:?}}}", format!("<header>{ARTICLE}"));
+        for (name, ct) in [("a-none", ""), ("a-mis", "text/html")] {
+            let o = slim(false).archive(&src, name, got(200, ct, json.as_bytes()));
+            assert_eq!(o.verdict, Verdict::Ok, "{name}: {:?}", o.reasons);
+            let kept = fs::read(src.join(format!("{name}.html"))).unwrap();
+            assert_eq!(kept, json.as_bytes(), "{name}");
+        }
+
+        // The text cannot be written: the page is kept instead.
+        fs::write(src.join("a-full.txt"), "taken").unwrap();
+        let o = slim(false).archive(&src, "a-full", page());
+        assert_eq!(o.verdict, Verdict::Failed);
+        assert!(src.join("a-full.html").exists());
         let _ = fs::remove_dir_all(&issue.root);
     }
 

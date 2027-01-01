@@ -21,6 +21,7 @@ use crate::card::{self, Job, Kind, Spec};
 use crate::config::{AnnotPost, Config};
 use crate::offsite;
 use crate::repo::Issue;
+use crate::timing::{self, Stage};
 
 /// Read at run time from the repository's template directory.
 const VISUAL_TEMPLATE: &str = "cards/visual-review.md";
@@ -28,7 +29,7 @@ const VISUAL_TEMPLATE: &str = "cards/visual-review.md";
 const REVERSE_TEMPLATE: &str = "reverse-review.md";
 /// Read at run time from the repository's template directory.
 const STYLE_TEMPLATE: &str = "style-review.md";
-const USAGE: &str = "用法：barking review <期次目录> (--draft | --visual | --reverse | --style) [--full] [--all-images] [--reviewer codex|claude|print-only] [--executor claude|gpt|gemini|deepseek] [--effort medium|high|xhigh|max] [--run [--brief]]";
+const USAGE: &str = "用法：barking review <期次目录> (--draft | --visual | --reverse | --style) [--full] [--all-images] [--reviewer codex|claude|print-only] [--executor claude|gpt|gemini|deepseek|minimax|其他家族名] [--effort medium|high|xhigh|max] [--run [--brief]]";
 
 /// Default GPT model for `--reviewer codex` (override via `BARKING_CODEX_MODEL`);
 /// the reviewer must be a different model family from the main executor
@@ -111,32 +112,71 @@ impl Reviewer {
 /// Model family of the main executor or a reviewer. The reviewer must come
 /// from a different family than the executor (docs/workflow/harness.md);
 /// `--run` refuses to start a same-family or undeclared review.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Family {
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Family {
     Claude,
     Gpt,
     Gemini,
     DeepSeek,
+    MiniMax,
+    /// Any other self-declared family, lower-cased (`qwen`). Neither reviewer
+    /// backend belongs to one, so the gate lets it through.
+    Other(String),
 }
 
+/// Words that name the two reviewer families without being their accepted
+/// spelling (`claude-opus`, `gpt-6`). As [`Family::Other`] they would pass the
+/// gate against their own family, so they are refused instead.
+const REVIEWER_FAMILY_WORDS: [&str; 10] = [
+    "claude",
+    "anthropic",
+    "opus",
+    "sonnet",
+    "haiku",
+    "fable",
+    "mythos",
+    "gpt",
+    "openai",
+    "codex",
+];
+const MAX_FAMILY_NAME: usize = 32;
+
 impl Family {
-    fn parse(s: &str) -> Result<Self, String> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "claude" | "anthropic" => Ok(Family::Claude),
-            "gpt" | "openai" | "codex" => Ok(Family::Gpt),
-            "gemini" | "google" | "antigravity" => Ok(Family::Gemini),
-            "deepseek" => Ok(Family::DeepSeek),
-            // The value is not shown: a mistyped setting can hold anything.
-            _ => Err("须为 claude、gpt、gemini、deepseek".into()),
+    /// The one check of an executor value (`--executor`, `BARKING_EXECUTOR`).
+    /// Errors never show the value: a mistyped setting can hold anything.
+    pub(crate) fn parse(s: &str) -> Result<Self, String> {
+        let name = s.trim().to_ascii_lowercase();
+        match name.as_str() {
+            "claude" | "anthropic" => return Ok(Family::Claude),
+            "gpt" | "openai" | "codex" => return Ok(Family::Gpt),
+            "gemini" | "google" | "antigravity" => return Ok(Family::Gemini),
+            "deepseek" => return Ok(Family::DeepSeek),
+            "minimax" => return Ok(Family::MiniMax),
+            _ => {}
         }
+        // Not a leading `-`: `--executor --run` has lost its value.
+        let valid = (1..=MAX_FAMILY_NAME).contains(&name.len())
+            && !name.starts_with('-')
+            && (name.bytes()).all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+        if !valid {
+            return Err(format!(
+                "须为 claude、gpt、gemini、deepseek、minimax，或其他家族名（至多 {MAX_FAMILY_NAME} 个 ASCII 字母、数字、-、_，不以 - 开头）"
+            ));
+        }
+        if REVIEWER_FAMILY_WORDS.iter().any(|w| name.contains(w)) {
+            return Err("含 Claude 或 GPT 家族的名称：写家族名 claude 或 gpt，不写型号".into());
+        }
+        Ok(Family::Other(name))
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(&self) -> &str {
         match self {
             Family::Claude => "Claude",
             Family::Gpt => "GPT",
             Family::Gemini => "Gemini",
             Family::DeepSeek => "DeepSeek",
+            Family::MiniMax => "MiniMax",
+            Family::Other(name) => name,
         }
     }
 }
@@ -156,7 +196,7 @@ impl Reviewer {
 /// executor is only a warning; with `--run` it must be declared and differ.
 fn family_gate(reviewer: Reviewer, executor: Option<Family>, run: bool) -> Result<String, String> {
     let Some(rf) = reviewer.family() else {
-        return Ok("-- 交给与主执行方不同模型家族（GPT / Claude / Gemini / DeepSeek）、不带本期上下文的只读会话".into());
+        return Ok("-- 交给与主执行方不同模型家族（如 GPT、Claude、Gemini、DeepSeek、MiniMax）、不带本期上下文的只读会话".into());
     };
     match executor {
         Some(ef) if ef == rf => Err(format!(
@@ -165,12 +205,12 @@ fn family_gate(reviewer: Reviewer, executor: Option<Family>, run: bool) -> Resul
             if rf == Family::Gpt { "claude" } else { "codex" }
         )),
         Some(ef) => Ok(format!(
-            "-- 家族互斥：主执行方 {}，复核方 {}",
+            "-- 家族互斥：主执行方 {}（自报），复核方 {}",
             ef.label(),
             rf.label()
         )),
         None if run => Err(
-            "--run 须先声明主执行方家族：--executor claude|gpt|gemini|deepseek，或设环境变量 BARKING_EXECUTOR"
+            "--run 须先声明主执行方家族：--executor claude|gpt|gemini|deepseek|minimax|其他家族名，或设环境变量 BARKING_EXECUTOR"
                 .into(),
         ),
         None => Ok(format!(
@@ -380,8 +420,8 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
     let gate = if opts.reviewer == Reviewer::PrintOnly {
         family_gate(opts.reviewer, None, false)?
     } else {
-        let executor = match opts.executor {
-            Some(f) => Some(f),
+        let executor = match &opts.executor {
+            Some(f) => Some(f.clone()),
             None => match config.lookup("BARKING_EXECUTOR") {
                 Some((v, layer)) => Some(
                     Family::parse(&v)
@@ -406,12 +446,23 @@ fn execute(opts: &Opts) -> Result<ExitCode, String> {
         }
         Ok(code)
     };
+    // Held until the reviewers are back; only `--run` starts any.
+    let clock = |stage| {
+        opts.run
+            .then(|| timing::start_auto(&issue, stage, "review --run"))
+    };
     if let Selection::One(mode) = opts.selection {
-        return execute(mode, plan(mode)?).and_then(finish);
+        let review = plan(mode)?;
+        let _clock = clock(match mode {
+            Mode::Visual => Stage::ReviewVisual,
+            Mode::Reverse | Mode::Style => Stage::ReviewDraft,
+        });
+        return execute(mode, review).and_then(finish);
     }
     // Freeze both inputs before starting either reviewer. Visual review depends on final images.
     let style = plan(Mode::Style)?;
     let reverse = plan(Mode::Reverse)?;
+    let _clock = clock(Stage::ReviewDraft);
     let (style, reverse) = if opts.run {
         std::thread::scope(|s| {
             let style = s.spawn(|| execute(Mode::Style, style));
@@ -1009,7 +1060,7 @@ fn scope_note(issue_rel: &str, scope: Scope) -> String {
             format!("本期入库的文本文件（路径相对 `{issue_rel}`），全部在审查范围内：")
         }
         Scope::Focused { rest } => format!(
-            "审查范围（本段优先于上文“审查对象”）：只读下列文件——发布正文、`images/cards.toml`、`sources/fact-check.md`、两份 README，以及事实清单各行“一手来源”列点名的 `sources/` 存档。核对引文时在点名的文件里 grep 原句定点查找，不要通读；某行没有点名存档，或点名存档里找不到原句时，再在 `sources/` 下 grep 该原句，仍找不到就按“要核的”第 2 条记为问题。`sources/` 下另有 {rest} 个入库文本文件（取证记录 `evidence*.md`、`capture-log*.md` 与其他存档）未列出，只在上述情形下 grep。来不及核的行写进报告的“未覆盖”。\n\n下列路径相对 `{issue_rel}`："
+            "审查范围（本段优先于上文“审查对象”）：只读下列文件——发布正文、`images/cards.toml`、`sources/fact-check.md`、两份 README，以及事实清单各行“一手来源”列点名的 `sources/` 存档。核对引文时在点名的文件里 grep 原句定点查找，不要通读；某行没有点名存档，或点名存档里找不到原句时，再在 `sources/` 下 grep 该原句，仍找不到就按“要核的”第 2 条记为问题。`sources/` 下另有 {rest} 个入库文本文件（取证记录 `evidence*.md`、旧期次的 `capture-log*.md` 与其他存档）未列出，只在上述情形下 grep。来不及核的行写进报告的“未覆盖”。\n\n下列路径相对 `{issue_rel}`："
         ),
     }
 }
@@ -1654,7 +1705,7 @@ gloss = "g"
             assert!(!err.contains("secret"), "{err}");
             assert!(err.starts_with("BARKING_CODEX_MODEL（来自"), "{err}");
         }
-        assert!(!Family::parse("sk-secret").unwrap_err().contains("secret"));
+        assert!(!Family::parse("sk/secret").unwrap_err().contains("secret"));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1738,14 +1789,57 @@ gloss = "g"
                 .executor,
             Some(Family::Gpt)
         );
-        assert!(a(&["d", "--reverse", "--executor", "llama"]).is_err());
+        assert_eq!(
+            a(&["d", "--reverse", "--executor", "MiniMax"])
+                .unwrap()
+                .executor,
+            Some(Family::MiniMax)
+        );
+        assert!(a(&["d", "--reverse", "--executor", "通义"]).is_err());
         // An empty value is not given: the environment or `.env` then decides.
+        // A forgotten value must not turn the next option into a family.
+        assert!(a(&["d", "--reverse", "--executor", "--brief", "--run"]).is_err());
         for empty in [
             &["d", "--reverse", "--executor="][..],
             &["d", "--reverse", "--executor", " "],
             &["d", "--reverse", "--effort=", "--reviewer="],
         ] {
             assert!(a(empty).unwrap().executor.is_none(), "{empty:?}");
+        }
+    }
+
+    #[test]
+    fn family_names_are_normalized_or_refused() {
+        assert_eq!(Family::parse(" MiniMax "), Ok(Family::MiniMax));
+        assert_eq!(Family::parse("minimax").unwrap().label(), "MiniMax");
+        let qwen = Family::parse(" Qwen ").unwrap();
+        assert_eq!(qwen, Family::Other("qwen".into()));
+        assert_eq!(qwen.label(), "qwen");
+        assert!(Family::parse(&"a".repeat(32)).is_ok());
+        for bad in [
+            "",
+            "  ",
+            "通义",
+            "qwen 3",
+            "qwen/3",
+            "a.b",
+            "--run",
+            "-x",
+            &"a".repeat(33),
+        ] {
+            assert!(Family::parse(bad).is_err(), "{bad:?}");
+        }
+        // A model name of a reviewer's own family must not pass as foreign.
+        for alias in [
+            "claude-opus",
+            "opus",
+            "gpt-6",
+            "ChatGPT",
+            "openai_codex",
+            "Fable",
+            "mythos-5",
+        ] {
+            assert!(Family::parse(alias).is_err(), "{alias}");
         }
     }
 
@@ -1758,6 +1852,11 @@ gloss = "g"
         assert!(family_gate(Reviewer::Claude, Some(Claude), true).is_err());
         assert!(family_gate(Reviewer::Codex, Some(Claude), true).is_ok());
         assert!(family_gate(Reviewer::Claude, Some(DeepSeek), true).is_ok());
+        for reviewer in [Reviewer::Codex, Reviewer::Claude] {
+            for other in [MiniMax, Other("qwen".into())] {
+                assert!(family_gate(reviewer, Some(other), true).is_ok());
+            }
+        }
         assert!(family_gate(Reviewer::Codex, None, true).is_err());
         assert!(
             family_gate(Reviewer::Codex, None, false)

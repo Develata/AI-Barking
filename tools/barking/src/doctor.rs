@@ -91,6 +91,20 @@ fn layer_summary(found: &[(&str, Option<crate::config::Layer>)]) -> String {
         .join("，")
 }
 
+/// What `doctor` says about `BARKING_EXECUTOR`; the value is never echoed.
+fn executor_line(value: Option<&str>) -> String {
+    use crate::review::Family;
+    match value.map(Family::parse) {
+        None => "BARKING_EXECUTOR 未设：review --run 须加 --executor".into(),
+        Some(Ok(Family::Other(_))) => {
+            "BARKING_EXECUTOR 已设，取值有效（按其他家族处理；若本是 claude、gpt 等，请核对拼写）"
+                .into()
+        }
+        Some(Ok(_)) => "BARKING_EXECUTOR 已设，取值有效".into(),
+        Some(Err(e)) => format!("BARKING_EXECUTOR 已设，但无效：{e}"),
+    }
+}
+
 pub fn run(args: &[String]) -> ExitCode {
     if !args.is_empty() {
         eprintln!("用法：barking doctor");
@@ -296,28 +310,7 @@ pub fn run(args: &[String]) -> ExitCode {
             Err(format!("未设置：{}", missing.join("、")))
         },
     });
-    // Only whether it is a known family is printed, never the raw value.
-    match cfg.get("BARKING_EXECUTOR") {
-        Some(v) => {
-            let known = [
-                "claude",
-                "anthropic",
-                "gpt",
-                "openai",
-                "codex",
-                "gemini",
-                "google",
-                "antigravity",
-                "deepseek",
-            ];
-            if known.contains(&v.trim().to_ascii_lowercase().as_str()) {
-                println!("BARKING_EXECUTOR 已设，取值有效");
-            } else {
-                println!("BARKING_EXECUTOR 已设，但不是 claude/gpt/gemini/deepseek 之一");
-            }
-        }
-        _ => println!("BARKING_EXECUTOR 未设：review --run 须加 --executor"),
-    }
+    println!("{}", executor_line(cfg.get("BARKING_EXECUTOR").as_deref()));
 
     let mut bad = 0;
     for r in &rows {
@@ -345,6 +338,20 @@ pub fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn executor_line_judges_without_echoing() {
+        assert!(executor_line(None).contains("未设"));
+        for ok in ["claude", "minimax", "qwen"] {
+            let line = executor_line(Some(ok));
+            assert!(
+                line.contains("取值有效") && !line.contains("qwen"),
+                "{line}"
+            );
+        }
+        let bad = executor_line(Some("sk/secret"));
+        assert!(bad.contains("无效") && !bad.contains("secret"), "{bad}");
+    }
 
     #[test]
     fn env_keys_missing_and_layers() {

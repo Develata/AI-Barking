@@ -54,7 +54,7 @@ pub(crate) const HASHTAG_COUNT: usize = 5;
 const BARK_FOOTNOTES: [&str; 6] = ["截至", "未见", "没找到", "未找到", "没证实", "未证实"];
 /// Names with one canonical spelling. Another casing in a title is only a
 /// warning: Develata may choose one on purpose (1021 used `claude`).
-const BRANDS: [&str; 13] = [
+const BRANDS: [&str; 14] = [
     "Anthropic",
     "ChatGPT",
     "Claude",
@@ -66,6 +66,7 @@ const BRANDS: [&str; 13] = [
     "Grok",
     "Kimi",
     "Meta",
+    "MiniMax",
     "OpenAI",
     "Qwen",
 ];

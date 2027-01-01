@@ -76,6 +76,56 @@ struct FileConfig {
     publish: PublishRules,
     #[serde(default)]
     review: ReviewRules,
+    /// How long each stage of an issue may take.
+    #[serde(default)]
+    timing: TimingRules,
+}
+
+/// `[timing]`: active minutes per stage (`barking timing`). Stages overlap, so
+/// they add up to more than `total`. Going over is shown, never enforced.
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct TimingRules {
+    /// The whole issue, overlapping stages counted once.
+    pub total: u32,
+    pub plan: u32,
+    /// Evidence groups run in parallel: the target, when to chase the
+    /// outstanding ones, and when to take what there is.
+    pub evidence: u32,
+    pub evidence_warn: u32,
+    pub evidence_cap: u32,
+    pub draft: u32,
+    pub review_draft: u32,
+    pub visual_build: u32,
+    pub review_visual: u32,
+    pub ship: u32,
+}
+
+impl Default for TimingRules {
+    fn default() -> Self {
+        TimingRules {
+            total: 30,
+            plan: 3,
+            evidence: 8,
+            evidence_warn: 15,
+            evidence_cap: 20,
+            draft: 6,
+            review_draft: 6,
+            visual_build: 4,
+            review_visual: 4,
+            ship: 3,
+        }
+    }
+}
+
+impl TimingRules {
+    fn check(&self) -> Result<(), &'static str> {
+        if !(self.evidence <= self.evidence_warn && self.evidence_warn <= self.evidence_cap) {
+            Err("须满足 evidence ≤ evidence_warn ≤ evidence_cap")
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// `[offsite]`: all off by default (AI-Barking). These are rules, not machine
@@ -446,6 +496,7 @@ pub struct Config {
     offsite: OffsiteRules,
     publish: PublishRules,
     review: ReviewRules,
+    timing: TimingRules,
     /// Set when the committed `barking.toml` is not the one being read.
     drift: Option<String>,
 }
@@ -526,6 +577,9 @@ impl Config {
         file.offsite
             .check()
             .map_err(|e| format!("{}: [offsite] {e}", path.display()))?;
+        file.timing
+            .check()
+            .map_err(|e| format!("{}: [timing] {e}", path.display()))?;
         let steps = &file.publish.steps;
         if steps.is_empty()
             || steps
@@ -564,6 +618,7 @@ impl Config {
             offsite: file.offsite,
             publish: file.publish,
             review: file.review,
+            timing: file.timing,
             dotenv,
             drift: policy_drift(root)?,
         })
@@ -593,6 +648,11 @@ impl Config {
     /// `[review]` rules (default: AI-Barking's).
     pub fn review(&self) -> &ReviewRules {
         &self.review
+    }
+
+    /// `[timing]` limits (default: AI-Barking's 30-minute issue).
+    pub fn timing(&self) -> &TimingRules {
+        &self.timing
     }
 
     /// Program name, for help text and temporary directories.
@@ -1296,6 +1356,27 @@ mod tests {
         assert!(Config::load(&prefix).is_err());
         let _ = fs::remove_dir_all(&typo);
         let _ = fs::remove_dir_all(&prefix);
+    }
+
+    #[test]
+    fn timing_limits_default_override_and_refuse_nonsense() {
+        let none = repo("timing-none", None, None);
+        let d = Config::load(&none).unwrap().timing().clone();
+        assert_eq!((d.total, d.plan, d.draft), (30, 3, 6));
+        assert_eq!((d.evidence, d.evidence_warn, d.evidence_cap), (8, 15, 20));
+        assert_eq!((d.review_draft, d.visual_build), (6, 4));
+        assert_eq!((d.review_visual, d.ship), (4, 3));
+        let own = repo("timing-own", Some("[timing]\ntotal = 45\n"), None);
+        let own_rules = Config::load(&own).unwrap().timing().clone();
+        assert_eq!(own_rules, TimingRules { total: 45, ..d });
+        let typo = repo("timing-typo", Some("[timing]\ntotla = 45\n"), None);
+        assert!(Config::load(&typo).is_err());
+        let order = repo("timing-order", Some("[timing]\nevidence = 16\n"), None);
+        let e = Config::load(&order).unwrap_err();
+        assert!(e.contains("[timing]"), "{e}");
+        for dir in [none, own, typo, order] {
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

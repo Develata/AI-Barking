@@ -21,6 +21,7 @@ use std::process::ExitCode;
 use crate::card::{self, Kind};
 use crate::offsite::write_if_changed;
 use crate::repo::{self, Date, Issue};
+use crate::timing::{self, Stage};
 
 /// Read at run time from the repository's template directory.
 const TEMPLATE: &str = "handoff-evidence.md";
@@ -63,7 +64,7 @@ const USAGE: &str = "\
     --force   覆盖已存在的派工单
     --out     预览：写到指定文件，不建目录、不动 .handoff（含索引）
     --index   只重写 .handoff/README.md 的索引
-    --slices  派工单写好“已知情况”后运行：按组切出精简派工单（通用部分 + 本组 + 规范摘录），
+    --slices  派工单写好“待核主张”后运行：按组切出精简派工单（通用部分 + 本组 + 规范摘录），
               写到系统临时目录，派给各组子代理时只给本组切片路径";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,8 +105,8 @@ struct Ctx {
     dirs_note: String,
     /// The host's UTC offset in minutes (`date +%z`), `None` when unknown.
     local_offset_min: Option<i32>,
-    prev_issues: String,
     unpublished: String,
+    timing: crate::config::TimingRules,
     notes: Vec<String>,
 }
 
@@ -283,10 +284,14 @@ fn generate(o: &Opts) -> Result<(), String> {
         text.matches("待填").count()
     );
     println!(
-        "下一步：补全各组的“已知情况”“取证清单”“候选配图”后再派工；执行方交付 sources/evidence-<组>.md"
+        "下一步：补全各组的“待核主张”“已知一手 URL”“关键问号”后再派工（没有就写“无”），不贴大段扫描原文；执行方交付 sources/evidence-<组>.md"
     );
-    if o.out.is_none() && issue.catalog() == repo::LEGACY_CATALOG {
-        write_index(&issue.root)?;
+    if o.out.is_none() {
+        // Choosing topics began earlier; `timing start plan` by hand covers it.
+        timing::open_auto(&issue, Stage::Plan, "handoff");
+        if issue.catalog() == repo::LEGACY_CATALOG {
+            write_index(&issue.root)?;
+        }
     }
     Ok(())
 }
@@ -326,13 +331,6 @@ fn context(o: &Opts, issue: &Issue, file_name: &str, missing: &[&str]) -> Result
         own_files.push(index_rel);
     }
     let all = Issue::all(&issue.root)?;
-    let with_logs: Vec<String> = all
-        .iter()
-        .rev()
-        .filter(|i| i.key() < issue.key() && has_capture_log(i))
-        .take(2)
-        .map(Issue::rel)
-        .collect();
     let scan_path = issue.root.join("daily-scan.md");
     let unpublished = match fs::read_to_string(&scan_path) {
         Ok(t) => {
@@ -358,7 +356,7 @@ fn context(o: &Opts, issue: &Issue, file_name: &str, missing: &[&str]) -> Result
         baseline,
         foreign: foreign_changes(&status, &rel, &own_files),
         dirs_note: dirs_note(&rel, missing),
-        prev_issues: prev_phrase(&with_logs),
+        timing: crate::config::for_dir(&issue.root)?.timing().clone(),
         unpublished,
         notes: o.notes.clone(),
         local_offset_min: local_offset_min(),
@@ -367,7 +365,7 @@ fn context(o: &Opts, issue: &Issue, file_name: &str, missing: &[&str]) -> Result
 
 /// The issue directory of a brief that may not exist yet: a fresh issue has no
 /// directory until its first brief creates it.
-fn plan_issue(dir: &Path) -> Result<Issue, String> {
+pub(crate) fn plan_issue(dir: &Path) -> Result<Issue, String> {
     if dir.is_dir() {
         return Issue::resolve(dir);
     }
@@ -395,14 +393,6 @@ fn plan_issue(dir: &Path) -> Result<Issue, String> {
             rel.display()
         )),
     }
-}
-
-fn has_capture_log(issue: &Issue) -> bool {
-    fs::read_dir(issue.sources())
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .any(|e| e.file_name().to_string_lossy().starts_with("capture-log"))
 }
 
 // --- the brief ---------------------------------------------------------------
@@ -534,7 +524,7 @@ fn body_vars(c: &Ctx, sections: &str) -> Result<Vec<(&'static str, String)>, Str
         let l = roundup.join("/");
         (
             format!("{l} 组不需要截图，只存档与摘句。"),
-            format!("{l} 组只需“扫描说法勘误”和各条的一句事实。"),
+            format!("{l} 组这几项只记扫描勘误。"),
         )
     };
     let count = match ZH_COUNT.get(c.groups.len()) {
@@ -559,7 +549,13 @@ fn body_vars(c: &Ctx, sections: &str) -> Result<Vec<(&'static str, String)>, Str
         ("UNTRACKED", untracked_phrase(&c.foreign)),
         ("KEEP_CHANGES", keep),
         ("DIRS_NOTE", c.dirs_note.clone()),
-        ("PREV_ISSUES", c.prev_issues.clone()),
+        (
+            "EVIDENCE_LIMITS",
+            format!(
+                "目标 {} 分钟，{} 分钟催交，{} 分钟停手并交已完成部分",
+                c.timing.evidence, c.timing.evidence_warn, c.timing.evidence_cap
+            ),
+        ),
         ("PREFIXES", prefixes),
         ("UNPUBLISHED", c.unpublished.clone()),
         ("LOCAL_TZ_NOTE", tz_note),
@@ -622,7 +618,7 @@ fn fill(tpl: &str, vars: &[(&str, &str)]) -> Result<String, String> {
 
 /// The host's UTC offset in minutes, from `date +%z` (`+0800` → 480). The
 /// brief used to assume US Eastern; hosts move, so it asks the clock.
-fn local_offset_min() -> Option<i32> {
+pub(crate) fn local_offset_min() -> Option<i32> {
     let out = std::process::Command::new("date")
         .arg("+%z")
         .output()
@@ -768,7 +764,7 @@ fn write_slices(dir: &str) -> Result<(), String> {
         .replace("\r\n", "\n");
     if text.contains("{TOPIC}") || text.contains("{GROUP}") || text.contains("待填") {
         return Err(format!(
-            "{} 还有未填的占位符或“待填”：先写好各组“已知情况”与取证清单",
+            "{} 还有未填的占位符或“待填”：先写好各组“待核主张”“已知一手 URL”“关键问号”，没有就写“无”",
             brief.display()
         ));
     }
@@ -816,6 +812,7 @@ fn write_slices(dir: &str) -> Result<(), String> {
         );
     }
     println!("派各组子代理时只给本组切片路径；切片是派生文件，不入库。");
+    timing::end_auto(&issue, Stage::Plan);
     Ok(())
 }
 
@@ -943,19 +940,6 @@ fn dirs_note(rel: &str, missing: &[&str]) -> String {
         }
         _ => String::new(),
     }
-}
-
-/// The two most recent earlier issues that have capture logs, newest first.
-fn prev_phrase(rels: &[String]) -> String {
-    if rels.is_empty() {
-        return "本仓库没有更早的期次".into();
-    }
-    let dirs = rels
-        .iter()
-        .map(|r| format!("`{r}/sources/`"))
-        .collect::<Vec<_>>()
-        .join(" 与 ");
-    format!("{dirs} 里的 `capture-log-*.md`")
 }
 
 // --- issues not yet in daily-scan.md -----------------------------------------
@@ -1192,7 +1176,7 @@ mod tests {
             baseline: "abc1234".into(),
             foreign: Vec::new(),
             dirs_note: dirs_note("docs/2610/1009", &["images", "sources"]),
-            prev_issues: prev_phrase(&["docs/2610/1008".into(), "docs/2610/1007".into()]),
+            timing: crate::config::TimingRules::default(),
             unpublished: String::new(),
             notes: Vec::new(),
         }
@@ -1335,7 +1319,7 @@ mod tests {
         // Substituted text is not expanded again.
         assert!(text.contains("- 隐私：{姓名} 照原文存"));
         assert!(!text.contains('\r'));
-        assert!(text.ends_with("）\n"), "{:?}", &text[text.len() - 20..]);
+        assert!(text.ends_with("条目：无。\n"));
     }
 
     #[test]
@@ -1373,12 +1357,16 @@ mod tests {
         assert!(text.contains("候选配图（A 组 01–12）"));
         assert!(text.contains("候选配图（C 组 25–36）"));
         assert!(text.contains("D 组不需要截图，只存档与摘句。"));
-        assert!(text.contains("D 组只需“扫描说法勘误”和各条的一句事实。"));
+        assert!(text.contains("D 组这几项只记扫描勘误。"));
         assert!(text.contains("本文件分四组（A/B/C/D）"));
         assert!(text.contains("文件名以组号开头（`a-`、`b-`、`c-`、`d-`）"));
         assert!(text.contains("主帖第三条。"));
-        assert!(text.contains("（待填）\n\n---\n\n# B 组："));
+        assert!(text.contains("。\n\n---\n\n# B 组："));
         assert!(text.contains("回报\n\n最终消息写："));
+        // `--slices` refuses any “待填”: only what §6.1 asks for carries one.
+        for l in text.lines().filter(|l| l.contains("待填")) {
+            assert!(l.starts_with("| ") || l.starts_with("关键问号"), "{l}");
+        }
         assert!(text.contains("| D1 | （待填） | （待填） | （待填） |"));
 
         // A 速览 group in the middle keeps its slot: C is the third group.
@@ -1410,7 +1398,7 @@ mod tests {
         assert!(!only.contains("（仅"), "{only}");
         assert!(!only.contains("区间"), "{only}");
         assert!(!only.contains("主帖第"));
-        assert!(only.contains("A 组只需“扫描说法勘误”和各条的一句事实。"));
+        assert!(only.contains("A 组这几项只记扫描勘误。"));
         assert!(only.contains("# A 组：速览\n\n速览聚合图"));
         assert!(only.contains("本文件分一组（A）"), "{only}");
         let five = parse_groups("A=1,B=2,C=3,D=速览,E=速览").unwrap();
@@ -1420,7 +1408,7 @@ mod tests {
 
         // Without a 速览 group the two roundup sentences disappear whole.
         let plain = render(&ctx(vec![group('A', "甲"), group('B', "乙")])).unwrap();
-        assert!(plain.contains("深色底页面也可以截，但在日志里注明。\n"));
+        assert!(plain.contains("深色底页面也可以截，但要注明。\n"));
         assert!(plain.contains("没有就写“无”。\n"));
         assert!(plain.contains("本文件分两组（A/B）"));
         let single = render(&ctx(vec![group('A', "甲")])).unwrap();
@@ -1669,11 +1657,6 @@ mod tests {
         assert_eq!(
             dirs_note(rel, &[]),
             "`docs/2610/1009/images/`、`docs/2610/1009/sources/` 均已存在"
-        );
-        assert_eq!(prev_phrase(&[]), "本仓库没有更早的期次");
-        assert_eq!(
-            prev_phrase(&["docs/2610/1008".into()]),
-            "`docs/2610/1008/sources/` 里的 `capture-log-*.md`"
         );
     }
 

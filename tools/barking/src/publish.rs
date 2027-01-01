@@ -1095,7 +1095,8 @@ pub(crate) fn pending_counts(issue: &Issue) -> Result<(usize, usize), String> {
 }
 
 /// Group letter of a file under `sources/`: `a-foo.txt`, `evidence-a.md` and
-/// `capture-log-a.md` all belong to group `a`.
+/// `capture-log-a.md` all belong to group `a`; older issues write
+/// `evidence-A.md`.
 fn group_of(path: &str) -> Option<char> {
     let base = path.rsplit('/').next()?;
     let mut chars = base.chars();
@@ -1109,7 +1110,7 @@ fn group_of(path: &str) -> Option<char> {
     let letter = rest.strip_suffix(".md")?;
     let mut it = letter.chars();
     match (it.next(), it.next()) {
-        (Some(c), None) if c.is_ascii_lowercase() => Some(c),
+        (Some(c), None) if c.is_ascii_alphabetic() => Some(c.to_ascii_lowercase()),
         _ => None,
     }
 }
@@ -1907,6 +1908,11 @@ mod tests {
         .map(String::from)
         .to_vec();
         assert_eq!(group_stats(&files), "a- 3 个，b- 2 个，m- 1 个，其他 1 个");
+        assert_eq!(
+            group_of("docs/2612/1208/sources/capture-log-A.md"),
+            Some('a')
+        );
+        assert_eq!(group_of("docs/2612/1208/sources/evidence-B.md"), Some('b'));
         assert_eq!(group_of("x/evidence-ab.md"), None);
         assert_eq!(group_of("x/evidence.md"), None);
         assert_eq!(group_of("x/-a.txt"), None);
