@@ -101,3 +101,4 @@
 | 2026 / 1225 | [AI首答96%安全？模拟问诊八成后来失守](2612/1225/doc_1225_publish.txt) | [配图说明](2612/1225/images/README.md) | [来源入口](2612/1225/sources/README.md) |
 | 2026 / 1226 | [OpenAI称证完BSD，克雷未列已解](2612/1226/doc_1226_publish.txt) | [配图说明](2612/1226/images/README.md) | [来源入口](2612/1226/sources/README.md) |
 | 2026 / 1230 | [Claude设备检查过宽，官方称未读聊天](2612/1230/doc_1230_publish.txt) | [配图说明](2612/1230/images/README.md) | [来源入口](2612/1230/sources/README.md) |
+| 2027 / 0101 | [Claude标题外传两年半，近一周披露](2701/0101/doc_0101_publish.txt) | [配图说明](2701/0101/images/README.md) | [来源入口](2701/0101/sources/README.md) |
