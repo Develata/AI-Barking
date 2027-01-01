@@ -1,0 +1,2352 @@
+                             AI RESEARCH INSTITUTE                                                21 December 2026
+
+
+
+
+Workhorses: The Harness Fights Back for Low-Cost
+Coding Agents
+
+Ryan Mahoney · PathGuided AI Research Institute
+
+Preprint. Not peer reviewed. arXiv submission pending.
+
+
+
+    ABSTRACT
+
+    Low-cost language models cost one to two orders of magnitude less than frontier models but finish long,
+    unattended coding tasks less reliably. Workhorses asks how far the software around such a model can close
+    that gap. We add a runtime to a minimal coding agent: it delivers checks when a session event calls for
+    them, gates completion, and has the model review its own change in a fresh session. A per-route profile
+    configures it; no weights change and no stronger model is called. Six low-cost models on seven serving
+    routes ran with and without a profile on Spec Gym 2, a benchmark of 28 coding tasks and 14 code-review
+    tasks built from real engineering work, beside an unprofiled Claude Opus 5.5 reference (1,677 scored
+    attempts). Coding pass rates rose on all seven routes, by 18.5 percentage points on average (95% CI [12.4,
+    25.0]). Four routes reached 92.9–97.6%, statistically indistinguishable from the reference (92.9%); three
+    stayed below 60%. Code-review accuracy rose on six routes (average +23.0, [7.1, 39.8]). In a swap test of
+    420 reviews, a route’s own profile did no better than another route’s or a generic one, which alone gained
+    32.9 points over the unmodified agent. In code review the gain came from the runtime that all routes
+    share, not from rules fitted to each model. A profiled coding attempt cost 1.3–2.7× its baseline and 5–26×
+    less than the reference. The runtime and two profiles are open source.
+
+    Keywords coding agents, agent harness, runtime intervention, low-cost language models, code review, paired
+    evaluation
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                               1 / 42
+        PATHGUIDED AI RESEARCH INSTITUTE                                Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+   Baseline      Profiled       Reference: Claude Opus 5.5 without a profile                                  Baseline → profiled    Change
+
+DeepSeek V4.1 Flash 1214              Coding                                                                         77.4 → 97.6    +20.2 pp
+(official)                            Review                                                                        50.0 → 89.3     +39.3 pp
+Muse Ember 1.1                        Coding                                                                         67.9 → 94.0    +26.2 pp
+                                      Review                                                                          57.1 → 85.7   +28.6 pp
+Mistral 5 Flash*                      Coding                                                                         79.8 → 94.0    +14.3 pp
+                                      Review                                                                         25.0 → 50.0    +25.0 pp
+DeepSeek V4.1 Flash 1214              Coding                                                                         70.2 → 92.9    +22.6 pp
+(Isoquant, US)                        Review                                                                         50.0 → 67.9    +17.9 pp
+GPT-6 Luna                            Coding                                                                         46.4 → 57.1    +10.7 pp
+                                      Review                                                                         21.4 → 46.4    +25.0 pp
+Qwen4 35B A3B                         Coding                                                                          38.1 → 56.0   +17.9 pp
+                                      Review                                                                         50.0 → 46.4     −3.6 pp
+HY4 Flash                             Coding                                                                         36.9 → 54.8    +17.9 pp
+                                      Review                                                                         50.0 → 78.6    +28.6 pp
+                            Full-task pass rate 0%            25%              50%        75%          100%
+
+
+
+Figure 1 Baseline and profiled accuracy for seven low-cost routes in coding and code review. Hollow circles are
+baseline, filled circles are profiled, and ticks mark the unprofiled reference. Points are task-weighted pass rates; Tables 5 and
+7 give intervals. The asterisk marks Mistral 5 Flash, which exceeds the price screen at its standard rate (Section 4.2).
+
+
+
+1. Introduction
+
+More engineering teams want to run software factories: pipelines in which language models implement,
+review, and repair software changes with limited human supervision. A factory lets each engineer take on
+a much higher volume of work. At that volume frontier models get expensive, so teams want to run
+models that cost a small fraction as much. Some affordable models are well suited to this work, but they
+perform below current frontier models such as Claude Opus 5.5. At factory volume the difference
+matters: work done poorly piles up as a review-and-fix bottleneck for the same engineers. On the
+repository tasks in this study, in an unmodified agent, the low-cost models passed between 37% and 80%
+of their attempts, and Claude Opus 5.5 passed 93%. We call a low-cost model a workhorse when it can
+carry routine engineering work without supervision, and we call this study Workhorses. It asks how far
+the software around such a model can close that gap.
+
+For example, a change can pass the visible tests and still fail on a case those tests do not cover. One task
+in this study shows the pattern. A cleanup routine must record the release of a shared resource in two
+places: a receipt file on disk and a history row written inside a database transaction. When the process is
+interrupted between the two writes, the transaction rolls back and the history says interrupted, while the
+receipt on disk says released. Three attempts by one low-cost model in an unmodified agent each passed
+22 of 23 acceptance checks on this task and shipped that contradiction. With the runtime described in
+this paper, three attempts by the same model checked the stored receipt against the recorded intent
+during recovery and passed all 23.
+
+Harness-engineering reports show that changing the software around a fixed model, including what it is
+told during a run, changes task outcomes [1–3]. In the other direction, Microsoft’s Freehand study argues
+that preset workflow structure holds strong models back: replacing first-party harnesses with a minimal
+shell, self-managed memory, and a resource meter improved 11 frontier settings by 5.1 points on average
+[4]. Freehand also reports that the effect reverses on lower-tier models, where first-party harnesses
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                                    2 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+outperform the minimal design by 5.1 to 6.7 points on Terminal-Bench 4, and names the location of that
+crossover as open work. Workhorses studies the lower tier directly. It keeps a minimal agent as the base
+and asks whether a runtime layer that acts when an observable session event calls for it, configured for
+each model, serving route, and engineering role, raises the reliability of low-cost models. It then asks how
+much of the effect depends on fitting that configuration to the model. On our tasks the answers are a gain
+of 18.5 points in coding and 23.0 in code review, and, in code review, no dependence on the fit. At this
+end of the price range the harness fights back.
+
+The intervention involves no training. No weights are updated, no classifier or router is trained, and no
+stronger model reviews or steers a scored run. The cost is paid elsewhere: in additional inference at run
+time, which we measure and report, and in offline engineering effort to derive the rules.
+
+The study is part of the PathGuided AI Research Institute’s research into software factories.
+
+1.1 Research questions
+The questions use a few terms that Section 3.1 defines in full. A route is one model as served by one
+provider. The runtime is the software that this study adds to a coding agent. A profile is the runtime’s
+configuration for one route in one role, coding or code review: which checks and messages the model
+receives, and when. A profiled attempt ran with the runtime and a profile. A baseline attempt ran in the
+same agent with neither. The reference is Claude Opus 5.5, a frontier model, run without a profile.
+
+ • RQ1 (coding). Does a route pass more coding tasks with a profile than without one?
+
+ • RQ2 (reference). With a profile, how do the low-cost routes compare with the frontier reference on
+
+    the same tasks?
+ • RQ3 (code review). Does a profile make a route a better code reviewer, and does the change come
+
+    from finding more defects or from approving more sound patches?
+ • RQ4 (specificity). Does a route do better with the profile written for it than with a profile written for
+
+    another route, or with the generic profile that the runtime gives a model it has no profile for?
+ • RQ5 (cost). What does a profiled attempt cost in dollars and time, compared with the same route’s
+
+    baseline and with the reference?
+ • RQ6 (substance). When a profile turns a failing attempt into a passing one, what kind of defect was
+
+    fixed?
+
+
+   Working hypothesis
+
+   A low-cost model that already completes most well-specified repository tasks often has the skills to verify
+   edge cases, trace callers, or audit its own diff, but stops before using them in long unattended sessions.
+   A thin base agent, extended with model- and role-specific checks delivered at observable decision points,
+   raises that model’s full-task pass rate without weight updates or run-time help from a stronger model.
+   The same mechanism cannot supply capability a model lacks, so models that fail most tasks unaided
+   should remain unreliable with a profile.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                              3 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+The study was run as engineering development and then analyzed as a paired comparison, with
+uncertainty computed over tasks. The hypothesis also says that the checks are specific to the model. We
+tested that part in a separate experiment after the main runs, with its method fixed in advance, and in
+code review the data do not support it (Section 5.4).
+
+1.2 Contributions
+ 1. A method and an open implementation. Where the rules come from, how a profile delivers them,
+     and what the profiled pipeline ran (Section 3).
+
+ 2. A paired evaluation of seven low-cost routes in coding, analyzed by task, beside a frontier
+     reference (Sections 5.1–5.2).
+
+ 3. A separate test of code review. A model that codes well does not necessarily review well (Section
+     5.3).
+
+ 4. A swap test of model specificity. In code review, the gain does not depend on fitting rules to the
+     model (Section 5.4).
+
+ 5. Cost accounting and an audit of what changed when a failure became a pass (Sections 5.5–5.6).
+
+1.3 What this paper claims and does not claim
+We claim that these gains probably apply well beyond the benchmark: its tasks are varied real work, no
+rule names a task or a repository, and the public profile behaved the same way on PostgreSQL (Appendix
+E). We do not claim that low-cost models match a frontier model in general, or that any single part of the
+runtime causes the improvement. Section 7 lists what remains to be measured.
+
+
+2. Background and Related Work
+
+2.1 The harness as part of the system under test
+Repository-level benchmarks such as SWE-bench [5] and Terminal-Bench [6] made agent scaffolds a
+research object. SWE-agent showed that the interface given to a model changes its success rate [7], and
+Agentless showed that a fixed, simple pipeline can compete with open-ended agents [8].
+
+Several 2026 studies quantify the interaction between model and harness. In two of them the benefit
+varies with the model: planning aids help weaker models more than stronger ones across 176 matched
+settings [9], and across ten Qwen and DeepSeek models the benefit of a harness depends on model
+capability and task type [10]. Li et al. find that model rankings reverse across harnesses over 66
+configurations [11], and HarnessTax reports that harness changes move cost far more than success rate
+[12]. Zhang et al. argue that agent comparisons that do not disclose the harness are uninterpretable [13],
+and Paixão et al. document how much instruction text ships inside deployed coding agents [14].
+
+Freehand, from Microsoft Research and university collaborators, is the closest reference point for this
+paper’s design and standard of evidence [4]. It evaluates a minimal harness against first-party harnesses
+with task-level cluster bootstrap intervals, permutation tests, and Holm correction, and it reports a
+reversal for lower-tier models on Terminal-Bench 4. Its comparison set includes Pi, the base agent of this
+paper, which it outperformed with frontier models. We adopt its statistical procedure (Section 4.6) and
+study the tier where its minimal design lost.
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                             4 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+2.2 Changing behavior at run time without training
+Practitioner reports established mid-run intervention as a working technique. LangChain raised one fixed
+model from 52.8% to 66.5% on Terminal-Bench 2.0 through completion checklists, loop detection,
+prompt changes, and reasoning settings [1], and reported model-specific tuning gains on a tool-use suite
+[15]. In a later study with NVIDIA, a pagination rule placed in a tool description had no effect, while the
+same words appended to the tool output did; targeted file-read checks moved from 0 of 3 to 3 of 3 [2, 3].
+PAUSE steers a coding agent once, before its first source edit, and reports gains of 14.7–16.8% on SWE-
+bench variants [16]. These results concern different models, tasks, and scoring rules, so their magnitudes
+cannot be ranked against ours. They are prior art for the mechanism studied here.
+
+Automated approaches search the harness space instead of hand-deriving rules. Meta-Harness optimizes
+harness code end to end [17], and Agentic Harness Engineering evolves coding-agent harnesses from
+observability data [18]; DSPy compiles declarative pipelines against a metric [19]. Zhao et al. report that
+an evolved harness that scored 94.0% fell to 32.0% after continued evolution [20].
+
+2.3 Verification, self-review, and transfer from stronger agents
+Iterative self-critique is a long-standing way to improve outputs without training [21, 22], building on
+agent loops that interleave reasoning and tool use [23]. Zhang et al. compare 17 verification designs
+across seven frontier models and find that an independent critic review adds 3.9–9.5 points at 1.0–1.25×
+cost, and that completion gates can add more at higher cost [24]. The profiled pipeline in this paper
+contains both mechanisms, applied to low-cost models, so that study is the nearest published evidence on
+two of our components.
+
+Other work transfers the experience of stronger agents without changing weights. AgentBrew distills
+teacher trajectories into persistent external memory for weaker agents [25], and SKILL-KD revises written
+skills by contrasting student failures with teacher runs [26]. We use behavioral distillation in the same
+loose sense: observed practices of stronger agents are rewritten as explicit runtime rules. The term
+borrows from knowledge distillation [27], but nothing is trained. One distilled practice, checking that a
+test fails against a deliberately broken implementation, is mutation testing [28].
+
+2.4 Evaluation practice
+Benchmark audits show why a full-task pass criterion needs scrutiny: 29.6% of plausible SWE-bench
+patches behave differently from the reference fix [29], and weak tests and solution leakage inflate
+reported rates [30]. Agent evaluations often omit cost and overfit to benchmarks [31]. On statistics, we
+follow recommendations to report intervals and to respect the clustered structure of the data [32–34], to
+avoid normal approximations at small sample sizes [35], and to use exact or resampling tests with
+multiplicity control [36, 37]. Cost-aware model selection has been framed as cascading or routing
+between models [38]; we study a fixed model per role instead. Hosted models change behind stable
+names [39], which is why Section 4.2 records model versions and dates.
+
+2.5 Position of this work
+Relative to the harness-interaction studies, this paper contributes a paired within-route comparison for
+models at the low end of the price range, with code review evaluated as a separate role. The comparison
+runs on Spec Gym 2, a benchmark that we built for this research from real engineering work: 28 coding
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                             5 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                       Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+tasks and 14 code-review tasks drawn from merged changes and recorded development in seven
+repositories (Section 4.1). We needed a benchmark that rests on real work, and we keep it private
+because publishing its tasks would reduce its value for later studies. Relative to the practitioner reports, it
+adds task-level uncertainty, multiplicity control, resource accounting, and negative results. It adds one
+controlled test of whether guidance must be fitted to the model (Section 5.4). A component ablation and
+a held-out test are the next steps (Section 7.1).
+
+
+3. Method: Runtime Profiles
+
+3.1 Definitions
+A route is a model served by a specific provider under a specific reasoning setting. A role is coding
+(implement a specified change) or code review (judge a submitted patch). A profile is a declarative record
+keyed to one route and one role. It selects rules from a shared registry and sets their strength; it can also
+set the reasoning level and decide whether the pipeline launches additional sessions on the same model.
+The runtime is the software that loads a profile, evaluates its rules during a session, and starts any added
+sessions; it is the same for every route. A model with no profile of its own receives the runtime’s generic
+profile, which in the code-review role holds a single rule, the start-of-session environment facts. The
+baseline is the agent with no runtime and no profile.
+
+No weight training means: no gradient updates, fine-tuning, or reinforcement learning on any transcript;
+no trained classifier, router, or scorer; and, in scored runs, no call to any model other than the route’s
+own. A check in the selection rules enforces the last condition (Section 4.4).
+
+A profile draws on six delivery mechanisms (Table 1). Only the first is conventional prompt text. The
+others act during or after the session.
+
+
+Table 1 Delivery mechanisms available to a profile.
+ Mechanism                    When it acts                               Example from the study
+ Start-of-session context     Before the first model call                A short factual block listing host, toolchains, and
+                                                                         scratch paths
+ Reasoning setting            For a whole session                        Review at a medium setting for one route
+ Tool-result message          Appended to a tool result when a           “Inspect the diff” after a passing test with
+                              condition holds                            uninspected edits
+ Recovery diagnostic          Appended to a failed or suspicious         Notice that a file write appears truncated
+                              tool result
+ Completion gate              When the agent declares the task           One refusal asking for a missing verification step
+                              done
+ Self-review in a fresh       After the first pass, same model, new      The model reviews its own diff; a needs-fix verdict
+ session                      context                                    starts a bounded repair pass
+
+
+
+Rules are reactive where possible. A rule whose precondition is false adds no text and no turns. A rule
+whose precondition is true in nearly every session behaves as a fixed workflow step, and Section 3.5
+reports how often that was the case.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                         6 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+3.2 Deriving candidate rules
+Candidate rules came from four sources: recorded sessions of stronger agents, analysis of failed low-cost
+attempts, practitioner code-review experience, and the author’s view of how a junior engineer, or an
+agent, should work through a programming task.
+
+We recorded 21 development sessions in the unmodified agent, seven each for Gemini 4 Neon, GPT-6.3
+Astra, and Claude Opus 5.5, and read their tool calls beside failing low-cost transcripts. Three practices
+recurred in the stronger sessions and were often absent in the weaker ones:
+
+ • Returning to the code after the first passing test. In all seven of its sessions, Gemini 4 Neon probed
+
+    its implementation after its tests first passed, looking for malformed inputs and unexpected directory
+    states.
+ • Exercising the caller’s interface. GPT-6.3 Astra reread its diff and tested compiled workers through
+
+    public entry points under concurrent conditions, not through internal helpers.
+ • Checking that tests can fail. Claude Opus 5.5 copied its implementation, broke specific behaviors,
+
+    and confirmed that its tests then failed.
+
+Some rules came from none of these sessions. They encode a structured approach to implementing a
+change that reflects ordinary good practice, the steps an experienced engineer asks of a junior colleague:
+work out what each requirement demands, tie each requirement to a test, and check the finished change
+against the requirements before calling it done. The requirement-to-test matrix is the plainest example
+(Table C1); its identifier in the released profile is structured_junior_protocol.
+
+These observations, the failure analyses, and that approach produced an internal catalog of 127
+candidate behaviors in 13 areas. Most entries stayed diagnostic notes or were dropped after pilots. The
+frontier sessions informed rule design only; none of those models ran inside a scored low-cost attempt.
+
+Rule development was iterative and used the evaluation tasks. After each round we read transcripts, diffs,
+and the names of failing acceptance checks from earlier attempts offline, revised the rules, and reran
+tasks. An AI coding assistant took part in this loop: it wrote the scripts that parse session records and
+coordinated automated rounds of rule experiments (see Use of AI Tools). Section 3.6 describes the
+safeguards that applied.
+
+3.3 Delivery through agent extension events
+Profiles run on Pi, a minimal open-source coding agent that supports many providers and exposes
+extension events for tool calls, tool results, turn ends, and session ends [40]. With no extension loaded, Pi
+provides the baseline: the same file-editing and shell tools, the same task package, and the same
+sandboxing. Loading the runtime attaches the profile for the active route and role. In the code-review role
+it also runs a review stage that is the same for every route: reviewer instructions, an orientation packet
+assembled before the first model call (the task card, the diff under review, and the criteria and invariants
+that the card names), and a verdict submitted in a fixed structure. The baseline reviewer receives a short
+prompt that names the diff range and the specification files and gives the verdict format.
+
+A model can show opposite weaknesses in different roles, and two models can show opposite weaknesses
+in the same role. In code review, one model notes a real contract violation as a non-blocking remark and
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                             7 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+approves the patch; its profile asks it to reconcile documented discrepancies with the specification before
+it clears the change. Another model rejects sound code over a scenario no caller can reach; its profile
+challenges a blocking rejection to name a concrete failure path. We expected each message to harm the
+other model, and that expectation is why profiles were written per route and role.
+
+On this point our hypothesis was wrong. In a swap test run after the scored attempts, reviews under
+another route’s profile, or under the generic profile, passed as often as reviews under the route’s own
+(Section 5.4). The results stand without the hypothesis: most of what a profiled attempt receives is
+shared across routes, and the route-specific part is a thin layer (Appendix C). Section 6.1 gives our
+reading of why the shared part works.
+
+3.4 Two worked examples
+A rule that behaves as intended. An agent edits several modules, runs its tests, and receives a passing
+exit code. At that tool result the runtime checks two facts in the session state: whether the working tree
+holds a substantial diff, and whether the agent has inspected the diff since its last edit. If it has, the rule is
+silent. If not, the runtime appends a short request to inspect the diff against the task requirements before
+finishing. The outcome is still decided by the external grader, which runs after the agent stops.
+
+A rule the agent followed that still missed the bug. In an early trial, Muse Ember 1.1 built a validator
+whose report lists at most 100 problems. A second requirement covers a directory that moves while
+validation runs: its problems must drop out of the report, and problems that were waiting beyond the
+limit must move up to fill the list back to 100. At turn 51 the runtime asked the agent to check that the
+two requirements work together. The agent did as asked. It wrote a test with two cases, predicted the
+output of each, ran them, and both passed.
+
+The code was still wrong. The hidden grader moved a directory that held 24 of the reported problems,
+and the report came back with 76 entries, not 100. The agent’s own test had moved a directory that had
+contributed no problems to the report. On that input a correct program and a broken one give the same
+output, so the test could not tell them apart.
+
+An agent doing what a message asks is therefore not evidence that the code is right. We rewrote the rule
+to ask for a test input on which a correct and an incorrect implementation would give different results. It
+is also why every result in this paper is scored only by external acceptance checks that the agent never
+sees.
+
+3.5 What the profiled pipeline executed
+A profile adds more than messages. Its largest addition to a coding attempt is a self-review. When the
+model finishes its first pass, the runtime starts a new session of the same model, and in that session the
+model reviews its own change in detail before the attempt is declared done. If the review finds a problem,
+the model repairs it in a bounded repair pass. This is not an external review process: no other model and
+no person takes part. It is also separate from the code-review role evaluated in Section 5.3, in which a
+model judges a patch that another agent wrote.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                             8 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                      Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+Senior software engineers work this way, checking their own change carefully before they call it finished,
+and so did the frontier coding models whose sessions we recorded (Section 3.2). Without intervention,
+the low-cost models in this study often skipped that step or did only part of it.
+
+The run records of all 782 profiled attempts show how often these additions ran (Table 2). In coding, 474
+of 586 profiled attempts (80.9%) included at least one self-review session, and 99 included an additional
+implementation session on the same model. Profiled coding attempts made 1.5–3.3× as many model calls
+as their baselines. In the code-review role, 47 of 196 profiled attempts included a second-opinion session
+on the same model. No baseline attempt had more than one session.
+
+
+Table 2 Structure of profiled attempts, from run records. Self-review session counts coding attempts in which the
+same model reviewed its own change in a new session at least once. Second-opinion session counts reviews with at least
+one same-model second-opinion session. Messages is the mean number of runtime messages delivered per attempt.
+Calls is the mean number of model calls, baseline → profiled.
+ Route                       Coding: self-     Coding: extra      Coding:       Coding:      Code review:    Code review:
+                           review session    implementation      messages         calls   second-opinion       messages
+                                                    session                                       session
+ DeepSeek V4.1 Flash               66/84               0/84            8.1    44 → 125              6/28             4.4
+ 1214 (official)
+ Muse Ember 1.1                    26/84              46/84            9.7    78 → 127              4/28             4.1
+ Mistral 5 Flash                   71/82              49/82           10.7    85 → 130              0/28             4.1
+ DeepSeek V4.1 Flash               62/84               3/84            8.3    46 → 153             17/28             5.9
+ 1214 (Isoquant, US)
+ GPT-6 Luna                        81/84               1/84           11.0    91 → 186              0/28             1.6
+ Qwen4 35B A3B                     84/84               0/84           15.8    87 → 197             14/28             6.0
+ HY4 Flash                         84/84               0/84            6.0    89 → 160              6/28             4.4
+
+
+
+
+Individual rules ranged from selective to near-universal. For Muse Ember 1.1 in coding, the diff-
+inspection message was delivered in 78 of 84 attempts and the truncated-write diagnostic in 30.
+Appendix C describes each rule and lists the rules delivered to each route.
+
+The comparison in this paper is therefore between an unmodified single-session agent and a complete
+profiled pipeline in which every session runs the route’s own model. Section 7 says what that comparison
+cannot separate.
+
+3.6 Safeguards against answer leakage
+Two rules governed development. First, an executing agent saw only the task package and repository
+snapshot. It never saw acceptance checks, reference patches, task identifiers, or other tasks’ data, and
+graders ran outside its workspace after it stopped. Second, a rule could enter a profile only if it contained
+no task identifier, repository name, task-specific file name, or expected output; triggered only on signals
+observable in any repository session, such as edit counts, test results, or elapsed budget; and kept its
+working notes outside the repository tree.
+
+These safeguards keep answers out of a run. The rules themselves were refined while the benchmark was
+running, and Section 7 explains why we do not think they are fitted to its tasks. Readers can check the
+two public profiles for task-specific content.
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                  9 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+4. Experimental Setup
+
+4.1 Tasks
+The tasks form Spec Gym 2, a benchmark that we built from real engineering work for this research. It
+has a coding set and a review set.
+
+Coding. The coding set has 28 tasks in four language environments: Elixir (9), JavaScript on Node.js (9),
+TypeScript (8), and Rust (2). Twenty-six start from recorded base revisions in seven private repositories:
+15 trace to merged pull requests, 2 to single commits, and 9 to recorded development histories. Two ask
+for user interfaces built from design artifacts. Each task supplies a behavioral specification and a
+repository snapshot. Workspaces expose 6–497 files (median 81). The 25 reference changes with
+recorded sizes span 236–2,829 lines (median 1,077). By primary layer the tasks are backend (8), systems
+(6), frontend (6), database (4), and full-stack (4). The repositories serve several industries, including HR
+technology, public transit, and developer tools. Tasks build and test offline.
+
+All seven are private repositories to which the author has access, and six are the author’s own. The largest
+source (8 tasks) is the codebase in which the runtime itself is developed. The author packaged the tasks.
+Keeping the tasks private lowers the risk that a model saw them in training and keeps the benchmark
+usable for later studies. It also prevents independent replication on the same tasks.
+
+Difficulty tiers. Before the study, each coding task was assigned one of four tiers from calibration
+attempts by two of the low-cost models and the reference model: Tier 1 (4 tasks), Tier 2 (8), Tier 3 (12),
+Tier 4 (4). Admission to Tier 4 required at least one success by Claude Opus 5.5, so Tier 4 favors the
+reference by construction.
+
+Review. The review set has 14 patches drawn from 13 of the coding tasks: 10 contain one target defect
+and 4 are clean controls. All 14 patches were written by low-cost models in the unmodified agent (5 by
+Muse Ember 1.1, 3 by HY4 Flash, 3 by DeepSeek V4.1 Flash, 3 by GLM-5.3 Flash, a model outside this
+study). Each defective patch had failed exactly one hidden acceptance check while passing every other
+check. The four clean controls were screened with Claude Opus 5.5, corrected where it found real
+problems, and screened again. A review passes on a defective patch only if it returns needs-fix and its
+findings identify the target defect; an unrelated objection earns no credit. A review passes on a clean
+patch only if it approves. A deterministic grader compares the verdict and written findings with a
+recorded description of the target defect.
+
+Appendix A lists public aliases (C01–C28, R01–R14) with work-area labels. Task identities, prompts,
+patches, and graders are withheld.
+
+4.2 Models, routes, and prices
+Models entered the study through a workhorse price screen defined before accuracy was compared: a list
+price for uncached input at or below $0.30 per million tokens, and a standardized cost below $35 per
+billion tokens on a fixed agent workload of 34.6 million fresh input tokens, 951 million cache-read
+tokens, and 14.4 million output tokens (Table 3). The mix reflects that a long agent session re-sends its
+prefix many times, so cache reads dominate volume.
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            10 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                       Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+Table 3 List prices in USD per million tokens and standardized cost per billion tokens on the fixed mix. Prices
+were read from publisher pages on 21 December 2026 and exclude promotions, off-peak rates, contributor discounts,
+and subscriptions. Rates are each publisher's standard schedule (the peak rate for DeepSeek), and cache writes are
+priced where the publisher charges for them.
+ Model                                         Input            Cache read      Output           Standardized ($/1B)     Source
+ HY4 Flash                                     0.070                    0.003    0.281                            9.32   [41]
+ Muse Ember 1.1                                0.070                    0.002    0.350                            9.36   [42]
+ Qwen4 35B A3B                                 0.060                    0.003    0.360                           10.11   [43]
+ GPT-6 Luna                                    0.100                    0.010    0.500                           20.17   [44]
+ DeepSeek V4.1 Flash 1214 (peak rate)          0.300                    0.006    1.200                           33.37   [45]
+ Mistral 5 Flash                               0.210                    0.025    0.600                           39.68   [46]
+ Claude Opus 5.5 (reference)                   4.000                    0.200   20.000                          616.60   [47]
+
+
+
+Mistral 5 Flash exceeds the $35 screen at its standard rate because of its cache-read price, and it is
+retained as a disclosed boundary case.
+
+Model versions. Table 4 identifies the version of each model. The three strongest low-cost models were
+released during or just before the study window: Muse Ember 1.1 on 7 December [48], the 1214 release
+of DeepSeek V4.1 Flash on 14 December [49], and Mistral 5 Flash on 17 December [50]. Every DeepSeek
+result in this paper is for the 1214 release. For the other models the version is the one each provider
+documented as current between 15 and 21 December 2026.
+
+
+Table 4 Model versions and settings. Identifier is the model name requested from the provider. Provider is the
+serving provider under which attempts are grouped. Reasoning is the setting of an attempt's first session.
+ Route                    Identifier    Version               Provider                    Reasoning,     Reasoning, code
+                                                                                          coding         review
+ DeepSeek V4.1 Flash      deepseek-     1214 release, 14      DeepSeek                    max            max
+ 1214 (official)          flash         Dec 2026
+ DeepSeek V4.1 Flash      deepseek-     1214 release, 14      Isoquant, served from the   max            max
+ 1214 (Isoquant, US)      v4.1-flash    Dec 2026              US, zero-retention mode
+ Muse Ember 1.1           muse-         Released 7 Dec        Meta                        max            max
+                          ember-1.1     2026
+ Mistral 5 Flash          mistral-5-    Released 17 Dec       Mistral AI                  max            max (baseline),
+                          flash         2026                                                             medium (profiled)
+ GPT-6 Luna               gpt-6-luna    No dated              OpenAI                      max            medium
+                                        snapshot recorded
+ Qwen4 35B A3B            qwen4-35b-    Open weights,         Morph                       high           high
+                          a3b           FP8 precision
+ HY4 Flash                hy4-flash     FP8 precision         Tencent                     high           high
+ Claude Opus 5.5          claude-       No dated              Anthropic                   high           high
+ (reference)              opus-5-5      snapshot recorded
+
+
+
+DeepSeek V4.1 Flash 1214 is reported on two routes: DeepSeek’s own API and Isoquant, a United States
+provider [51], used here in its zero-data-retention mode [52]. That matters to teams whose policies
+restrict where proprietary code may be processed. Isoquant’s documentation states that its identifier
+serves the 1214 release [53]. Every other model appears once.
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                       11 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+Attempts are grouped by model version and serving provider; serving conditions within a group were not
+held fixed. All 1,677 scored attempts used Pi 1.10.0.
+
+Reasoning settings. Most of these models let the caller choose how much the model reasons before it
+answers, and Table 4 lists the setting each route used. For a given route the setting was the same with
+and without a profile, with two exceptions. Both were made by the profile, which is allowed to change
+the setting. Mistral 5 Flash reviewed at its maximum setting without a profile and at medium with one. In
+coding, the Qwen4 35B A3B profile turned the setting down for the first session in 33 of its 84 attempts,
+to low in 29 and to off in 4.
+
+The reference, Claude Opus 5.5, ran at its high setting, which is below its maximum. It ran in the same
+minimal agent as the low-cost models, not in its publisher’s own coding client.
+
+4.3 Conditions
+ • Baseline. Pi with no runtime and no profile: one session, default tools, and the task package,
+
+    introduced by a short prompt that names its files and asks for the change or, in code review, for a
+    verdict in a fixed format.
+ • Profiled. The same agent and task package with the runtime loaded and the profile for that route and
+
+    role applied. The pipeline can run additional same-model sessions (Table 2). In code review the
+    runtime’s review stage takes the place of the baseline prompt (Section 3.3).
+ • Reference. Claude Opus 5.5 in the baseline condition. No profiled reference was run, so the study
+
+    does not measure whether profiles would also help a frontier model.
+
+4.4 Attempt selection and scoring
+Each profile was developed iteratively during the study window (15–21 December 2026, UTC). We ran a
+route on the tasks, read its failures, revised the profile, and ran again, until the profile was viable and
+stable. The study was self-funded on a fixed budget, and working this way kept it within that budget: we
+did not rerun the whole benchmark for every route after each revision.
+
+The results in this paper reflect where each profile ended up. For every task, route, and condition we
+report the most recent attempts: three in coding and two in code review. Selecting by recency means each
+task is scored on the latest version of the profile that ran it.
+
+Three rules were fixed before the final tables were produced and applied mechanically.
+
+ 1. Exclude invalid runs; keep model failures. Attempts were excluded if they were incomplete, failed
+     for infrastructure or authentication reasons, or called any model other than the route’s own.
+     Timeouts and exits without a final result that followed real model calls were kept and scored as
+     failures.
+
+ 2. Select by recency. The most recent attempts by start time, as described above. Selection never used
+     the outcome.
+
+ 3. Score full tasks. A coding attempt passes only if every acceptance check passes, including hidden
+     requirement checks and the existing regression suite. There is no partial credit and no best-of-k
+     scoring.
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            12 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+The result is 1,677 scored attempts: 1,258 coding and 419 code review. Two groups are short: two
+profiled Mistral 5 Flash coding attempts were excluded for calling a second model, leaving 82, and one
+reference review attempt had no eligible run, leaving 27.
+
+Selecting the best three attempts instead would have added 15 passes across 11 of the 420 combinations
+of task, route, and condition, so recency is the more conservative of the two rules (Appendix B).
+
+4.5 Outcome measures
+The primary outcome is the full-task pass rate with every task weighted equally: the mean over tasks of
+the fraction of that task’s attempts that passed. Gains are differences of these means. For code review we
+also report the two components separately: target defects located on defective patches, and clean patches
+accepted. Secondary outcomes are list-price cost per attempt, elapsed minutes, and tokens. Cost
+multiplies recorded fresh-input, cache-read, cache-write, and output tokens by the publisher’s standard
+rates in Table 3, whatever the billing arrangement of the request; it is a normalized estimate and not an
+invoice. Model calls that returned no usage record are not priced. They are under 2% of calls in either
+condition, and nearly all of the baseline ones fall in 12 Muse Ember 1.1 attempts, whose baseline cost is
+therefore understated.
+
+For the two leading coding routes, official DeepSeek and Muse Ember 1.1, cost and time come from a
+separate pass: one attempt per task on the 28 coding tasks, run after the scored attempts on a later
+revision of the runtime that includes a brief pass to reduce time and spend. It is the most recent
+measurement of those routes. We use it only to estimate cost and time: its 56 attempts are not among the
+1,677 scored attempts, and no accuracy result in this paper draws on it. For the other five routes, and for
+code review, cost and time are those of the scored attempts.
+
+4.6 Statistical analysis
+The unit of analysis is the task. Attempts on one task are repeated measurements and are never treated as
+independent. For a comparison between two conditions, the per-task difference is the fraction of that
+task’s attempts that passed under the first condition minus the fraction under the second, and the
+estimate is the mean of these differences over the 28 coding or 14 code-review tasks.
+
+ • Intervals. A two-level paired cluster bootstrap [54, 55]: tasks are resampled with replacement, and
+
+    within each drawn task the attempts of each condition are resampled with replacement. We use
+    20,000 draws, a fixed seed, and percentile limits.
+ • Tests. An exact two-sided sign-flip permutation test on the per-task differences [56], computed over
+
+    all 2n sign assignments for n tasks. An exact sign test on the counts of tasks that rose and fell is
+    reported as a sensitivity check in Appendix B.
+ • Multiplicity. Holm’s step-down procedure [37] within each family of seven route comparisons per
+
+    role, and across all 14 own-baseline comparisons.
+ • Comparison with the reference. No equivalence margin was specified in advance. We report 95%
+
+    intervals for each profiled-minus-reference difference in Section 5.2 and 90% intervals in Appendix B,
+    and state which deficits they exclude, in the manner of two one-sided tests [57], without claiming
+    equivalence.
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            13 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+ • Aggregate. An average over the seven routes, computed per task and resampled the same way, so
+
+    that the task remains the unit.
+ • Sensitivity. Leave-one-task-out and leave-one-source-out ranges, a breakdown by tier, an analysis that
+
+    drops attempts with no graded result, a comparison with best-of-three selection, and a comparison of
+    one profiled attempt with three baseline attempts, all reported in Appendix B.
+
+With 14 clusters the percentile bootstrap can be too narrow. Where a review interval and the exact test
+disagree, we rely on the test. All analyses of the scored attempts were specified after data collection and
+none was preregistered; Tables 5–7 and Appendix B report every comparison in each family, including
+those that are not significant. The swap test is the exception: its outcome, comparisons, and analysis were
+written down before its first scored review (Section 4.7).
+
+4.7 Profile swap test
+Sections 5.1–5.3 compare each route’s own profile with no profile. That design cannot show whether
+fitting a profile to its model matters. After the scored attempts were complete we ran a swap test in the
+code-review role. It is a separate run: its 420 reviews are reported only in Section 5.4 and are not among
+the 1,677 scored attempts.
+
+Design. Five routes each reviewed the 14 patches twice under three profiles: the route’s own profile, a
+swapped profile taken from a route with different review rules, and the generic profile that the runtime
+gives a model it has no profile for. Official DeepSeek, Muse Ember 1.1, and HY4 Flash received Mistral 5
+Flash’s profile as the swap, and Mistral 5 Flash and GPT-6 Luna received official DeepSeek’s (Table C4
+lists the rules in each). The generic profile holds one rule, the environment facts, and delivers nothing
+after the session starts. All three profiles run the runtime’s review stage (Section 3.3). Within a route the
+three used the same software, reasoning setting, and session limit, and their reviews were interleaved.
+Isoquant was left out because it serves the same model as official DeepSeek under the same review rules.
+
+Protocol. The outcome, the two primary comparisons (own − swapped and own − generic, each
+averaged over routes and paired by patch), the analysis of Section 4.6 with Holm correction over the two,
+and the reading of each possible result were written down before the first scored review. Qwen4 35B A3B
+was planned as a sixth route and dropped before launch for cost and time. No route, patch, or profile was
+dropped after results were seen. All 420 reviews were valid; five reached the session limit and count as
+failures.
+
+
+5. Results
+
+Each subsection answers one research question of Section 1.1. Percentages weight tasks equally, and
+parentheses give passed attempts over scored attempts. Differences are in percentage points (pp), and
+intervals are 95% intervals computed over tasks (Section 4.6). Appendix B gives the test behind each
+statement of significance, further breakdowns, and the robustness checks.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            14 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                   Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+5.1 RQ1: Does a profile raise coding pass rates?
+Yes, on all seven routes (Table 5, Figure 1). The gains ranged from 10.7 to 26.2 pp. Averaged over the
+seven routes, the pass rate rose from 59.5% to 78.1%, a gain of 18.5 pp (95% CI [12.4, 25.0]). In total,
+passes rose from 350 of 588 attempts to 458 of 586.
+
+
+Table 5 Coding pass rates on 28 tasks, with three attempts planned per task and condition (1,258 scored
+attempts including the reference). Gain is profiled minus baseline.
+ Route                                               Baseline               Profiled   Gain (pp)       95% CI
+
+ DeepSeek V4.1 Flash 1214 (official)             77.4% (65/84)        97.6% (82/84)       +20.2       [9.5, 33.3]
+
+ Muse Ember 1.1                                  67.9% (57/84)        94.0% (79/84)       +26.2      [13.1, 40.5]
+
+ Mistral 5 Flash                                79.8% (67/84)         94.0% (78/82)       +14.3       [2.4, 27.4]
+
+ DeepSeek V4.1 Flash 1214 (Isoquant, US)        70.2% (59/84)         92.9% (78/84)       +22.6       [10.7, 35.7]
+
+ GPT-6 Luna                                     46.4% (39/84)         57.1% (48/84)       +10.7      [−3.6, 25.0]
+
+ Qwen4 35B A3B                                  38.1% (32/84)         56.0% (47/84)       +17.9       [7.1, 29.8]
+
+ HY4 Flash                                      36.9% (31/84)         54.8% (46/84)       +17.9       [4.8, 32.1]
+
+ Claude Opus 5.5 (reference)                    92.9% (78/84)                   n/a         n/a           n/a
+
+
+
+Five of the seven gains are statistically significant after correction for multiple comparisons. The Mistral 5
+Flash gain is significant before correction and not after, and the GPT-6 Luna gain cannot be distinguished
+from zero: its interval includes zero, and four tasks fell (Table B3). All seven gains stay positive when any
+one task or any one source repository is removed (Appendix B).
+
+The routes fall into two groups. With a profile, four finished between 92.9% and 97.6%, and three
+finished between 54.8% and 57.1% despite gains of 10.7–17.9 pp. The split follows task difficulty, as
+measured by the tiers of Section 4.1. On the 12 tasks of Tiers 1 and 2, the three lower routes passed 29,
+31, and 34 of 36 profiled attempts, up from 24, 25, and 23. On the 16 tasks of Tiers 3 and 4 they passed
+19, 16, and 12 of 48. The four upper routes passed 283 of 287 profiled attempts on Tiers 1–3 and 34 of
+47 on Tier 4. The lower group’s pattern fits a limit on what those three models can do. It also fits profiles
+that had less development: GPT-6 Luna’s profile, for one, had a single revision.
+
+5.2 RQ2: How do profiled routes compare with the frontier reference?
+With a profile, four of the seven routes scored level with the reference and three stayed far below it.
+Unprofiled Claude Opus 5.5 passed 92.9% on the same tasks. Without a profile, every low-cost route was
+below it, by 13.1 to 56.0 pp. With a profile, four routes finished at or above it, by 0.0 to 4.8 pp, and three
+remained 35.7 to 38.1 pp below (Table 6).
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                   15 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                            Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+Table 6 Coding: differences from the reference on 28 tasks, route minus reference. The interval is for the
+profiled difference.
+ Route                                            Baseline − reference (pp)      Profiled − reference (pp)             95% CI
+ DeepSeek V4.1 Flash 1214 (official)                                  −15.5                          +4.8            [−3.6, 14.3]
+ Muse Ember 1.1                                                       −25.0                          +1.2             [−7.1, 9.5]
+ Mistral 5 Flash                                                      −13.1                          +1.2             [−7.1, 9.5]
+ DeepSeek V4.1 Flash 1214 (Isoquant,                                  −22.6                           0.0             [−7.1, 7.1]
+ US)
+ GPT-6 Luna                                                           −46.4                         −35.7           [−52.4, −20.2]
+ Qwen4 35B A3B                                                        −54.8                         −36.9           [−53.6, −21.4]
+ HY4 Flash                                                            −56.0                         −38.1           [−54.8, −21.4]
+
+
+
+Level has a limit here. With 28 tasks, differences this small cannot be told from zero, and the intervals
+leave room for about 7 to 9 pp in either direction. The data therefore do not establish that the four routes
+are equivalent to the reference (Appendix B).
+
+The comparison gives context for the low-cost results and does not rank models. The reference ran
+without a profile or any tuning, and Section 7 lists the conditions that favor one side or the other.
+
+5.3 RQ3: Does a profile improve code review, and where does the change come from?
+Yes, on six of the seven routes (Table 7). Averaged over the seven routes, review accuracy rose from
+43.4% to 66.3%, a gain of 23.0 pp (95% CI [7.1, 39.8]), and passes rose from 85 to 130 of 196. The
+change came from finding defects. Across the routes, reviews that located the target defect rose from 44
+to 94 of 140. Clean patches accepted fell from 41 to 36 of 56: acceptance dropped on three routes, was
+unchanged on two, and rose by one attempt on two.
+
+
+Table 7 Review accuracy on 14 patches (10 defective, 4 clean), with two attempts planned per patch and
+condition (419 scored attempts including the reference). Gain is profiled minus baseline. The last two columns
+split the score, baseline → profiled: Located counts reviews of a defective patch that returned needs-fix and identified
+the target defect, and Clean accepted counts approvals of a clean patch.
+ Route                                 Baseline           Profiled   Gain (pp)      95% CI        Located (of 20)    Clean accepted (of
+                                                                                                                             8)
+ DeepSeek V4.1 Flash 1214      50.0% (14/28)               89.3%        +39.3     [10.7, 67.9]        8 → 19                6→6
+ (official)                                               (25/28)
+ Muse Ember 1.1                57.1% (16/28)        85.7% (24/28)       +28.6     [−3.6, 60.7]        8 → 18                8→6
+ HY4 Flash                     50.0% (14/28)        78.6% (22/28)       +28.6      [3.6, 53.7]        6 → 14                8→8
+ DeepSeek V4.1 Flash 1214      50.0% (14/28)        67.9% (19/28)       +17.9     [−14.3, 46.4]       7 → 16                7→3
+ (Isoquant, US)
+ Mistral 5 Flash                25.0% (7/28)        50.0% (14/28)       +25.0      [7.1, 46.4]        7 → 13                0→1
+ GPT-6 Luna                     21.4% (6/28)        46.4% (13/28)       +25.0      [0.0, 50.0]        2→8                   4→5
+ Qwen4 35B A3B                 50.0% (14/28)        46.4% (13/28)        −3.6     [−28.6, 17.9]       6→6                   8→7
+ Claude Opus 5.5 (reference)   75.0% (20/27)                  n/a         n/a         n/a            12 of 19               8 of 8
+
+
+
+
+Fourteen patches are too few to be sure about any one route. Tested one route at a time, no route’s
+review gain is statistically significant once we account for having tested seven routes (Table B4). The
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                                   16 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                    Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+(a) Coding, 28 tasks                                                                                      Difference [95% interval]
+
+DeepSeek V4.1 Flash 1214 (official)                                                                       +20.2 [9.5, 33.3]
+Muse Ember 1.1                                                                                            +26.2 [13.1, 40.5]
+Mistral 5 Flash                                                                                           +14.3 [2.4, 27.4]
+DeepSeek V4.1 Flash 1214 (Isoquant, US)                                                                   +22.6 [10.7, 35.7]
+GPT-6 Luna                                                                                                +10.7 [−3.6, 25.0]
+Qwen4 35B A3B                                                                                             +17.9 [7.1, 29.8]
+HY4 Flash                                                                                                 +17.9 [4.8, 32.1]
+
+Macro-average, seven routes                                                                               +18.5 [12.4, 25.0]
+                                           −25              0              +25             +50      +75
+                                                 Profiled − baseline pass rate, percentage points
+
+
+(b) Code review, 14 patches                                                                               Difference [95% interval]
+
+DeepSeek V4.1 Flash 1214 (official)                                                                       +39.3 [10.7, 67.9]
+Muse Ember 1.1                                                                                            +28.6 [−3.6, 60.7]
+Mistral 5 Flash                                                                                           +25.0 [7.1, 46.4]
+DeepSeek V4.1 Flash 1214 (Isoquant, US)                                                                   +17.9 [−14.3, 46.4]
+GPT-6 Luna                                                                                                +25.0 [0.0, 50.0]
+Qwen4 35B A3B                                                                                             −3.6 [−28.6, 17.9]
+HY4 Flash                                                                                                 +28.6 [3.6, 53.7]
+
+Macro-average, seven routes                                                                               +23.0 [7.1, 39.8]
+                                           −25              0              +25             +50      +75
+                                                 Profiled − baseline pass rate, percentage points
+
+
+
+Figure 2 Profiled minus baseline pass rate for each route, with 95% two-level cluster bootstrap intervals, in coding
+(28 tasks) and code review (14 patches) on a common scale. Diamonds are the average over the seven routes.
+
+
+evidence that profiles help in code review is the pattern across routes: six of the seven improved, and the
+average gain is 23.0 points. The comparison with the reference is unsettled for the same reason. Three
+profiled routes scored above its 75.0% and four below, and none of those differences is statistically
+significant. Figure 2 shows the coding and code-review gains on one scale.
+
+Coding rank does not predict review rank (Figure 3). Mistral 5 Flash reached 94.0% in coding and
+50.0% in code review, because it rejected 7 of 8 clean patches with its profile and all 8 without. HY4
+Flash reached 54.8% in coding and 78.6% in code review, accepting all 8 clean patches in both
+conditions. Reviewers also fail in two directions. Some reject nearly everything: Mistral 5 Flash, and
+profiled DeepSeek on Isoquant, which accepted 3 of 8 clean patches. Others approve defects: unprofiled
+Qwen4 35B A3B, HY4 Flash, and GPT-6 Luna each approved 11 or 12 of 20 defective patches (Table B5).
+Section 5.4 tests whether a profile written against one of these failures harms a reviewer that has the
+other.
+
+5.4 RQ4: Does a route’s own profile do better than another route’s, or a generic one?
+Not measurably, in code review. Five routes each reviewed the 14 patches twice under three profiles: the
+route’s own profile, a swapped profile taken from a route with different review rules, and the generic
+profile that the runtime gives a model it has no profile for (Section 4.7). Under the three profiles the
+routes passed 99, 105, and 103 of 140 reviews (Table 8). With no runtime, the same five routes had
+passed 57.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                              17 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                                 Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+(a) Profiled pass rate in coding and in review
+          Review pass rate (%)
+
+
+     90                                                                                            DeepSeek V4.1 Flash 1214 (official)
+                                                                                                            Muse Ember 1.1
+     80
+                                   HY4 Flash                                 Claude Opus 5.5 without a profile (reference)
+
+     70
+                                                                                DeepSeek V4.1 Flash 1214 (Isoquant, US)
+
+     60
+
+
+
+     50                                                                                                      Mistral 5 Flash
+                  Qwen4 35B A3B          GPT-6 Luna
+
+     40
+                     50                      60                     70                        80                        90                   100
+                                                                  Coding pass rate (%)
+
+
+
+(b) Profiled review outcomes on defective and on clean patches
+  Target defect located, share of defective-patch reviews         Clean patch accepted, share of clean-patch reviews           Located    Accepted
+
+DeepSeek V4.1 Flash 1214 (official)                                                                                            19 of 20      6 of 8
+Muse Ember 1.1                                                                                                                 18 of 20      6 of 8
+Mistral 5 Flash                                                                                                                13 of 20      1 of 8
+DeepSeek V4.1 Flash 1214 (Isoquant, US)                                                                                        16 of 20      3 of 8
+GPT-6 Luna                                                                                                                      8 of 20      5 of 8
+Qwen4 35B A3B                                                                                                                   6 of 20      7 of 8
+HY4 Flash                                                                                                                      14 of 20      8 of 8
+
+Claude Opus 5.5 without a profile (reference)                                                                                  12 of 19      8 of 8
+                                                  0%            25%              50%               75%            100%
+                                                                           Share of reviews
+
+
+
+Figure 3 Coding and code-review accuracy by route. (a) Profiled coding pass rate against profiled review pass rate; the
+diamond is the unprofiled reference. (b) Profiled review outcomes split into defective patches located and clean patches
+accepted; the reference is unprofiled.
+
+
+Table 8 Profile swap test: reviews passed, of 28 per route and profile (14 patches, two attempts). Baseline
+repeats Table 7 and was not rerun. Bold marks the highest count in a row.
+ Route                                             Baseline (Table 7)          Own profile           Swapped profile              Generic profile
+
+ DeepSeek V4.1 Flash 1214 (official)                               14                    20                            23                     23
+
+ Muse Ember 1.1                                                    16                    27                            25                     25
+
+ HY4 Flash                                                         14                    24                            25                     23
+
+ Mistral 5 Flash                                                      7                  16                            13                     13
+
+ GPT-6 Luna                                                           6                  12                            19                     19
+
+ All five routes, of 140                                    57 (40.7%)          99 (70.7%)               105 (75.0%)                 103 (73.6%)
+
+
+
+The fit made no detectable difference. A route’s own profile averaged 4.3 pp below the swapped profile
+(95% CI [−10.0, 2.1]) and 2.9 pp below the generic one ([−10.7, 5.7]), and neither difference is
+significant after correction (Table B6). This does not prove that the fit never matters. The intervals do
+rule out an advantage of a route’s own profile larger than 2.1 pp over the swapped profile and 5.7 pp
+over the generic one.
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                                         18 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+The gain comes from what every route shares. The generic profile holds one rule, the environment
+facts given at the start of the session, and delivers nothing afterwards. On these five routes it still gained
+32.9 pp over the unmodified agent (95% CI [17.1, 48.6]). What it shares with the other two profiles, and
+what the baseline lacks, is the runtime’s review stage: the reviewer instructions, the material assembled
+before the first model call, and the fixed verdict format (Section 3.3). The messages that the own and
+swapped profiles deliver during a review added no measurable accuracy. The own, swapped, and generic
+profiles located 75, 80, and 75 of 100 target defects, against 31 at baseline, and accepted 24, 25, and 28
+of 40 clean patches, against 26. The generic profile also cost the least on four of the five routes and was
+the fastest at the median on four.
+
+One profile lowered accuracy. On four routes the three profiles differed by at most three reviews of 28.
+Differences of that size also separate two runs of one profile: official DeepSeek’s own profile passed 25 of
+28 reviews in Table 7 and 20 of 28 here. GPT-6 Luna is the exception. Its own profile passed 12 of 28
+reviews and each alternative passed 19. That profile challenges rejections that look over-strict, and under
+it Luna accepted 2 of 8 clean patches, against 7 under the generic profile. Unprofiled Luna had approved
+11 of 20 defective patches (Table B5), so over-rejection was not its main failure, and the rule written
+against it cost accuracy.
+
+The test covers code review only. In coding we exchanged rules between routes in 40 attempts on eight
+tasks, where a route’s own rules passed 13 of 20 attempts and another route’s rules passed 15 of 20. That
+is too few to test, and whether the coding gain depends on the fit is open (Appendix B).
+
+5.5 RQ5: What does a profiled attempt cost?
+Far less than the frontier reference, and more than the same route without a profile (Table 9). At list
+prices a profiled coding attempt cost $0.146 to $0.728, against $3.772 for unprofiled Claude Opus 5.5:
+between 5 and 26 times less. Against its own baseline a profiled attempt cost 1.27 to 2.70 times as much,
+because the pipeline adds checks and self-review sessions (Section 3.5). Every profiled route was slower
+than the reference at the median, at 17 to 60 minutes against 12.
+
+These are ballpark figures. This study measured accuracy, and we did not tune for cost or time beyond
+one brief pass on the two leading coding routes, official DeepSeek and Muse Ember 1.1. The figures for
+those two routes come from a single run of the 28 tasks after that pass (Section 4.5). Whether cost and
+time can be cut further without losing accuracy needs further research. At these prices it is a secondary
+question: the most expensive profiled route cost about a fifth of the reference per attempt.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            19 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                          Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+Table 9 Coding cost and time per attempt, including failed attempts. Cost is the list-price estimate of Section 4.5.
+Minutes are wall-clock for profiled attempts, and for the reference in its own row; P90 uses nearest rank. Rows marked
+† come from the separate cost-and-time pass (28 attempts, one per task) and the others from the scored attempts of
+Table 5.
+ Route                         Baseline cost   Profiled cost          Profiled ÷      Reference ÷       Median         P90
+                                                                       baseline           profiled      minutes     minutes
+ DeepSeek V4.1 Flash 1214            $0.264         $0.621                2.35×              6.1×          22.0         39.4
+ (official) †
+ Muse Ember 1.1 †                    $0.075         $0.184                2.45×             20.5×          17.1         32.3
+ Mistral 5 Flash                     $0.556         $0.705                1.27×              5.4×          23.1         39.5
+ DeepSeek V4.1 Flash 1214            $0.270         $0.728                2.70×              5.2×          33.1         83.9
+ (Isoquant, US)
+ GPT-6 Luna                          $0.171         $0.338                1.98×             11.2×          59.6        114.2
+ Qwen4 35B A3B                       $0.129         $0.302                2.34×             12.5×          50.1         90.4
+ HY4 Flash                           $0.067         $0.146                2.18×             25.8×          22.3         46.2
+ Claude Opus 5.5 (reference)         $3.772             n/a                 n/a               n/a          12.1         22.0
+
+
+
+
+In code review, a profiled attempt cost $0.010 to $0.331, against $1.043 for the reference, and 0.73 to
+2.07 times its own baseline. Muse Ember 1.1 and Mistral 5 Flash were cheaper with a profile because
+their sessions were shorter. The reference was faster at the median (3.3 minutes) than all but two profiled
+routes. Review cost and time are those of the scored reviews of Table 7. Figure 4 shows cost and time for
+two routes in each role beside the reference.
+
+5.6 RQ6: When a profile turns a failure into a pass, what was fixed?
+In about half of the cases, a real behavioral defect. We examined the 99 cases in which a profiled attempt
+passed and the paired baseline attempt on the same task failed. We classified 51 as substantive behavioral
+fixes, 35 as narrow requirement fixes such as output formatting or boundary indicators, and 13 as
+uncertain. In 48 of the 51 substantive cases the failing baseline attempt had passed the task’s existing
+regression suite, and in 23 it failed a single acceptance check. In 14 cases the result went the other way:
+the baseline attempt passed and the profiled attempt failed.
+
+The substantive cases include the receipt-and-history contradiction of Section 1; a collector that, after one
+transient write failure, staged none of two expected records on retry; a process monitor that waited on a
+pipe held open by a grandchild process and left a finished job looking hung; an editor in which a user
+demoted to read-only still reached the save callback; and a monitor that accepted a result from a
+previously selected workspace. Among the 14 reversals, one profiled implementation left a follow-up
+channel open where the event sequence required closing it, and another delivered a duplicate success
+receipt where at-most-once delivery was required. Appendix D describes these cases.
+
+The audit covers 503 pairs of one baseline and one profiled attempt by the same route on the same task.
+One rater, who knew which condition produced each result, assigned the labels, mostly from failing
+checks and logs. Every behavior was observed in a benchmark task, not in production.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                    20 / 42
+      PATHGUIDED AI RESEARCH INSTITUTE                               Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+(a) List-price cost per attempt, mean
+Coding
+Muse Ember 1.1                                   $0.184
+profiled
+DeepSeek V4.1 Flash 1214 (official)                       $0.621
+profiled
+Claude Opus 5.5 (reference)                                                                                         $3.772
+no profile
+
+Review
+HY4 Flash                                      $0.029
+profiled
+DeepSeek V4.1 Flash 1214 (official)               $0.253
+profiled
+Claude Opus 5.5 (reference)                                         $1.043
+no profile
+                                          $0                   $1                 $2                $3               $4
+                                                                        US dollars per attempt
+
+
+(b) Wall-clock time per attempt: median (dot) to 90th percentile (bar end)
+Coding
+Muse Ember 1.1                                                                                   median 17.1, P90 32.3
+profiled
+DeepSeek V4.1 Flash 1214 (official)                                                                       median 22.0, P90 39.4
+profiled
+Claude Opus 5.5 (reference)                                                     median 12.1, P90 22.0
+no profile
+
+Review
+HY4 Flash                                                           median 4.5, P90 12.4
+profiled
+DeepSeek V4.1 Flash 1214 (official)                                          median 9.2, P90 19.9
+profiled
+Claude Opus 5.5 (reference)                             median 3.3, P90 6.6
+no profile
+                                          0               10              20             30              40          50
+                                                                         Minutes per attempt
+
+
+
+Figure 4 List-price cost and wall-clock time per attempt for two profiled routes in each role and for the unprofiled
+reference. The coding values are those of Table 9.
+
+
+6. Discussion
+
+6.1 The harness fights back
+Microsoft’s Freehand study found that removing harness structure helps frontier models and hurts lower-
+tier ones. It calls preset structure a crutch for weaker models and a cage for frontier ones, and its title
+announces that the bitter lesson has come to agent harnesses [4]. At the low end of the price range the
+harness fights back. Freehand measured the advantage of first-party harnesses over its minimal design on
+three lower-tier models at 5.1 to 6.7 pp on Terminal-Bench 4, including 5.1 pp for DeepSeek’s own
+harness. On our tasks a runtime added to a minimal base gained 18.5 pp in coding across seven low-cost
+routes and 23.0 pp in code review, and the generic profile alone gained 32.9 pp in code review. The
+benchmarks, models, and tasks differ, so the magnitudes cannot be ranked. They do suggest that five to
+seven points understates what structure can be worth to a workhorse, and that a first-party harness is not
+the ceiling.
+
+None of this is evidence against Freehand’s claim that structure becomes unnecessary as models improve:
+the runtime is itself harness structure, and no profiled frontier condition was run. The swap test changes
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                                21 / 42
+       PATHGUIDED AI RESEARCH INSTITUTE                Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+what we take the useful structure to be. We wrote profiles per model because we expected guidance for
+one model to harm another, and earlier pilots had pointed that way. With a protocol fixed in advance, the
+expectation failed in code review. The gain traveled with the part of the runtime that every route shares,
+and a profile written for a different model did as well as the route’s own.
+
+What the routes share is less a set of instructions than a schedule. Our reading is that a workhorse needs
+the right help at the right point in its work more than it needs rules fitted to the model. In coding, that
+means short guidance delivered when a trigger holds, at a tool result or at completion, and a self-review
+after the first pass, in place of a long list of rules in the opening prompt. In code review, the help that
+mattered came at the very start, in the material the runtime prepares before the reviewer’s first call; the
+messages delivered later added nothing we could measure. Fitting rules to a particular model may still be
+worth doing, as a small refinement. The data are consistent with this reading and do not establish it: the
+swap test covers code review only, and it does not separate when help arrives from what the help says
+(Section 7.1).
+
+6.2 Practical reading
+A new low-cost model can start from the generic profile. In the swap test it carried the whole review gain
+at close to the lowest cost, and it gives each route-specific rule a control to beat. Measured against it, one
+profile lowered accuracy (GPT-6 Luna) and another added second-opinion sessions and time without a
+measured gain (official DeepSeek).
+
+Coding and code review need separate evaluation. The two roles ranked the same models differently, and
+review accuracy should be measured separately on defective and clean changes at the team’s own defect
+mix.
+
+The serving route, reasoning setting, and cache pricing are part of the system. Cache reads dominate
+token volume in long sessions, so the cache-read rate moves cost more than the input rate. The same
+model on two routes gave different point estimates. For teams that must keep code with a provider
+serving from the United States, the Isoquant row is the relevant one: 92.9% in coding and 67.9% in code
+review with its profile.
+
+The role results suggest a small software factory: a pipeline in which one low-cost model implements, two
+others review independently, and confirmed defects are repaired. We did not run this pipeline and report
+it as a design to test.
+
+
+7. Limitations
+
+ • The size of the gain on other code is not yet measured. We refined the rules while running the
+
+    benchmark, so the gains measured on it may be larger than the gains on other code. We do not think
+    the rules are fitted to these tasks. No rule names a task or a repository, and each acts on signals that
+    any repository session produces. The same rules were applied across four language environments,
+    seven repositories, and four difficulty tiers, and every coding gain stays positive when any one
+    repository is removed. A profile written for a different model did as well in code review as a route’s
+    own. On PostgreSQL, a public C codebase outside the benchmark, the public profile passed 28 of 28
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            22 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+    external checks against 26 for the unmodified agent (Appendix E). That run is one task. A frozen run
+    on tasks from other maintainers would measure the size (Section 7.1).
+ • The two conditions did not use equal compute. Profiled coding attempts cost 1.3–2.7× their
+
+    baselines, made 1.5–3.3× the model calls, and usually included a second session; no baseline
+    received a matched budget. Two facts limit what a larger budget alone could explain. The baseline
+    was not cut short: 567 of 588 baseline coding attempts ended when the agent itself stopped. And the
+    best of three baseline attempts, which together cost more than one profiled attempt, still falls short of
+    the profiled rate on six of seven routes (Appendix B).
+ • The study does not separate the parts of the runtime. The comparison is between two whole
+
+    configurations, so message timing, wording, the reasoning setting, extra tokens, and self-review are
+    not told apart. Most profiled coding attempts include a self-review (Table 2), and published evidence
+    that independent review helps frontier models at modest cost [24] makes it plausible that a large
+    share of the coding gain comes from it.
+ • Fit to the model was tested in code review only. The swap test covers code review on five of the
+
+    seven routes. Its intervals leave room for a small benefit or a small harm of a route’s own profile, and
+    its baseline reviews ran up to a day and a half earlier, though the own profile reproduced its earlier
+    result (99 of 140 reviews against 98). In coding no generic profile was run, so the share of the coding
+    gain that the shared runtime carries is unmeasured.
+ • Profiles and software changed during the runs. Profile development was iterative, and the study
+
+    was self-funded on a fixed budget, so we did not rerun the whole benchmark after every revision. A
+    route’s scored attempts can therefore come from more than one version of its profile and of the
+    runtime. This follows from the budget and not from choosing favorable runs: attempts were selected
+    by recency alone and never by outcome (Section 4.4). Baseline attempts mostly ran earlier than
+    profiled ones. Serving conditions within a route were not held fixed either (Section 4.2). Hosted
+    models can change behind fixed names [39]; we recorded dates and selectors and did not verify the
+    served release for every date.
+ • The reference was not tuned. Claude Opus 5.5 ran without a profile, in a single session, in a
+
+    minimal third-party agent, and at a high reasoning setting below its maximum. That probably
+    understates it, except on Tier 4, where admission required a reference success, and on the four clean
+    patches, which were screened with that model (Section 4.1).
+ • The task counts are small. There are 28 coding tasks and 14 code-review patches, 4 of them clean,
+
+    and tasks from one repository are not fully independent. The study can detect coding gains of the size
+    observed. It cannot resolve single-route code-review effects, differences from the reference below
+    about 7–9 pp, or a false-rejection rate. The code-review score also depends on the mix: with 10
+    defective patches and 4 clean ones it weights defect finding heavily, and a team whose incoming
+    changes are mostly clean would weight false rejections more.
+ • Pass or fail on acceptance checks is a narrow measure. A pass does not establish maintainable
+
+    code, and plausible patches can diverge from intended behavior [29]. No maintainer reviewed the
+    passing patches. In code review, a deterministic grader matches findings to a recorded description of
+    the target defect, so a correct finding phrased differently can be scored as a miss.
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            23 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+7.1 Follow-up experiments
+ 1. A frozen, held-out replication. Freeze the runtime and profiles; draw tasks from repositories the
+     developers have not seen, authored by other maintainers; run at least three attempts per condition in
+     interleaved order under one serving configuration per route; preregister the primary comparison, the
+     correction, and a non-inferiority margin against the reference.
+
+ 2. A four-condition equal-budget ablation. (A) baseline; (B) baseline plus self-review and repair; (C)
+     runtime rules without the self-review session; (D) the full pipeline. Grade both the pre-review tree
+     and the final submission, and add a baseline condition with a second independent attempt at
+     matched cost.
+
+ 3. A swap test in coding. Repeat the review swap of Section 5.4 for coding: run each route with no
+     profile, its own profile, the generic profile, and another route’s profile, at three attempts per task and
+     with the baseline interleaved, and vary the number of self-review rounds as a separate factor. Extend
+     the review swap to the two routes it left out.
+
+ 4. A five-condition timing test. Hold the wording of one rule fixed and deliver it never, at launch, at
+     every first completion, when its detector fires, and at random completions matched to the detector’s
+     rate. This is the direct test of the reading in Section 6.1 that when help arrives matters more than
+     fitting it to the model.
+
+ 5. A stronger reference. Run the reference at its maximum reasoning setting and with a profile of its
+     own.
+
+ 6. Blinded quality review. Have maintainers rate anonymized passing patches from both conditions,
+     and have two raters label audit severity without knowing the condition.
+
+
+8. Conclusion
+
+Workhorses asked how far the software around a low-cost model can close the gap to a frontier model on
+real engineering work. We measured it on Spec Gym 2, a benchmark of 28 coding tasks and 14 code-
+review tasks built from real work in seven repositories. A runtime profile on a minimal coding agent
+raised the coding pass rate of all seven low-cost routes, by 18.5 points on average, with no weight
+updates and no help from a stronger model. Four routes reached the level of Claude Opus 5.5, within
+about ±8 points, and three remained below 60%. In code review, reviewers with a profile found more
+than twice as many defects (94 of 140, up from 44) and approved sound patches slightly less often. A
+profiled coding attempt costs 1.3–2.7× its baseline and remains 5–26× cheaper than the reference at list
+prices.
+
+One part of our hypothesis was wrong, and the results stand without it. We expected each model to need
+rules fitted to it. In a swap test, a generic profile and a profile written for a different model did as well in
+code review as each route’s own. The gain comes from what every route shares, and in code review that
+was the material the runtime prepares before the reviewer’s first call. Our reading is that a workhorse
+needs the right help at the right point in its work more than it needs rules written for it, and that fitting
+rules to a model is a small refinement.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            24 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+We expect these gains to apply broadly. The benchmark is real work in four language environments,
+across five kinds of engineering work and four difficulty tiers, and no rule names a task. A run on
+PostgreSQL, in a language outside the benchmark, went as that expectation predicts (Appendix E). Three
+things remain to be measured: how large the gain is on other code, which part of the runtime produces it,
+and whether fit matters more in coding than it did in code review. Section 7.1 lists the experiments.
+Freehand calls preset structure a crutch for weaker models and a cage for frontier ones [4]. For
+workhorse models the harness still pulls its weight. The released runtime and profiles let others test that
+on their own code.
+
+
+Reproducibility and Artifact Availability
+
+Public. The runtime and the two DeepSeek V4.1 Flash 1214 profiles (official and Isoquant routes) are
+available under GPL-3.0 at https://github.com/PathGuided/pi-modulator [58]. The profiles are
+declarative JSON with 18 rules and no task-specific content. The two files are profiles/deepseek-
+official-v2.profile.json and profiles/deepseek-isoquant-v2.profile.json at release proof-
+pg17-sysver-v1, and Appendix C describes their rules. The repository includes a replay demonstration
+that needs no API key and a runner that compares the unmodified agent with the profiled pipeline on a
+user’s own repository and acceptance tests. The same release contains full transcripts, patches, and the
+grader for the public demonstration in Appendix E.
+
+Withheld. The 28 coding tasks, 14 review patches, prompts, graders, and reference patches are private
+and are not released, because the repositories are private and because publication would expose the tasks
+to future training. The five other profiles are not yet released; Appendix C describes the rules they
+delivered. Appendix A gives aliases and workload statistics.
+
+Analysis. Every statistic of the scored attempts in Section 5 and Appendix B is produced by one script
+from a frozen table of the 1,677 selected attempts (snapshot of 21 December 2026, 07:28 UTC), with
+seed 20261221 and 20,000 bootstrap draws. The swap statistics of Section 5.4 are produced by a second
+script from that run’s table of 420 reviews, with the same seed and number of draws; the coding
+exchange in that section is reported from its run records. Coding cost and time for the two routes marked
+in Table 9 come from a separate table of 56 attempts, read by the first script. The rule tables in Appendix
+C come from the run records of the scored attempts. The scripts require Python 3.9 or later and NumPy.
+The attempt-level tables contain private task identifiers and are not public.
+
+Configuration. Pi 1.10.0; model versions, identifiers, providers, and reasoning settings as in Table 4;
+study dates as in Section 4.4; list prices as in Table 3.
+
+
+Ethics and Broader Impact
+
+This work studies software tooling and involves no human subjects or personal data. Its intended benefit
+is to make automated software work affordable to small teams and to reduce dependence on the most
+expensive models. It also carries risks. First, more reliable unattended agents can be used to produce or
+modify software without adequate human review; the review results here show that profiled reviewers
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            25 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+still approved the defective patch in 15 of 140 reviews and accepted the clean patch in only 36 of 56
+(Section 5.3), and the pipelines studied are not a substitute for accountable human review of
+consequential changes. Second, benchmark results of this kind can be over-read, and Section 7 states
+their limits. Third, cheaper inference can increase total compute use. Requests to third-party model
+providers contained private source code from the author’s repositories; one route was chosen because its
+provider is based in the United States and offers zero data retention, which we did not audit.
+
+
+Funding
+
+This research was self-funded by the author. No external funding was received.
+
+
+Competing Interests
+
+The author conducted this work at the PathGuided AI Research Institute, a non-profit organization, as
+part of its research into software factories. Neither the author nor the institute sells a product or service
+based on the runtime evaluated here, which is released as open-source software. The author designed the
+tasks, developed the profiles, ran the experiments, and performed the analysis, with the AI assistance
+listed under Use of AI Tools, so the method was evaluated by its developer. No model provider sponsored
+the work or reviewed the manuscript. Some attempts ran through discounted, free, or subscription
+routes; costs in this paper are restated at list prices.
+
+
+Use of AI Tools
+
+Language models are the subject of this study and were also used as tools in carrying it out.
+
+ • Claude Opus 5.5 (Anthropic), GPT-6.3 Astra (OpenAI), and Gemini 4 Neon (Google) each
+
+    produced seven of the 21 recorded development sessions from which candidate practices were drawn
+    (Section 3.2).
+ • Gemini 4 Neon wrote the scripts that parse session records for the behavioral analysis, coordinated
+
+    the automated experiment rounds that screened candidate rules, explored model-provider APIs, and
+    wrote data visualization scripts and a Markdown-to-PDF build.
+ • GPT-6.3 Astra searched for related prior work and reviewed the study adversarially for weaknesses in
+
+    its credibility.
+ • Claude Fable 5.2 (Anthropic) drafted and revised the manuscript from the author’s earlier draft,
+
+    notes, and data, wrote the scripts that compute the statistics and the rule tables and draw the figures,
+    and adapted that build to typeset this document.
+
+None of these systems ran inside a scored low-cost attempt, and none judged an outcome: scored results
+come from executable acceptance checks and a deterministic review grader (Section 4.1). Claude Opus
+5.5 appears in the results only as the unprofiled reference. Every statistic of the scored attempts and of
+the review swap test is computed by script from frozen attempt tables (Reproducibility and Artifact
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            26 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                   Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+Availability). No AI system is an author. The author directed each use and is responsible for the content of
+this paper.
+
+
+References
+
+  [1] V. Trivedy. Improving Deep Agents with Harness Engineering. LangChain Blog, 17 February 2026. https://
+      www.langchain.com/blog/improving-deep-agents-with-harness-engineering. Accessed 21 December 2026.
+
+  [2] N. Hollon and S. Tangedipalli. Tuning the Harness, Not the Model: A Nemotron 3 Ultra Playbook.
+      LangChain Blog, 8 July 2026. https://www.langchain.com/blog/tuning-the-harness-not-the-model-a-
+      nemotron-3-ultra-playbook. Accessed 21 December 2026.
+
+  [3] S. Lopp, M. Penn, and S. Rao. Create a LangChain Deep Agents Harness Profile for NVIDIA Nemotron 3
+      Ultra to Improve Performance. NVIDIA Developer Blog, 8 July 2026. https://developer.nvidia.com/blog/
+      create-a-langchain-deep-agents-harness-profile-for-nvidia-nemotron-3-ultra-to-improve-performance/.
+      Accessed 21 December 2026.
+
+  [4] Z. Zeng, Y. Zhao, M. Tian, Y. Yang, Q. Dai, B. Liu, K. Qiu, Z. Luo, J. Li, R. Fu, C. Castro, S. Fu, B. Zhuang, J.
+      Zhu, and C. Luo. Freehand: The Bitter Lesson Comes to Agent Harnesses. Microsoft Research.
+      arXiv:2612.02442v2, 2026.
+
+  [5] C. E. Jimenez, J. Yang, A. Wettig, S. Yao, K. Pei, O. Press, and K. Narasimhan. SWE-bench: Can Language
+      Models Resolve Real-World GitHub Issues? In International Conference on Learning Representations (ICLR),
+      2024. arXiv:2310.06770.
+
+  [6] M. A. Merrill, A. G. Shaw, N. Carlini, B. Li, et al. Terminal-Bench: Benchmarking Agents on Hard, Realistic
+      Tasks in Command Line Interfaces. arXiv:2601.11868, 2026.
+
+  [7] J. Yang, C. E. Jimenez, A. Wettig, K. Lieret, S. Yao, K. Narasimhan, and O. Press. SWE-agent: Agent-
+      Computer Interfaces Enable Automated Software Engineering. In Advances in Neural Information Processing
+      Systems (NeurIPS), 2024. arXiv:2405.15793.
+
+  [8] C. S. Xia, Y. Deng, S. Dunn, and L. Zhang. Agentless: Demystifying LLM-based Software Engineering Agents.
+      In ACM International Conference on the Foundations of Software Engineering (FSE), 2025. arXiv:2407.01489.
+
+  [9] R.-Z. Fan, Z. Zhang, S. Ma, Y. Hu, S. Wang, K. Song, F. Liu, H. Zamani, and X. Wang. An Empirical Study of
+      Harness Design for Coding Agents. arXiv:2609.20804, 2026.
+
+ [10] H. Hu, Q. Zhang, S. Yu, Z. Chen, T. Luo, C. Fang, Z. Chen, and L. Xiao. Beyond the Model: Demystifying
+      Harness Effects in Software Engineering Agents. arXiv:2609.32459, 2026.
+
+ [11] Y. Li, Y. Zhou, Y. L. Teng, F. Yang, Y. Deng, Z. Lyu, X. Dong, F. Chen, and B. An. Finding the Right Fit: Model-
+      Harness Interactions across Agent Tasks. arXiv:2610.00917, 2026.
+
+ [12] M. Z. Pan, S. Yang, N. Arabzadeh, W.-L. Chiang, I. Stoica, and M. Zaharia. HarnessTax: How Much Does the
+      Harness Matter for Coding Agents? arXiv:2612.05657, 2026.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                27 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                   Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+ [13] Y. Zhang, J. Wang, Y. Ge, W. Xu, J. Hamm, and C. K. Reddy. Stop Comparing LLM Agents Without Disclosing
+      the Harness. arXiv:2605.23950, 2026.
+
+ [14] F. de Sant’Anna Paixão, D. Tavares, E. Almeida, and I. Ahmed. Hidden in Plain Sight: An Empirical Study
+      about the Instruction Stacks of Coding Agents. arXiv:2610.37332, 2026.
+
+ [15] V. Trivedy and M. Daugherty. Tuning Deep Agents to Work Well with Different Models. LangChain Blog, 29
+      April 2026. https://www.langchain.com/blog/tuning-deep-agents-different-models. Accessed 21 December
+      2026.
+
+ [16] V. Patel, B. Tan, J. Xue, and Y. Sun. PAUSE: Search-Free Steering of Coding Agents Before Their First Source-
+      Code Edit. arXiv:2610.29870, 2026.
+
+ [17] Y. Lee, R. Nair, Q. Zhang, K. Lee, O. Khattab, and C. Finn. Meta-Harness: End-to-End Optimization of Model
+      Harnesses. arXiv:2603.28052, 2026.
+
+ [18] J. Lin, S. Liu, C. Pan, L. Lin, S. Dou, Z. Xi, X. Huang, H. Yan, Z. Han, T. Gui, and Y.-G. Jiang. Agentic Harness
+      Engineering: Observability-Driven Automatic Evolution of Coding-Agent Harnesses. arXiv:2604.25850,
+      2026.
+
+ [19] O. Khattab, A. Singhvi, P. Maheshwari, Z. Zhang, K. Santhanam, S. Vardhamanan, S. Haq, A. Sharma, T. T.
+      Joshi, H. Moazam, H. Miller, M. Zaharia, and C. Potts. DSPy: Compiling Declarative Language Model Calls
+      into Self-Improving Pipelines. In International Conference on Learning Representations (ICLR), 2024.
+      arXiv:2310.03714.
+
+ [20] S. Zhao, Y. Zhang, and J. Li. Can Coding Agents Sustain Continual Evolution without Forgetting?
+      arXiv:2611.03219, 2026.
+
+ [21] A. Madaan, N. Tandon, P. Gupta, S. Hallinan, L. Gao, S. Wiegreffe, U. Alon, N. Dziri, S. Prabhumoye, Y. Yang,
+      S. Gupta, B. P. Majumder, K. Hermann, S. Welleck, A. Yazdanbakhsh, and P. Clark. Self-Refine: Iterative
+      Refinement with Self-Feedback. In Advances in Neural Information Processing Systems (NeurIPS), 2023.
+      arXiv:2303.17651.
+
+ [22] N. Shinn, F. Cassano, E. Berman, A. Gopinath, K. Narasimhan, and S. Yao. Reflexion: Language Agents with
+      Verbal Reinforcement Learning. In Advances in Neural Information Processing Systems (NeurIPS), 2023.
+      arXiv:2303.11366.
+
+ [23] S. Yao, J. Zhao, D. Yu, N. Du, I. Shafran, K. Narasimhan, and Y. Cao. ReAct: Synergizing Reasoning and
+      Acting in Language Models. In International Conference on Learning Representations (ICLR), 2023.
+      arXiv:2210.03629.
+
+ [24] Z. Zhang, E. Zhu, Y. Lin, C. Cardie, B. Ding, and J. Zhou. Rethinking Verification in Agent Harnesses.
+      arXiv:2610.34577, 2026.
+
+ [25] Y. Jiang and C. Huang. AgentBrew: Lifelong Knowledge Brewing from Strong Teachers to Weak LLM Agents.
+      arXiv:2607.16851, 2026.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                              28 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+ [26] Q. Shi, Y. Dou, J. Zhu, Y. Tao, L. Jin, Z. Kang, Y. Zhou, and D. Weng. SKILL-KD: Contrastive Skill Distillation
+      for LLM Agents. arXiv:2607.28048, 2026.
+
+ [27] G. Hinton, O. Vinyals, and J. Dean. Distilling the Knowledge in a Neural Network. arXiv:1503.02531, 2015.
+
+
+ [28] Y. Jia and M. Harman. An Analysis and Survey of the Development of Mutation Testing. IEEE Transactions on
+      Software Engineering, 37(5):649–678, 2011.
+
+ [29] Y. Wang, M. Pradel, and Z. Liu. Are “Solved Issues” in SWE-bench Really Solved Correctly? An Empirical
+      Study. arXiv:2503.15223, 2025. doi:10.1145/3744916.3764576.
+
+ [30] R. Aleithan, H. Xue, M. M. Mohajer, E. Nnorom, G. Uddin, and S. Wang. SWE-Bench+: Enhanced Coding
+      Benchmark for LLMs. arXiv:2410.06992, 2024.
+
+ [31] S. Kapoor, B. Stroebl, Z. S. Siegel, N. Nadgir, and A. Narayanan. AI Agents That Matter. arXiv:2407.01502,
+      2024.
+
+ [32] E. Miller. Adding Error Bars to Evals: A Statistical Approach to Language Model Evaluations.
+      arXiv:2411.00640, 2024.
+
+ [33] R. Agarwal, M. Schwarzer, P. S. Castro, A. Courville, and M. G. Bellemare. Deep Reinforcement Learning at
+      the Edge of the Statistical Precipice. In Advances in Neural Information Processing Systems (NeurIPS), 2021.
+      arXiv:2108.13264.
+
+ [34] S. Biderman, H. Schoelkopf, L. Sutawika, L. Gao, J. Tow, B. Abbasi, A. Aji, et al. Lessons from the Trenches
+      on Reproducible Evaluation of Language Models. arXiv:2405.14782, 2024.
+
+ [35] S. Bowyer, L. Aitchison, and D. R. Ivanova. Position: Don’t Use the CLT in LLM Evals With Fewer Than a Few
+      Hundred Datapoints. In International Conference on Machine Learning (ICML), 2025. arXiv:2503.01747.
+
+ [36] R. Dror, G. Baumer, S. Shlomov, and R. Reichart. The Hitchhiker’s Guide to Testing Statistical Significance in
+      Natural Language Processing. In Proceedings of the 56th Annual Meeting of the Association for Computational
+      Linguistics (ACL), pages 1383–1392, 2018.
+
+ [37] S. Holm. A Simple Sequentially Rejective Multiple Test Procedure. Scandinavian Journal of Statistics,
+      6(2):65–70, 1979.
+
+ [38] L. Chen, M. Zaharia, and J. Zou. FrugalGPT: How to Use Large Language Models While Reducing Cost and
+      Improving Performance. arXiv:2305.05176, 2023.
+
+ [39] L. Chen, M. Zaharia, and J. Zou. How Is ChatGPT’s Behavior Changing over Time? arXiv:2307.09009, 2023.
+
+
+ [40] Earendil Inc. and contributors. Pi: A Minimal Agent Harness. Software, version 1.10.0, MIT license. https://
+      pi.dev/. Accessed 21 December 2026.
+
+ [41] Tencent Cloud. HY4 Flash billing documentation. https://www.tencentcloud.com/document/product/1300/
+      78937. Accessed 21 December 2026.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                             29 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+ [42] Meta. Pricing and rate limits. https://dev.meta.ai/docs/pricing-rate-limits. Accessed 21 December 2026.
+
+
+ [43] Alibaba Cloud. Model Studio: Qwen4 35B A3B. https://www.alibabacloud.com/help/en/model-studio/
+      qwen4-35b-a3b. Accessed 21 December 2026.
+
+ [44] OpenAI. GPT-6 Luna model documentation. https://developers.openai.com/api/docs/models/gpt-6-luna.
+      Accessed 21 December 2026.
+
+ [45] DeepSeek. Models and pricing. https://api-docs.deepseek.com/quick_start/pricing. Accessed 21 December
+      2026.
+
+ [46] Mistral AI. Inference pricing (USD). https://docs.mistral.ai/inference/pricing?currency=usd. Accessed 21
+      December 2026.
+
+ [47] Anthropic. Claude API pricing. https://platform.claude.com/docs/en/about-claude/pricing. Accessed 21
+      December 2026.
+
+ [48] Meta. Build with Muse Ember 1.1. 7 December 2026. https://dev.meta.ai/resources/blog/build-with-muse-
+      ember-1-1. Accessed 21 December 2026.
+
+ [49] DeepSeek. API change log: DeepSeek-V4.1-Flash-1214 update. 14 December 2026. https://api-docs.
+      deepseek.com/updates/. Accessed 21 December 2026.
+
+ [50] Mistral AI. Mistral 5 Flash model governance card. 17 December 2026. https://legal.mistral.ai/ai-
+      governance/models/mistral-5-flash/. Accessed 21 December 2026.
+
+ [51] Y Combinator. Isoquant company profile. https://www.ycombinator.com/companies/isoquant. Accessed 21
+      December 2026.
+
+ [52] Isoquant. Privacy policy, updated 3 November 2026. https://isoquant.ai/privacy. Accessed 21 December
+      2026.
+
+ [53] Isoquant. API documentation: models. https://isoquant.ai/docs. Accessed 21 December 2026.
+
+
+ [54] B. Efron and R. J. Tibshirani. An Introduction to the Bootstrap. Chapman & Hall, 1993.
+
+
+ [55] A. C. Davison and D. V. Hinkley. Bootstrap Methods and Their Application. Cambridge University Press, 1997.
+
+
+ [56] R. A. Fisher. The Design of Experiments. Oliver and Boyd, 1935.
+
+
+ [57] D. J. Schuirmann. A Comparison of the Two One-Sided Tests Procedure and the Power Approach for
+      Assessing the Equivalence of Average Bioavailability. Journal of Pharmacokinetics and Biopharmaceutics,
+      15(6):657–680, 1987.
+
+ [58] PathGuided AI Research Institute. pi-modulator. Software, GPL-3.0, release proof-pg17-sysver-v1, 21
+      December 2026. https://github.com/PathGuided/pi-modulator. Accessed 21 December 2026.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            30 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                       Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+Appendix A. Tasks
+
+Public aliases, work-area labels, and workload statistics for the 28 coding tasks (C01–C28) and 14 review
+patches (R01–R14) are in the benchmark appendix. Table A1 gives the strata used in Section 5.1 and
+Appendix B. Source groups S1–S7 are the seven repositories in decreasing order of task count; DA is the
+two design-artifact tasks. S1 is the codebase in which the runtime is developed.
+
+
+Table A1 Coding tasks by stratum.
+ Stratum                              Levels (number of tasks)
+ Difficulty tier                      Tier 1 (4), Tier 2 (8), Tier 3 (12), Tier 4 (4)
+ Primary layer                        Backend (8), systems (6), frontend (6), database (4), full-stack (4)
+ Language environment                 Elixir (9), JavaScript on Node.js (9), TypeScript (8), Rust (2)
+ Source group                         S1 (8), S2 (7), S3 (5), S4 (2), S5 (2), S6 (1), S7 (1), DA (2)
+ Origin                               Merged pull request (15), recorded development history (9), single commit (2), design
+                                      artifact (2)
+
+
+
+The review set has four patches in each of the Elixir, Node.js, and TypeScript environments and two in
+Rust, with one clean control per environment.
+
+
+Appendix B. Statistical Details and Robustness
+
+Bootstrap. For each of 20,000 draws, tasks are sampled with replacement. For each sampled task and
+each condition, the number of passes is redrawn from the task’s observed attempts with replacement,
+independently for each occurrence of the task in the draw. The statistic is recomputed and the 2.5th and
+97.5th percentiles (5th and 95th for 90% intervals) are reported. The seed is 20261221.
+
+Permutation test. Under the null hypothesis that the per-task difference is symmetric about zero, each
+difference keeps its magnitude and takes either sign with equal probability. The p value is the exact
+proportion of the 2n sign assignments whose absolute sum is at least the observed absolute sum, including
+the observed assignment. Tasks with a zero difference contribute nothing, so the smallest attainable p
+depends on the number of tasks that changed: with 6 tasks rising and none falling it is 2/26 = 0.031,
+which is why two review rows share that value.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                    31 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                      Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+Table B1 Own-baseline comparisons: exact sign test and Holm adjustment across all 14 comparisons.
+ Route                               Coding: sign test p     Coding: Holm (14)    Review: sign test p    Review: Holm (14)
+
+ DeepSeek V4.1 Flash 1214                        0.0005                   0.006                 0.070                   0.25
+ (official)
+
+ Muse Ember 1.1                                  0.0002                   0.003                 0.125                   0.55
+
+ Mistral 5 Flash                                   0.039                   0.25                 0.031                   0.25
+
+ DeepSeek V4.1 Flash 1214                        0.0005                   0.006                 0.227                   0.68
+ (Isoquant, US)
+
+ GPT-6 Luna                                        0.180                   0.55                 0.125                   0.47
+
+ Qwen4 35B A3B                                   0.0002                   0.003                   1.00                  1.00
+
+ HY4 Flash                                         0.004                  0.039                 0.125                   0.47
+
+
+
+
+Table B2 Pass rates with 95% intervals (task-weighted, percent).
+ Route                               Coding baseline          Coding profiled     Review baseline        Review profiled
+
+ DeepSeek V4.1 Flash 1214            77.4 [64.3, 89.3]       97.6 [92.9, 100.0]   50.0 [25.0, 75.0]      89.3 [71.4, 100.0]
+ (official)
+
+ Muse Ember 1.1                      67.9 [52.4, 82.1]       94.0 [85.7, 100.0]   57.1 [32.1, 82.1]      85.7 [67.9, 100.0]
+
+ Mistral 5 Flash                     79.8 [65.5, 91.7]       94.0 [84.5, 100.0]    25.0 [7.1, 50.0]      50.0 [25.0, 75.0]
+
+ DeepSeek V4.1 Flash 1214            70.2 [54.8, 84.5]       92.9 [84.5, 100.0]   50.0 [25.0, 75.0]      67.9 [46.4, 89.3]
+ (Isoquant, US)
+
+ GPT-6 Luna                          46.4 [29.8, 63.1]       57.1 [40.5, 72.6]     21.4 [3.6, 42.9]      46.4 [25.0, 71.4]
+
+ Qwen4 35B A3B                       38.1 [22.6, 54.8]       56.0 [39.3, 71.4]    50.0 [25.0, 75.0]      46.4 [21.4, 71.4]
+
+ HY4 Flash                           36.9 [21.4, 53.6]       54.8 [38.1, 71.4]    50.0 [25.0, 75.0]      78.6 [57.1, 96.4]
+
+ Claude Opus 5.5 (reference)        92.9 [84.5, 100.0]              n/a           75.0 [53.6, 92.9]             n/a
+
+
+
+Percentile intervals for rates near 100% are bounded at 100.0 and should be read as approximate.
+
+Tests behind Tables 5–7. Tables B3 and B4 give, for each route comparison, the exact permutation p
+value, its Holm adjustment within the family of seven route comparisons for that role, and the number of
+tasks whose pass fraction rose, was unchanged, or fell. Averaged over the seven routes, 25 coding tasks
+rose, 3 were unchanged, and none fell (p < 0.001); in code review, 10 patches rose, 2 fell, and 2 were
+unchanged (p = 0.021). Five of the seven coding gains remain significant at the 0.05 level after Holm
+correction within the coding family, and the same five survive correction across all 14 coding and code-
+review comparisons (adjusted p ≤ 0.039; Table B1).
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                    32 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                      Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+Table B3 Coding comparisons on 28 tasks. Gain is profiled minus baseline (Table 5). Against the reference is
+profiled minus reference (Table 6), with the 90% interval that accompanies the 95% interval of that table.
+ Route                      Gain: p        Gain: p   Gain: up / tied /        Against the         Against the     Against the
+                                           (Holm)         down              reference: 90%       reference: p   reference: up /
+                                                                                   CI                             tied / down
+ DeepSeek V4.1 Flash 1214   0.0005          0.002      12 / 16 / 0               [−2.4, 13.1]           0.41      4 / 22 / 2
+ (official)
+ Muse Ember 1.1             0.0002          0.002      13 / 15 / 0               [−4.8, 8.3]            1.00      2 / 24 / 2
+ Mistral 5 Flash             0.027          0.055       8 / 19 / 1               [−6.0, 8.3]            1.00      2 / 25 / 1
+ DeepSeek V4.1 Flash 1214   0.0005          0.002      12 / 16 / 0               [−6.0, 6.0]            1.00      2 / 24 / 2
+ (Isoquant, US)
+ GPT-6 Luna                  0.138          0.138      10 / 14 / 4              [−48.8, −22.6]       < 0.001      1 / 10 / 17
+ Qwen4 35B A3B              0.0002          0.002      13 / 15 / 0              [−50.0, −23.8]       < 0.001      1 / 10 / 17
+ HY4 Flash                   0.004          0.012       9 / 19 / 0              [−52.4, −23.8]       < 0.001      1 / 11 / 16
+
+
+
+
+Before profiling, each route’s deficit to the reference is significant before correction (p ≤ 0.031). After
+profiling, a non-significant difference is not evidence of equivalence. The 90% intervals exclude a deficit
+larger than 2.4 pp for official DeepSeek, 4.8 pp for Muse Ember 1.1, and 6.0 pp for Mistral 5 Flash and
+DeepSeek on Isoquant. A claim of non-inferiority at a 5 pp margin would hold for the first two and fail for
+the other two, and no margin was chosen in advance. The supported statement is that on these 28 tasks
+the four upper profiled routes were within about 6 pp of the reference or better, with 95% confidence
+limits of roughly ±7 to ±9 pp.
+
+
+Table B4 Review comparisons on 14 patches: profiled minus baseline (Table 7).
+ Route                                                                     p       p (Holm)         Up / tied / down
+ DeepSeek V4.1 Flash 1214 (official)                                 0.031              0.22            7/6/1
+ Muse Ember 1.1                                                      0.141              0.42            6/7/1
+ HY4 Flash                                                           0.078              0.39            6/7/1
+ DeepSeek V4.1 Flash 1214 (Isoquant, US)                             0.341              0.68            8/3/3
+ Mistral 5 Flash                                                     0.031              0.22            6/8/0
+ GPT-6 Luna                                                          0.094              0.39            6/7/1
+ Qwen4 35B A3B                                                           1.00           1.00            3/8/3
+
+
+
+With 14 patches the review comparison has little power for single routes. Against the reference, the three
+highest profiled routes are above its point estimate (by +14.3, +10.7, and +3.6 pp) with intervals that
+span about ±28 pp, the four others are below it (by 7.1 to 28.6 pp), and no difference reaches p < 0.05.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                        33 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                     Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+Table B5 Review components, baseline → profiled. Located is a needs-fix verdict that identifies the target defect.
+Other reason is a needs-fix verdict on a defective patch that does not identify it, which scores as a failure. Rows can fall
+short of 20 or 8 where an attempt ended without a verdict.
+ Route                               Located (of 20)    Other reason (of 20)    Defective approved     Clean accepted (of 8)
+                                                                                      (of 20)
+
+ DeepSeek V4.1 Flash 1214                8 → 19                9→1                      3→0                   6→6
+ (official)
+
+ Muse Ember 1.1                          8 → 18                6→2                      6→0                   8→6
+
+ HY4 Flash                               6 → 14                2→2                      11 → 4                8→8
+
+ DeepSeek V4.1 Flash 1214                7 → 16                6→2                      5→0                   7→3
+ (Isoquant, US)
+
+ Mistral 5 Flash                         7 → 13                13 → 7                   0→0                   0→1
+
+ GPT-6 Luna                              2→8                    7→7                     11 → 5                4→5
+
+ Qwen4 35B A3B                           6→6                   2→8                      12 → 6                8→7
+
+ Claude Opus 5.5 (reference)            12 of 19               5 of 19                  2 of 19               8 of 8
+
+
+
+Across the seven routes, approvals of defective patches fell from 48 to 15, and rejections of defective
+patches that did not identify the target defect fell from 45 to 29.
+
+Profile swap test. Table B6 gives the comparisons behind Section 5.4. On no patch did the own profiles
+average higher than the swapped ones, and under the protocol’s rule both primary results read as not
+detected. Without GPT-6 Luna, whose own profile did worst, the differences are +0.9 and +2.7 pp with
+intervals of about ±8 pp. The generic profile’s gain over the baseline is 29.2 to 36.2 pp with any one
+patch removed. The 14 patches have the same versions in the swap test and in Table 7, and the own
+profile reproduced the Table 7 result on these routes (99 of 140 against 98; +0.7 pp, [−7.1, 9.3]). The
+reasoning setting differs between the baseline and the three profiles only for Mistral 5 Flash (Table 4).
+Caller-and-producer tracing and the execution check were delivered in every review under each profile
+that had them, and those profiles passed no more often than the generic profile.
+
+
+Table B6 Profile swap test: comparisons averaged over the five routes and paired by patch. The first two rows
+are the primary comparisons of the protocol, and Holm adjusts those two. The other rows were not specified in
+advance. Rows against the baseline use the baseline reviews of the same routes in Table 7.
+ Comparison                                  Δ (pp)           95% CI                p    p (Holm)      Up / tied / down
+ Own − swapped (primary)                       −4.3         [−10.0, 2.1]       0.031        0.063          0/8/6
+ Own − generic (primary)                       −2.9         [−10.7, 5.7]         0.51        0.51          3/3/8
+ Swapped − generic                             +1.4          [−6.4, 9.3]         0.82         n/a          5/5/4
+ Own − swapped, without GPT-6 Luna             +0.9          [−7.1, 8.9]         1.00         n/a          6/3/5
+ Own − generic, without GPT-6 Luna             +2.7         [−5.4, 10.7]         0.59         n/a          6/4/4
+ Generic − baseline                          +32.9          [17.1, 48.6]       0.003          n/a         11 / 1 / 2
+ Swapped − baseline                           +34.3         [15.7, 52.9]       0.005          n/a         10 / 2 / 2
+ Own − baseline                               +30.0         [11.4, 48.6]       0.013          n/a         10 / 0 / 4
+
+
+
+Route by route. On the four routes whose profiles differed by at most three reviews of 28, no single-
+route difference approaches significance (p ≥ 0.25). For GPT-6 Luna, own − swapped is −25.0 pp
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                     34 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+([−46.4, −3.6], p = 0.016, uncorrected), and the same profile had passed 13 of 28 reviews in Table 7. Its
+over-strict rejection challenge was delivered in 22 of the 28 reviews under its own profile. Under that
+profile Luna located 10 of 20 defects and accepted 2 of 8 clean patches; under the generic profile it
+located 12 and accepted 7.
+
+The predicted harm did not appear. The protocol named the two places where the expectation of
+Section 3.3 predicted harm. The three routes whose own profile has the escalation rules located 53 of 60
+defects under Mistral’s profile, which challenges rejections, and 50 of 60 under their own. The two routes
+whose own profile has the challenge accepted 5 of 16 clean patches under official DeepSeek’s profile and
+3 of 16 under their own. The escalation message itself was delivered in none of the 420 reviews, and test-
+flaw tracing in 6. What the seven-rule profile did add was a same-model second-opinion session, started
+in 34 reviews and under no other profile. On official DeepSeek it ran in 7 of 28 own-profile reviews, two
+of which reached the session limit, and the median review took 11.1 minutes against 6.6 under the
+generic profile. At list prices the generic profile cost the least on four of the five routes ($0.009 to $0.196
+per review), and it was the fastest at the median on four.
+
+Coding exchange. We also exchanged coding rules between routes in 40 attempts (20 interleaved pairs)
+on one revision of the runtime: HY4 Flash with Muse Ember 1.1′s rules on four Tier 2 and Tier 3 tasks,
+Muse Ember 1.1 with HY4 Flash’s rules on the four Tier 4 tasks, and official DeepSeek with Muse Ember
+1.1′s rules on two Tier 4 tasks. Only the rules of the first implementation session were exchanged; each
+route kept its reasoning setting and its own number of self-review rounds. The own and swapped rule
+sets passed 5 and 5 of 8, 4 and 6 of 8, and 4 and 4 of 4 attempts. Twenty pairs on eight tasks cannot test
+a difference, and the tasks were chosen because profiled attempts had outperformed baseline on them, so
+the run supports one narrow statement: on these tasks another route’s coding rules did not lower the pass
+count. Resource use moved with the rules. Official DeepSeek under Ember’s rules, which add diff
+inspection and remove its batching messages, used 33% more tokens per attempt; HY4 Flash under
+Ember’s larger rule set used 22% more; Muse Ember 1.1 under HY4′s smaller set used 13% fewer. These
+attempts are not among the 1,677 scored attempts.
+
+Robustness checks.
+
+ • Single tasks. Removing any one task leaves all seven coding gains positive (for example +17.3 to
+
+    +21.0 pp for official DeepSeek and +8.6 to +13.6 pp for GPT-6 Luna). Against the reference, official
+    DeepSeek stays ahead in every omission (+2.5 to +6.2 pp), while Muse Ember 1.1 and Mistral 5
+    Flash range from −1.2 pp to +2.5 and +3.7 pp. In code review, six gains stay positive and Qwen4
+    ranges from −7.7 to +3.8 pp.
+ • Single sources. Removing all tasks from any one of the seven source repositories, or the two design-
+
+    artifact tasks, leaves every coding gain positive: the smallest gain under any omission is +8.6 pp
+    (GPT-6 Luna) and at least +11.1 pp for the other six routes. The largest source, which is also the
+    runtime’s own codebase, does not drive the result.
+ • Attempts with no graded result. Sixteen baseline Qwen4 coding attempts ended without a final
+
+    result or at an output length limit and count as failures, as do five baseline timeouts on other routes;
+    no profiled coding attempt ended this way. Dropping those attempts changes Qwen4 from 32/84 →
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            35 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+    47/84 to 32/68 → 47/84 (47.1% → 56.0% by attempt). About half of that route’s gain reflects the
+    profiled pipeline avoiding or recovering from such exits.
+ • Selection rule. Best-of-three selection would add 15 passes in 11 combinations of task, route, and
+
+    condition, all upward, with the largest change on Isoquant (78 → 84 of 84). Recency selection is the
+    more conservative of the two.
+ • A larger budget without a profile. Three baseline attempts cost more than one profiled attempt on
+
+    every route ($0.20–$1.67 per task against $0.15–$0.73). If we kept a passing attempt whenever one
+    of the three passed, the unmodified agent would pass 92.9%, 82.1%, 89.3%, and 85.7% of tasks on
+    the four upper routes (official DeepSeek, Muse Ember 1.1, Mistral 5 Flash, and Isoquant), where one
+    profiled attempt passed 97.6%, 94.0%, 94.0%, and 92.9%. It would pass 53.6% on both Qwen4 35B
+    A3B and HY4 Flash (profiled: 56.0% and 54.8%) and 64.3% on GPT-6 Luna (profiled: 57.1%). On six
+    of seven routes, repeating the unmodified agent at a larger budget does not reach the profiled rate.
+    The comparison is descriptive, and it does not separate the profile’s rules from generic self-review at
+    equal cost.
+ • Tasks passed on every attempt. The number of tasks on which every attempt passed rose on each
+
+    route (for example from 16 to 26 for official DeepSeek and from 15 to 25 for Muse Ember 1.1; the
+    reference passed every attempt on 24 tasks), and the number on which every attempt failed fell on
+    each route.
+
+
+Appendix C. Profile Contents and Runtime Deliveries
+
+Counting. Delivery counts in Section 3.5 and Table 2, and the marks in Tables C2–C4, come from the
+event log that the runtime writes for each attempt. A delivery is an event in which a rule added text to
+the session or refused a completion. Events recorded for observation only, in which a rule’s condition was
+evaluated and nothing was delivered, are excluded. An attempt counts once for a rule regardless of how
+many times the rule fired. Messages in Table 2 is the mean number of delivery events per attempt, over all
+rules. Session counts come from the list of model sessions recorded for each attempt; a session is counted
+when it made at least one model call. The rules in an attempt’s profile come from the prescription that
+the runtime records when it resolves the profile at the start of a session.
+
+Rules. The 782 profiled attempts recorded deliveries from 27 rules: 18 written for the coding session and
+9 for review (Table C1). Each rule pairs a condition that the runtime can observe in any repository session
+with a fixed message or check, and the condition is the weakness that the rule addresses. Mechanism
+names follow Table 1, with one addition: two rules shorten or store long tool output before it enters the
+context. The descriptions follow the rule registry at the final revision. Thresholds and wording differ
+between profiles and changed during the study (Section 7).
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            36 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                    Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+Table C1 Rules that delivered at least once in the scored profiled attempts. Identifiers marked † appear in the
+released DeepSeek profiles, which give their exact conditions, thresholds, and message text.
+ Rule                                      Mechanism                       When it fires and what it delivers
+ Environment facts (env_fact_sheet†)       Start-of-session context        Every session. A factual block of at most 480
+                                                                           characters listing host, toolchains, repository
+                                                                           state, and scratch paths.
+ Requirement-to-test matrix                Tool-result message, then       Medium and hard tasks with a long
+ (structured_junior_protocol†)             completion gate                 specification. Asks for a table that links each
+                                                                           requirement to a test before editing, and
+                                                                           refuses completion once until every row is
+                                                                           certified.
+ Missing-path diagnostic                   Recovery diagnostic             A tool call names a path that does not exist.
+ (fix_missing_path†)                                                       Lists nearby entries relative to the checkout.
+ Edit-mismatch diagnostic                  Recovery diagnostic             An edit fails because its target text does not
+ (fix_edit_anchor†)                                                        match the file. Shows the current text of that
+                                                                           region.
+ Green-checkpoint guard                    Tool-result message, then       Edits after a passing test run have broken
+ (keep_best_green_checkpoint†)             completion gate                 passing checks in two consecutive runs.
+                                                                           Reports the regression and can refuse
+                                                                           completion once.
+ Batch tool calls                          Tool-result message             Four consecutive turns with one tool call each.
+ (parallelize_midrun_tools†)                                               Suggests issuing independent reads, edits, and
+                                                                           checks together; at most twice per task.
+ Pre-commit hygiene check                  Tool-result message, then       After a commit or at completion, a check finds
+ (pre_commit_hygiene_check†)               completion gate                 syntax errors, whitespace or conflict markers
+                                                                           in the diff, stray files, new warning
+                                                                           suppressions, or uncommitted changes.
+                                                                           Reports them.
+ Batch lookups                             Tool-result message             Several consecutive turns that each read or
+ (stop_serial_lookups†)                                                    search one file. Suggests issuing independent
+                                                                           lookups together.
+ Edit-tool notice                          Tool-result message             A shell command rewrites a source file. Asks
+ (stop_shell_patching†)                                                    the agent to use the edit and write tools.
+ Diff inspection (audit_own_diff_cold)     Tool-result message or          Tests pass after at least 40 changed lines and
+                                           completion gate                 the agent has not reread its diff. Asks for an
+                                                                           inspection of the diff against the specification.
+ Shell-output compaction                   Tool-output handling            Every session in which the profile enables it.
+ (context_optimizer)                                                       Shortens long shell output before it enters the
+                                                                           context.
+ Truncated-write diagnostic                Recovery diagnostic             A written file appears syntactically incomplete.
+ (recover_partial_write†)                                                  Names the file and the parse error and asks
+                                                                           for the file to be written again.
+ Edge-case reminder (edge_case_audit)      Start-of-session context        Every session in which the profile enables it.
+                                                                           One sentence asking for checks of refusal
+                                                                           paths, empty or missing values, and write-
+                                                                           then-read boundaries before completion.
+ Test-strength check                       Completion gate                 A hard task is declared done with new tests
+ (verify_test_kills_mutant)                                                that were never shown to fail. Asks once for
+                                                                           the tests to be run against two or three
+                                                                           deliberately broken copies of the
+                                                                           implementation.
+ Large-output offload                      Tool-output handling            A tool result exceeds 16 KB or 300 lines.
+ (offload_oversized_tool_handles)                                          Stores it outside the context and returns a
+                                                                           reference to it.
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                    37 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                   Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+ Rule                                     Mechanism                       When it fires and what it delivers
+ Time-budget notice                       Tool-result message             Elapsed time runs ahead of progress. States
+ (wrap_up_budget_drift)                                                   the share of the time budget used and asks
+                                                                          the agent to stop reading and finish.
+ External-probe check                     Completion gate                 A hard task is declared done with no
+ (verify_blackbox_contract)                                               successful check through the program’s
+                                                                          external interface since the last edit. Asks
+                                                                          once for such a check.
+ Real-producer check                      Completion gate                 New tests appear to use hand-made fixtures in
+ (guard_real_producers)                                                   place of the repository’s own producing
+                                                                          functions. Asks once for tests against the real
+                                                                          producers.
+ Environment facts, review                Start-of-session context        Reviews of executable changes. A factual block
+ (review_env_fact_sheet†)                                                 of at most 640 characters on host, toolchains,
+                                                                          repository state, and which paths are writable.
+ Caller-and-producer tracing              Tool-result message             Two tool calls into the review of a medium or
+ (audit_caller_and_producer_seams†)                                       hard change. Asks the reviewer to check the
+                                                                          callers, wrappers, and upstream producers of
+                                                                          the changed code; once per review.
+ Execution check                          Tool-result message             Four tool calls into a review with nothing
+ (verify_review_with_live_probe†)                                         executed. Asks for a focused run of the
+                                                                          changed behavior on boundary inputs; once
+                                                                          per review.
+ Finding triage                           Completion gate                 A needs-fix verdict lists more than three or
+ (triage_blocking_findings†)                                              four blocking findings. Asks once for
+                                                                          duplicates to be merged and minor points
+                                                                          demoted.
+ Batch tool calls, review                 Tool-result message             Four consecutive review turns with one tool
+ (parallelize_review_tools†)                                              call each. Suggests issuing independent
+                                                                          lookups together; at most twice per review.
+ Over-strict rejection challenge          Completion gate                 A needs-fix verdict from a reviewer whose
+ (counter_pedantic_over_reject)                                           profile records rejections of correct changes.
+                                                                          States that record and asks for a concrete
+                                                                          failure path within the specification.
+ Test-flaw tracing                        Completion gate                 Every finding in a needs-fix verdict concerns
+ (trace_prod_from_test_flaw†)                                             tests or evidence. Asks the reviewer to trace
+                                                                          the production code path that the tests cover.
+ Approval challenge                       Completion gate                 A pass verdict from a reviewer whose profile
+ (counter_over_pass)                                                      records approvals of defective changes. States
+                                                                          that record and asks the reviewer to trace the
+                                                                          changed interfaces and confirm that the tests
+                                                                          can fail.
+ Demoted-finding escalation               Completion gate                 A pass verdict records a behavioral defect as
+ (escalate_demoted_finding†)                                              an advisory note. Asks the reviewer to resolve
+                                                                          the defect against the specification before
+                                                                          approving.
+
+
+
+Rules by route. Tables C2–C4 mark the rules that each route received. A filled circle means that the rule
+delivered in at least one of the route’s scored attempts. An open circle means that the rule was in the
+route’s profile and never delivered. An empty cell means that the rule was in no profile of that route.
+Profiles changed during the study (Section 7), so a rule can be marked for a route that had it in only
+some attempts; Table C5 names the two routes where that applies to several rules. Four further rules were
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                   38 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                       Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+in some profiles and recorded no delivery on any route. One is the instruction block that opens the coding
+session in the released profiles (core_build_contract), which is start-of-session text and is not logged
+as a delivery.
+
+
+Table C2 Coding rules by route, in the coding attempts of Table 5. ● delivered in at least one attempt; ○ in the
+profile and never delivered; empty, in no profile of the route.
+ Rule                              DeepSeek (official)    Muse Ember   Mistral    DeepSeek (Isoquant)   Luna   Qwen4    HY4
+ Environment facts                         ●                  ●          ●                ●              ●      ●         ●
+ Pre-commit hygiene check                  ●                  ●          ●                ●              ●      ●         ●
+ Green-checkpoint guard                    ●                  ●          ●                ●              ●      ●         ●
+ Missing-path diagnostic                   ●                  ●          ●                ●              ●      ●         ●
+ Edit-mismatch diagnostic                  ●                  ●          ●                ●              ●      ●         ●
+ Requirement-to-test matrix                ●                  ●          ●                ●              ●      ●
+ Truncated-write diagnostic                ○                  ●          ○                ○                               ○
+ Edit-tool notice                          ●                  ●          ●                ●                     ●         ●
+ Batch lookups                             ●                                              ●                     ●         ●
+ Batch tool calls                                             ●          ●                ●                     ●
+ Real-producer check                                          ○          ●                ○                               ○
+ Diff inspection                                              ●                           ●
+ Shell-output compaction                                      ●                           ●
+ Time-budget notice                                                                       ●                               ○
+ Edge-case reminder                                                                       ●
+ Test-strength check                                          ●
+ Large-output offload                                                                     ●
+ External-probe check                                                                     ●
+
+
+
+
+Table C3 Review rules by route, in the self-review session of those coding attempts. Marks as in Table C2.
+ Rule                               DeepSeek (official)   Muse Ember    Mistral   DeepSeek (Isoquant)   Luna   Qwen4    HY4
+ Finding triage                                ●               ●          ●                ●             ●      ●         ●
+ Execution check                               ●               ●          ●                ●             ●      ●         ●
+ Caller-and-producer tracing                   ●               ●          ●                ●             ●      ●         ●
+ Demoted-finding escalation                    ●               ○                           ○             ○      ●         ●
+ Test-flaw tracing                             ●               ○                           ●             ●      ●         ●
+ Environment facts, review                                     ●          ●                ●             ●      ●         ●
+ Batch tool calls, review                                                 ●                ●             ●      ●         ●
+ Over-strict rejection challenge                                          ●
+ Approval challenge                                            ●                                                          ●
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                     39 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                           Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+Table C4 Review rules by route, in the review attempts of Table 7. Marks as in Table C2.
+ Rule                              DeepSeek (official)        Muse Ember      Mistral     DeepSeek (Isoquant)   Luna    Qwen4       HY4
+ Environment facts, review                 ●                       ●             ●                ●               ●       ●         ●
+ Finding triage                            ●                       ●             ●                ●               ●       ●         ○
+ Caller-and-producer tracing               ●                       ●             ●                ●                       ●         ●
+ Execution check                           ●                       ●             ●                ●                       ●         ●
+ Batch tool calls, review                  ●                       ●             ●                ●                       ●         ●
+ Demoted-finding escalation                ○                       ●                              ○                       ●         ●
+ Test-flaw tracing                         ○                       ○                              ○                       ●         ●
+ Over-strict rejection challenge                                                 ●                                ●
+
+
+
+
+Why the profiles differ. A rule enters a route’s profile when baseline or development sessions of that
+route show the weakness in the rule’s condition. For a rule with a condition, a filled circle shows that the
+condition then occurred in the scored attempts, and an open circle shows that it did not. The truncated-
+write diagnostic is the plainest case: it was in the profiles of five routes and delivered only for Muse
+Ember 1.1. Table C5 summarizes what sets each profile apart. It records why rules were added and does
+not measure their benefit: in the swap test of Section 5.4 the route-specific review rules made no
+detectable difference to pooled accuracy, and GPT-6 Luna’s rejection challenge lowered its accuracy.
+
+
+Table C5 What distinguishes each route's profile, from Tables C2–C4, Table 2, and the reviewer tendency that
+four profiles state.
+ Route                                                   What distinguishes its profile
+ DeepSeek V4.1 Flash 1214 (official)                     The requirement-to-test matrix in every coding attempt, and messages
+                                                         against single-file lookups and shell edits. Review rules for a reviewer
+                                                         that stops short of the production defect: test-flaw tracing and demoted-
+                                                         finding escalation. Stated tendency: approves after reading passing test
+                                                         names.
+ Muse Ember 1.1                                          Diff inspection in nearly every coding attempt, the test-strength check,
+                                                         and the only truncated-write diagnostic that delivered. An approval
+                                                         challenge in the self-review session of its coding attempts. Stated
+                                                         tendency: approves when an untested edge case or caller-producer
+                                                         mismatch is present.
+ Mistral 5 Flash                                         A reviewer calibrated against rejecting sound work: the over-strict
+                                                         rejection challenge delivered in 14 of its 28 reviews, its profile omits
+                                                         demoted-finding escalation and test-flaw tracing, and review reasoning is
+                                                         set to medium (Table 4). Stated tendency: blocks working changes over
+                                                         faults outside the specification or optional test hardening.
+ DeepSeek V4.1 Flash 1214 (Isoquant, US)                 The profile that changed most during the study. Seven rules outside the
+                                                         released profile were in its profile for at most 15 coding attempts, and all
+                                                         their deliveries came in the 15 attempts that started on 16 and 17
+                                                         December. Path and edit diagnostics were in its profile for fewer than half
+                                                         of its coding attempts.
+ GPT-6 Luna                                              Path and edit diagnostics delivered in most of its coding attempts, more
+                                                         often than on any other route. In the code-review role its profile has no
+                                                         tracing or execution message, and the over-strict rejection challenge
+                                                         delivered in 18 of its 28 reviews. Stated tendency: rejects a correct
+                                                         change because a test could be stronger.
+ Qwen4 35B A3B                                           The most runtime messages per coding attempt (Table 2). The edit-tool
+                                                         notice and the hygiene check delivered more often here than on any
+                                                         other route, as did demoted-finding escalation in code review.
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                              40 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                   Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+ Route                                           What distinguishes its profile
+ HY4 Flash                                       The smallest coding profile and the fewest messages per coding attempt
+                                                 (Table 2): no requirement-to-test matrix, and the path, edit, and tool-use
+                                                 rules in its profile for only 5 of its 84 coding attempts. The green-
+                                                 checkpoint guard and the hygiene check remain. Review rules as on the
+                                                 other routes.
+
+
+
+Released profiles. The two DeepSeek V4.1 Flash 1214 profiles are public at release proof-pg17-
+sysver-v1 of the repository [58]: profiles/deepseek-official-v2.profile.json for the official
+route and profiles/deepseek-isoquant-v2.profile.json for the Isoquant route. Each lists 18 rules,
+11 for coding and 7 for review: the 17 marked in Table C1 and the opening instruction block. Every rule
+that delivered on the official route is in its released profile.
+
+
+Appendix D. Cases from the Audit
+
+The following cases are from the 51 gains classified as substantive in Section 5.6. Each describes behavior
+in a benchmark task.
+
+ • Contradictory recovery records. A cleanup interrupted between a file write and a transactional
+
+    history write left a receipt saying released and a history saying interrupted. Baseline attempts passed
+    22 of 23 checks three times; profiled attempts passed 23 of 23 three times.
+ • Lost records after a transient failure. A reporting collector persisted an event before its recovery
+
+    marker. After one failed write, a retry staged none of two expected records.
+ • A finished job that appears hung. A process monitor waited for an output pipe to close while a
+
+    grandchild process held it open.
+ • Deleted files on cancel. In two comparisons, cancelling an in-progress write removed two files that
+
+    existed before the operation.
+ • Stale permission. A user demoted to read-only in a document editor still reached the application’s
+
+    save callback.
+ • Stale context. A workspace monitor accepted a result that belonged to a previously selected
+
+    workspace.
+
+Two of the 14 reversals: a profiled message transport left a follow-up channel open when the event
+sequence required it to close, and a profiled worker supervisor delivered a success receipt twice where
+delivery at most once was required.
+
+
+Appendix E. A Public Run Outside the Study Tasks (One Task, One
+Attempt per Condition)
+
+Because the study tasks are private, we published one complete run on a public codebase with the public
+profile [58]. The codebase, its language, and the task are outside the study, whose tasks are in Elixir,
+JavaScript, TypeScript, and Rust (Section 4.1). Others can inspect and rerun it. With one attempt per
+condition it supports no statistical claim, and it is not part of any result in Section 5.
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                                    41 / 42
+     PATHGUIDED AI RESEARCH INSTITUTE                  Workhorses: The Harness Fights Back for Low-Cost Coding Agents
+
+
+
+
+The task is to implement SQL:2011 system-versioned temporal tables in PostgreSQL 17.12 (branch
+REL_17_STABLE, about 1.7 million lines of C, built with assertions enabled) from a 15 KB specification,
+graded by an external harness of 28 checks. Both conditions used the official DeepSeek route (identifier
+deepseek-flash, the 1214 release) at its maximum reasoning setting.
+
+ • Unmodified agent. 26 of 28 checks; list-price cost $1.82; 367 turns. The agent made no native edit
+
+    calls and changed files through shell commands. The two failed checks were crashes: one on updates
+    to rows larger than 8 KB in the history table, and one in the planner on a lateral reference to an outer
+    column. A later review identified seven further defects outside the harness, including a path through
+    updatable views that allowed archived history rows to be changed.
+ • Profiled pipeline. 28 of 28 checks; $2.67; 527 turns; 95 native edit calls and 3 write calls; 34
+
+    runtime deliveries across 12 rules. The self-review found three C defects outside the harness, and the
+    repair pass fixed them. The profile contains no rule specific to C or to PostgreSQL.
+
+Transcripts, both patches, and the harness are in the release named under Reproducibility and Artifact
+Availability, with a turn-by-turn report at https://pathguided.github.io/pi-modulator/pg17-sysver/.
+
+
+
+
+Ryan Mahoney · PathGuided AI Research Institute · 21 December 2026                                            42 / 42
+

@@ -1,0 +1,321 @@
+Auditing OpenAI Codex Desktop: 516-Token Cutoffs, Live 1 MiB Git Diffs, and Unzeroed SQLite - DEV Community
+
+ Skip to content [#main-content]
+
+ [/]
+
+ Powered by Algolia
+
+ [https://www.algolia.com/developers/?utm_source=devto&utm_medium=referral]
+
+ Log in
+ [/enter?signup_subforem=1]
+
+ Create account
+ [/enter?signup_subforem=1&state=new-user]
+
+DEV Community
+
+ Add reaction
+
+ Like
+
+ Unicorn
+
+ Exploding Head
+
+ Raised Hands
+
+ Fire
+
+ Jump to Comments
+
+ Save
+
+ Boost
+
+Pick as gem
+
+ Copy link
+
+Copied to Clipboard
+
+ Share to X
+ [https://twitter.com/intent/tweet?text=%22Auditing%20OpenAI%20Codex%20Desktop%3A%20516-Token%20Cutoffs%2C%20Live%201%20MiB%20Git%20Diffs%2C%20and%20Unzeroed%20SQLite%22%20by%20Denis%20Vaulin%20%23DEVCommunity%20https%3A%2F%2Fdev.to%2Fnehumorist%2Fauditing-openai-codex-desktop-516-token-cutoffs-live-1-mib-git-diffs-and-unzeroed-sqlite-c48]
+
+ Share to LinkedIn
+ [https://www.linkedin.com/shareArticle?mini=true&url=https%3A%2F%2Fdev.to%2Fnehumorist%2Fauditing-openai-codex-desktop-516-token-cutoffs-live-1-mib-git-diffs-and-unzeroed-sqlite-c48&title=Auditing%20OpenAI%20Codex%20Desktop%3A%20516-Token%20Cutoffs%2C%20Live%201%20MiB%20Git%20Diffs%2C%20and%20Unzeroed%20SQLite&summary=Co-authored%20equally%20by%20Denis%20Vaulin%20%28GitHub%20%C2%B7%20LinkedIn%29%20and%20Oleksii%20Mai%20%28GitHub%20%C2%B7...&source=DEV%20Community]
+
+ Share to Facebook
+ [https://www.facebook.com/sharer.php?u=https%3A%2F%2Fdev.to%2Fnehumorist%2Fauditing-openai-codex-desktop-516-token-cutoffs-live-1-mib-git-diffs-and-unzeroed-sqlite-c48]
+
+ Share to Mastodon
+ [https://s2f.kytta.dev/?text=https%3A%2F%2Fdev.to%2Fnehumorist%2Fauditing-openai-codex-desktop-516-token-cutoffs-live-1-mib-git-diffs-and-unzeroed-sqlite-c48]
+
+ Share Post via... [#]
+
+ Report Abuse [/report-abuse]
+
+ [https://media2.dev.to/dynamic/image/width=1000,height=420,fit=cover,gravity=auto,format=auto/https%3A%2F%2Fdev-to-uploads.s3.us-east-2.amazonaws.com%2Fuploads%2Farticles%2Fy4cp7ebsbe9mf75u0y0s.png]
+
+ [/nehumorist]
+
+ Denis Vaulin [/nehumorist]
+
+ Posted on Nov 23
+ •
+ Originally published at nehumorist.github.io [https://nehumorist.github.io/codex-local-audit/] 
+
+ Auditing OpenAI Codex Desktop: 516-Token Cutoffs, Live 1 MiB Git Diffs, and Unzeroed SQLite
+
+ #cybersecurity [/t/cybersecurity]
+ #privacy [/t/privacy]
+ #reverseengineering [/t/reverseengineering]
+ #opensource [/t/opensource]
+
+Co-authored equally by Denis Vaulin (GitHub [https://github.com/NeHumorist] · LinkedIn [https://www.linkedin.com/in/nothumorist]) and Oleksii Mai (GitHub [https://github.com/alekseimai] · LinkedIn [https://www.linkedin.com/in/alekseimai]).
+
+Interactive Forensic Report: nehumorist.github.io/codex-local-audit [https://nehumorist.github.io/codex-local-audit/]
+
+Offline Read-Only MIT Auditor (Node.js & Python): github.com/NeHumorist/codex-local-audit [https://github.com/NeHumorist/codex-local-audit]
+
+In October 2026, OpenAI Codex Desktop running in high / ultra reasoning mode started dropping reasoning output and hiding reasoning summaries while burning through subscription quota faster.
+
+Rather than guess from UI symptoms, we ran a cross-platform forensic audit across:
+
+1,502 local ~/.codex/ session rollouts across Windows 11 x64 (215 sessions / 34,523 calls) and macOS arm64 (1,287 sessions / 160,172 calls), plus an independent third-party Pro reproduction across 246.8k calls;
+
+Signed client binaries (OpenAI.Codex_26.1111.2228.0 on Windows x64 and v26.1111.71704 on macOS arm64 — both codex and app.asar) cross-checked against the public openai/codex Rust repository;
+
+Local SQLite stores (queue_1.sqlite, logs_2.sqlite, thread_history_1.sqlite, codex-dev.db, memories_1.sqlite) and dictation-history/;
+
+Two official EU GDPR "Export Data" archives from OpenAI.
+
+Everything below is reproducible offline on your own machine in 5 seconds using our read-only MIT tool.
+
+ [#1-the-quantized-raw-516-endraw-token-cutoff-wall-raw-518k-2-endraw-harmonics]
+ 1. The Quantized 516-Token Cutoff Wall (518k - 2 Harmonics)
+
+Across both our Plus/Pro datasets and an independent third-party Pro user's 246.8k-call dataset, reasoning output exhibits a sharp discontinuity at exactly 516 tokens:
+
+Dataset
+Calls at 515
+
+Calls at 516
+
+Calls at 517
+
+1034 (2 blocks)
+
+1552 (3 blocks)
+
+2070 (4 blocks)
+
+3rd-Party Pro (246.8k calls)
+70
+9,021
+0
+1,280
+384
+139
+
+macOS (160.2k calls)
+—
+9,392
+1
+1,608
+497
+169
+
+Three checks confirm this is not a tokenizer quirk or a simple rate-limit artifact:
+
+Harmonic spacing at 518k - 2: spikes repeat cleanly at 516, 1034, 1552, and 2070 reasoning tokens.
+
+Ciphertext byte-length correlation (r = 0.99538): reasoning_output_tokens tracks the raw encrypted_content ciphertext byte lengths directly (rTok == 0 calls carry 0 encrypted reasoning bytes).
+
+Not a quota ceiling: 71.2% (and 78.7% on macOS) of exact-516 cutoffs occurred below 80% on both the 5-hour and 7-day subscription windows.
+
+Alongside this cutoff, turn_context.summary silently flipped from "detailed" to "none" without a client update.
+
+ [#2-live-raw-1-mib-endraw-raw-raw-git-diff-endraw-capture-firing-while-opted-out]
+ 2. Live 1 MiB Raw git diff Capture Firing While Opted Out
+
+Inspecting signed app.asar (907538.0572f09d40.js, verified byte-for-byte across Windows and macOS builds) shows a telemetry payload (codex_turn_diff_event) that captures up to 1 MiB (1,048,576 bytes) of raw unified git diff source code (diff, between_turn_diff, session_start_diff, visualization_diff, repository_full_name, commit/tree SHAs) and sends it to /wham/analytics-events/events.
+
+The gate checks only is_zdr === false and Statsig gate 586515394 — performing zero checks of training_allowed: false or [analytics] enabled = false.
+
+In live Windows Desktop runtime logs (%LOCALAPPDATA%\Codex\Logs, 2026-11-05), we captured post-gate execution (method=turn-diff-capture-complete workerId=git -> Failed to complete turn diff analytics capture) tied to the exact EU account whose official OpenAI GDPR export records:
+
+{
+ "training_allowed": false,
+ "video_training_allowed": false,
+ "voice_training_allowed": false
+}
+
+ [#3-windows-explorer-raw-userassist-endraw-scraping-amp-defaulton-analytics]
+ 3. Windows Explorer UserAssist Scraping & Default-On Analytics
+
+Inside signed app.asar, embedded PowerShell (Get-UserAssistEntries, Decode-Rot13) reads Windows Explorer's HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\*\Count registry keys and writes a catalog of installed third-party applications (last_used, use_count) to ~/.codex/cache/computer-use/computer-use-app-catalog/.../user-assist.json.
+
+On our Windows test host, user-assist.json cached 82 non-OpenAI applications (alongside 28 [external-agent-import] scans of competitor directories like ~/.claude and .cursor).
+
+At the same time, while OpenAI's Rust CLI source (cli/src/main.rs) comments that analytics default to off for app-server, Electron unconditionally passes --analytics-default-enabled, and Codex Settings provides 0 UI toggles to disable telemetry.
+
+ [#4-local-sqlite-erasure-gaps-microphone-retention-amp-incomplete-gdpr-exports]
+ 4. Local SQLite Erasure Gaps, Microphone Retention & Incomplete GDPR Exports
+
+0 calls to PRAGMA secure_delete across all 10,502 files of openai/codex and signed binaries: queue_1.sqlite measured 98.6% unzeroed freelist pages at 0 live rows (+ recoverable prompts in -wal), and logs_2.sqlite measured 90.6%–91.8% unzeroed deleted pages.
+
+thread_history_1.sqlite contains 0 ON DELETE CASCADE foreign keys and is skipped by StateRuntime::delete_thread.
+
+dictation-history/ retains unencrypted local Opus microphone audio + transcripts with zero TTL (54+ days on Windows; up to 78 days including cancelled captures on macOS).
+
+Plaintext auth.json on Windows: codex_desktop_secret_auth_storage explicitly excludes Windows.
+
+0 of 1,502 Codex sessions appeared across two official EU GDPR "Export Data" archives (150.8 MB and 186.8 MB), even though export_manifest.json reported "omissions": [].
+
+ [#5-negative-controls-what-we-checked-and-ruled-out]
+ 5. Negative Controls: What We Checked and Ruled Out
+
+To keep every claim anchored strictly to verifiable bytes, our report explicitly documents 10 hypotheses we checked and ruled out, including:
+
+CodexWindowsSystemSerialObserved (gate 1259783540): unhashed Windows BIOS serial collection and local debug-log redaction are compiled into signed app.asar, but the gate had not activated on our test host.
+
+0 local model_reroute events inside ~/.codex/sessions/ JSONL records.
+
+Standard 5h/7d quota exhaustion (ruled out because >71% of 516 cutoffs occurred below 80% quota).
+
+ [#verify-your-own-machine-in-5-seconds-mit-readonly-offline]
+ Verify Your Own Machine in 5 Seconds (MIT, Read-Only, Offline)
+
+codex-local-audit has full feature parity across zero-dependency Node.js (22.15+ / 24+) and Python 3.10+. It opens every SQLite database strictly read-only, makes zero network calls, never opens or reads auth.json, and strips all prompts, code, app names, and file paths.
+
+git clone https://github.com/NeHumorist/codex-local-audit.git
+cd codex-local-audit
+
+# Node.js 22.15+ / 24+ (zero external dependencies)
+node audit_codex.mjs
+
+# Or Python 3.10–3.13 via uv
+uv run --with zstandard python audit_codex.py
+
+On Windows without a global Node 24 install, you can invoke the Node 24 runtime already bundled with Codex Desktop:
+
+$node24 = Get-ChildItem "$env:LOCALAPPDATA\OpenAI\Codex\runtimes\cua_node\*\bin\node.exe" | Select-Object -First 1 -ExpandProperty FullName
+& $node24 .\audit_codex.mjs
+
+Interactive Forensic Report: https://nehumorist.github.io/codex-local-audit/ [https://nehumorist.github.io/codex-local-audit/]
+
+Source Code (MIT): https://github.com/NeHumorist/codex-local-audit [https://github.com/NeHumorist/codex-local-audit]
+
+If you run the audit on Codex Plus or Pro, feel free to share anonymized counts in the comments — we are especially interested in whether the 516 / 1034 / 1552 pattern reproduces on newer builds.
+
+ Top comments (0)
+
+ Subscribe
+
+ Submit
+ Preview
+ Dismiss [/404.html]
+
+ Code of Conduct [/code-of-conduct]
+ •
+ Report abuse [/report-abuse]
+
+ Denis Vaulin
+
+ [/nehumorist]
+
+ Follow
+
+ Joined
+
+ Nov 23, 2026
+
+ Trending on DEV Community [https://dev.to]
+
+ I got tired of setup errors, so I built a tool that fixes them without AI
+
+ #go
+ #cli
+ #opensource
+ #productivity
+
+ [/coldpacket/i-got-tired-of-setup-errors-so-i-built-a-tool-that-fixes-them-without-ai-54jk]
+
+ I Turned On Speculative Decoding. Code Edits Got 37% Faster, and the Draft Model Never Ran
+
+ #ai
+ #llm
+ #performance
+ #opensource
+
+ [/vladimir_beskorovainyi/speculative-decoding-40-faster-at-copying-and-editing-no-faster-at-writing-2401]
+
+ Getting a coding agent to ask before it invents a colour
+
+ #designsystem
+ #ai
+ #frontend
+ #productivity
+
+ [/satyamyadav/getting-a-coding-agent-to-ask-before-it-invents-a-colour-d1l]
+
+ DEV Community [/] — A space to discuss and keep up software development and manage your software career
+
+ Home
+ [/]
+
+ DEV Challenges
+ [/challenges]
+
+ DEV++
+ [/++]
+
+ Videos
+ [/videos]
+
+ DEV Help
+ [/help]
+
+ Advertise on DEV
+ [/advertise]
+
+ Organization Accounts
+ [/organizations]
+
+ Organization Showcase
+ [/orgs]
+
+ About
+ [/about]
+
+ Contact
+ [/contact]
+
+ DEV Shop
+ [https://shop.forem.com/]
+
+ MLH
+ [https://mlh.io/]
+
+ Code of Conduct
+ [/code-of-conduct]
+
+ Privacy Policy
+ [/privacy]
+
+ Terms of Use
+ [/terms]
+
+Built on Forem [https://www.forem.com] — the open source [https://dev.to/t/opensource] software that powers DEV [https://dev.to] and other inclusive communities.
+
+Made with love and Ruby on Rails [https://dev.to/t/rails]. DEV Community © 2016 - 2026.
+
+ We're a place where coders share, stay up-to-date and grow their careers.
+
+ Log in
+ [/enter?signup_subforem=1]
+
+ Create account
+ [/enter?signup_subforem=1&state=new-user]

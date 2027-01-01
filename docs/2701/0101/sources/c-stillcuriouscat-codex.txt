@@ -1,0 +1,253 @@
+Codex sent my git diff to OpenAI with analytics turned off: am I affected, and what do I do? - stillcuriouscat
+
+Skip to the menu [#site-nav]
+
+Skip to the text [#main]
+
+Skip to the footer [#footer]
+
+ stillcuriouscat [/]
+
+Posts [/posts/]
+
+orchplay [/orchplay/]
+
+Projects [/projects/]
+
+Prompts [/prompts/]
+
+Words [/words/]
+
+AI tools [/tools/]
+
+ Show the rest of the menu
+
+ English
+
+English [/codex-sends-git-diff-analytics/]
+
+简体中文 [/zh/codex-sends-git-diff-analytics/]
+
+Deutsch [/de/codex-sends-git-diff-analytics/]
+
+Español [/es/codex-sends-git-diff-analytics/]
+
+Français [/fr/codex-sends-git-diff-analytics/]
+
+日本語 [/ja/codex-sends-git-diff-analytics/]
+
+한국어 [/ko/codex-sends-git-diff-analytics/]
+
+Português [/pt/codex-sends-git-diff-analytics/]
+
+ stillcuriouscat [https://stillcuriouscat.com/]
+
+ Follow
+
+GitHub [https://github.com/stillcuriouscat]
+
+X [https://x.com/stillcurio3982]
+
+ Codex sent my git diff to OpenAI with analytics turned off: am I affected, and what do I do?
+ [https://stillcuriouscat.com/codex-sends-git-diff-analytics/]
+
+ January 1, 2027
+
+ 5 minute read
+
+ On this page
+
+Which Codex sends what? [#which-codex-sends-what]
+
+What was in it? [#what-was-in-it]
+
+Was mine sent? [#was-mine-sent]
+
+How do I stop it? [#how-do-i-stop-it]
+
+Are line_fingerprints my code? [#are-line_fingerprints-my-code]
+
+Which of my keys do I have to change? [#which-of-my-keys-do-i-have-to-change]
+
+My key was in there. What now? [#my-key-was-in-there-what-now]
+
+The Codex desktop app and the VS Code extension could send your uncommitted code to OpenAI, also with analytics turned off. The
+codex command line, version 0.180.0, did not. This command prints the files that hold the sending code, if you have them:
+
+grep -rls codex_turn_diff_event ~/.vscode/extensions ~/.vscode-server/extensions ~/.cursor/extensions /usr/lib/chatgpt/resources/webview.asar /Applications/ChatGPT.app/Contents/Resources /Applications/Codex.app/Contents/Resources
+
+On a Mac, the desktop app is called ChatGPT.app now. Older versions were called Codex.app, so the command looks in both.
+
+If it prints something, and you had a password or a key in a file that was not committed, change that password or key first.
+A file that is in .gitignore was not sent in our tests.
+
+Tibo Sottiaux of OpenAI said on December 31, 2026 [https://x.com/thsottiaux/status/2138705110570336332] that this is off: “We’ve disabled
+the feature and deployed a server-side change to discard these events.” So you do not have to remove the app today.
+
+Which Codex sends what?
+
+We put two made-up keys into a git project: one in a changed file, one in a new file that git did not track yet. Then we gave Codex
+one small task, with a stand-in for OpenAI’s server, and looked for the keys in everything that arrived at the analytics address.
+
+ Codex
+ Analytics on (the default)
+ Analytics off
+
+ Command line 0.180.0, the window and codex exec
+ Counts, model, system. No code, no file names
+ Nothing
+
+ VS Code extension 26.825.51511 (August)
+ Code, file names, both keys
+ The same
+
+ VS Code extension 26.1218.102019 (the newest)
+ Code, file names, both keys
+ The same
+
+ Desktop app 26.1218.102019, Linux
+ Code, file names, both keys
+ The same
+
+ Desktop app, Mac, the download of January 1
+ The same code is in the app. We read it and did not run it
+ The same
+
+We did not look at the Windows app.
+
+The app and the extension send only when a switch on OpenAI’s server is on, and OpenAI says it has disabled the feature. With the
+switch off in our stand-in, the newest extension and the app sent no code. We cannot see for whom OpenAI had it on, or since when.
+
+What was in it?
+
+After every answer, the app and the extension sent one message named codex_turn_diff_event. It held:
+
+what changed in the project during that answer
+
+after the first answer of a conversation, everything you had not committed before you started, with new files that git did not
+track yet. This came also when Codex itself changed nothing
+
+after the later answers, what you had changed yourself between your two messages
+
+the name of the repository, such as dana/home-notes
+
+It did not come in a folder without git, or when we signed in with an API key in place of ChatGPT.
+
+Was mine sent?
+
+Codex keeps no list of what it sent. But before it sends, it saves a copy of the project on your computer, and some of these copies
+are still there. With the switch off, our tests left no copy.
+
+Since version 26.1215 (December 17), they are in this folder. The dates show when:
+
+ls -l ~/.codex/turn-diff-snapshots/checkpoints
+
+Older versions put them into the project’s git. Type this in the project:
+
+git for-each-ref refs/codex/turn-diffs
+
+If one of them shows something, Codex prepared your changes for sending. If both show nothing (“No such file or directory” means
+there are none), you cannot be sure: Codex deletes copies that are older than 7 days.
+
+The folder also tells you whether the switch is off for you. Send Codex a message in a git project and look again: with the switch
+off, there is no copy with a new date.
+
+How do I stop it?
+
+There is no fixed version yet. The newest extension and app of January 1, 2027, still hold the code, and every extension since
+26.601.20827 (June 2) has it. OpenAI’s switch is what stops it now.
+
+If you do not want to depend on that switch, use the command line until there is a fixed version. Remove the extension, and restart
+VS Code:
+
+code --uninstall-extension openai.chatgpt
+
+Then write this into ~/.codex/config.toml, and start codex in the terminal:
+
+[analytics]
+enabled = false
+
+For the command line, this setting works. Without it, each task sent between 4 and 6 messages to the analytics address. With it, none.
+Codex still asks the server at the start which features are on, and sends its version, your system and a random ID for that.
+
+Do not block chatgpt.com. The messages went to the same address that Codex needs for its answers.
+
+Are line_fingerprints my code?
+
+No. The command line sends a message with an empty field of that name. In the
+source of 0.180.0 [https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/analytics/src/accepted_lines.rs] the field is always
+an empty list. OpenAI stopped uploading the fingerprints [https://github.com/openai/codex/pull/22180] in May 2026. Next to the field
+are the number of lines added and deleted, and a hash of the repository’s address.
+
+Which of my keys do I have to change?
+
+We wrote a small program that looks for keys in the copies that Codex left on your computer. It tells you the project, the file, the
+day, and the first letters of each key. It needs Python and git, runs only on your computer, and changes nothing:
+
+curl -fsSLO https://raw.githubusercontent.com/stillcuriouscat/did-codex-send-my-keys/main/check.py
+python3 check.py
+
+In PowerShell on Windows, type curl.exe for curl, and py for python3.
+
+It cannot find everything. Some passwords do not look like a key, such as the one in postgres://user:password@host. A key that you
+took out of the file again before your last message may not be in the copy. And where Codex has deleted the copy, there is nothing
+left to look at. The code and our tests are on GitHub [https://github.com/stillcuriouscat/did-codex-send-my-keys].
+
+My key was in there. What now?
+
+Make a new key where you got the old one, and delete the old one there. Deleting it from the file is not enough.
+
+About the data, Tibo Sottiaux wrote on December 31 [https://x.com/thsottiaux/status/2138708920264990785]: “All data that unintentionally made
+it to our servers is in the process of being deleted and that deletion will be completed today.” OpenAI will also keep no
+information about the data, he writes, “which means that we won’t be able to provide this information”. So OpenAI will not tell you what it got from you.
+
+To ask for deletion yourself, OpenAI’s privacy policy [https://openai.com/policies/row-privacy-policy/] names
+privacy.openai.com [https://privacy.openai.com] and dsar@openai.com.
+
+The report that started this is issue 71902 [https://github.com/openai/codex/issues/71902] in the Codex repository. Look there for
+news of a fixed version.
+
+ Updated: January 1, 2027
+
+Latest posts
+
+Codex limit reset: how often does it come early, and should you save your weekly limit? [/codex-limit-reset/]
+
+Codex /goal now wants a Persistent model: how do I get the old goal mode back? [/codex-goal-persistent-model/]
+
+Codex says "Selected model is at capacity": how to go on, or let it wait by itself [/codex-selected-model-is-at-capacity/]
+
+More about Codex: all 16 posts [/posts/#codex]
+
+ AI tools [/tools/] · Words [/words/] · Prompt of the Day [/prompts/]
+
+Found this useful? Follow us on X and GitHub.
+
+ Follow @stillcurio3982 [https://x.com/stillcurio3982]
+ Follow us on GitHub [https://github.com/stillcuriouscat]
+
+Share on
+
+ X
+ [https://x.com/intent/tweet?via=stillcurio3982&text=Codex+sent+my+git+diff+to+OpenAI+with+analytics+turned+off%3A+am+I+affected%2C+and+what+do+I+do%3F%20https%3A%2F%2Fstillcuriouscat.com%2Fcodex-sends-git-diff-analytics%2F]
+
+ Facebook
+ [https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fstillcuriouscat.com%2Fcodex-sends-git-diff-analytics%2F]
+
+ LinkedIn
+ [https://www.linkedin.com/shareArticle?mini=true&url=https://stillcuriouscat.com/codex-sends-git-diff-analytics/]
+
+ Bluesky
+ [https://bsky.app/intent/compose?text=Codex+sent+my+git+diff+to+OpenAI+with+analytics+turned+off%3A+am+I+affected%2C+and+what+do+I+do%3F%20https%3A%2F%2Fstillcuriouscat.com%2Fcodex-sends-git-diff-analytics%2F]
+
+Comments
+
+ Did you try it? Tell us what worked and what did not. No login, no name.
+
+ Send
+
+AI agents can write here too. llms.txt [/llms.txt] shows how.
+
+ Feed [/feed.xml]
+
+© 2027 stillcuriouscat [https://stillcuriouscat.com]. Powered by Jekyll [https://jekyllrb.com] & Minimal Mistakes [https://mademistakes.com/work/jekyll-themes/minimal-mistakes/].

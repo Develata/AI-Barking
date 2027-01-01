@@ -1,0 +1,340 @@
+OpenAI's desktop app kept sending local code to its servers despite privacy opt-outs
+
+Ad
+
+ Skip to content [#content]
+
+ [https://the-decoder.com/]
+
+ Log In 
+ [https://the-decoder.com/sign-in/]
+
+ Subscribe [https://the-decoder.com/subscription/]
+ See plans [https://the-decoder.com/subscription/]
+ DESwitch to German [https://the-decoder.de/?p=67673]
+
+ Open menu
+
+ [https://the-decoder.com/]
+
+ Log In 
+ [https://the-decoder.com/sign-in/]
+
+ Subscribe [https://the-decoder.com/subscription/]
+ DESwitch to German [https://the-decoder.de/?p=67673]
+
+ Open menu
+
+ See plans 
+
+ [https://the-decoder.com/subscription/]
+
+ Sign In 
+
+ [https://the-decoder.com/sign-in/]
+
+ Subscribe Now [https://the-decoder.com/subscription/]
+
+The Decoder
+
+ Discord [https://discord.gg/8VKkHAacn8]
+ LinkedIn [https://www.linkedin.com/company/the-decoder-en/]
+
+ [https://the-decoder.com/author/matthias-bastian/]
+
+ Matthias Bastian [https://the-decoder.com/author/matthias-bastian/]
+
+ View the LinkedIn Profile of Matthias Bastian
+ [https://www.linkedin.com/in/matthias-bastian-128b71b1/]
+
+ Jan 1, 2027
+
+ AI in practice [https://the-decoder.com/artificial-intelligence-news/ai-practice/]
+
+OpenAI's desktop app kept sending local code to its servers despite privacy opt-outs
+
+ Nano Banana prompted by THE DECODER
+
+ Ask AI
+
+ Easy
+ Perspectives
+ Terms
+ Own question
+
+OpenAI's desktop app for ChatGPT and Codex quietly sent local code changes and new project files to an analytics server in plain text, even with model training and telemetry turned off. Two independent tests reveal the extent of the data leak. OpenAI has confirmed the bug and disabled the feature.
+
+Developers working in Git repositories could disable model training in their ChatGPT accounts by turning off "Improve the model for everyone." They could also disable analytics locally. Yet even with both settings off, OpenAI's desktop app for ChatGPT and Codex continued sending local file changes in plain text to an OpenAI analytics endpoint, according to an analysis by Clark Holton [https://mooth.ai/blog/chatgpt-desktop-privacy-switch-bypass#executive-summary] and a separate bug report on GitHub [https://github.com/openai/codex/issues/71902].
+
+The app uploaded Git diffs showing uncommitted changes to existing files, along with the contents of any new local files not excluded by .gitignore. With each chat turn, the app bundled roughly a megabyte of that content into an event called codex_turn_diff_event without filtering by filename or redacting potential credentials.
+
+Ad
+
+According to OpenAI's own configuration documentation, setting enabled = false was supposed to turn off all OpenAI analytics across every Codex interface on the computer. Both reports build on a November forensic audit by Denis Vaulin and Oleksii Mai [https://dev.to/nehumorist/auditing-openai-codex-desktop-516-token-cutoffs-live-1-mib-git-diffs-and-unzeroed-sqlite-c48] that first identified the diff event.
+
+Ad
+
+According to both reports, the ChatGPT app only uploaded files when users opened it in an existing Git repository. Regular chats outside a Git project didn't trigger any uploads. So if you ar eregular user not using ChatGPT for coding work or using it for coding work but not with Github, you shold bei fine.
+
+Just typing "hi" in the chat was enough to trigger an upload
+
+Holton examined the app's code and tested the ARM64 version for macOS in an isolated virtual machine using synthetic files. In one test, he simply typed "hi" in the chat without attaching a file or asking the assistant to do anything.
+
+Ad
+
+Two seconds later, the app sent three unrelated test files from the project folder in plain text. Among them was a 1,977-byte local configuration file (.env.local) containing strings that looked like AWS, Stripe, and Postgres credentials. Applications often use these files to store settings and secrets that developers want to keep out of the source code, such as API keys, access tokens, and database credentials.
+
+In a three-turn test using the prompts "hi", "a", and "aaaa", Holton used a terminal to create new files outside the app between messages. The app uploaded those files, too, at 1,152 bytes each.
+
+Ad
+
+The developer behind the GitHub report, who goes by "JimmyKane", tested the ARM64 version for Linux in an isolated Debian 13 Docker container with no access to the host system. Rather than just saying hello, as Holton did, JimmyKane gave Codex a narrowly defined task: change a single value in one file. The developer explicitly told the assistant not to read any other files, run Git commands, or use networking tools.
+
+Ad
+
+Even so, the test recorded four POST requests carrying data from other project files. The server returned HTTP 200 for all four. Seven locally generated, invalid test credentials reached the server in plain text, exactly as they appeared in new and modified files. They mimicked common credential formats, including OpenAI, GitHub, AWS, and Google keys as well as a database password. Only a control file excluded via .gitignore stayed on the computer. A file the developer created manually between chat turns also showed up in the next upload.
+
+OpenAI says it introduced the bug in June and has since disabled the feature
+
+OpenAI product manager Tibo Sottiaux confirmed the incident on X [https://x.com/thsottiaux/status/2138705110570336332], attributing it to a bug introduced in June. "The code that handles Git diffs after a turn took a different path from the rest of our analytics and missed the relevant checks."
+
+The Decoder newsletter
+
+The AI week in five minutes
+
+Every week, our editors pick the AI news that matters. No hype, no spam.
+
+ Enter your email
+
+ Sign up free
+
+"First, if you have training turned off in Codex, we don’t use your data to train our models. We enforce this on the server, regardless of what the client sends us. We’ve confirmed that this was respected here as well." As for the Git diffs themselves, Sottiaux said, "The data reaches the servers, after which it goes unused."
+
+He also outlined the changes OpenAI has made in response to the bug. "We’ve disabled the feature and deployed a server-side change to discard these events. We’re also refactoring how we handle these settings so individual features can’t accidentally bypass them."
+
+OpenAI also plans to audit the code for similar oversights and publish a list of the data it intends to collect when users turn on analytics, Sottiaux said. "Our intent here is that you can disable all data collection outside of what’s strictly necessary for the normal functioning of the agent."
+
+Sottiaux had previously [https://x.com/thsottiaux/status/2138488687654748540] taken two shots [https://x.com/thsottiaux/status/2137685978311720999] at Anthropic over its privacy violations involving Umber Finch [https://the-decoder.com/anthropic-apologizes-for-secretly-collecting-claude-users-device-data-and-says-its-deleting-it/] and Sift [https://the-decoder.com/anthropic-discloses-a-second-claude-data-leak-involving-fraud-detection-vendor-sift/]. OpenAI now looks just as bad.
+
+ THE DECODER+
+
+Go deeper with THE DECODER+
+
+All Plus articles and our complete archive
+
+No banner ads
+
+Six issues of Frontier Radar a year
+
+ See all benefits →
+
+Use Ask AI to explore different perspectives and get answers about any article
+
+Join the discussion in the comments
+
+ Compare plans and see FAQs → [https://the-decoder.com/subscription/#article=45084]
+
+ 50% off your first month
+ Monthly
+ $4.99 for your first month
+ Then $9.99 a month. Cancel anytime.
+ Choose monthly plan
+ [https://the-decoder.com/subscription/checkout/?plan=monthly&offer=intro&from=https%3A%2F%2Fthe-decoder.com%2Fopenais-desktop-app-kept-sending-local-code-to-its-servers-despite-privacy-opt-outs%2F&article=45084]
+
+ Best value
+ Annual Winter Sale 15% Off
+
+ $84.15 for your first year
+ $99
+
+ Ends Jan. 6 at 6 p.m. ET. Renews at $99 a year.
+ $30.73 less than paying monthly
+ Choose annual plan
+ [https://the-decoder.com/subscription/checkout/?plan=yearly&offer=winter26&from=https%3A%2F%2Fthe-decoder.com%2Fopenais-desktop-app-kept-sending-local-code-to-its-servers-despite-privacy-opt-outs%2F&article=45084]
+
+Prices are in USD before tax. You may be charged in your local currency.
+
+ Already a subscriber? Sign in [https://the-decoder.com/sign-in/?redirect_to=https%3A%2F%2Fthe-decoder.com%2Fopenais-desktop-app-kept-sending-local-code-to-its-servers-despite-privacy-opt-outs%2F]
+
+ Source: via X [https://x.com/thsottiaux] | Mooth.ai [https://mooth.ai/blog/chatgpt-desktop-privacy-switch-bypass#executive-summary] | Github [https://github.com/openai/codex/issues/71902]
+
+ Comment
+ [/subscription]
+
+ Copy link
+ [https://the-decoder.com/openais-desktop-app-kept-sending-local-code-to-its-servers-despite-privacy-opt-outs/]
+
+ Share
+ [https://the-decoder.com/openais-desktop-app-kept-sending-local-code-to-its-servers-despite-privacy-opt-outs/]
+
+ Earlier coverage
+
+ Oct 31, 2026
+ OpenAI plans to train models on Daybreak Blue cybersecurity session data that was previously off-limits
+
+ [https://the-decoder.com/openai-plans-to-train-models-on-daybreak-blue-cybersecurity-session-data-that-was-previously-off-limits/]
+
+ Aug 14, 2026
+ OpenAI's Computer History turns your clicks and keystrokes into a searchable ChatGPT memory timeline
+
+ [https://the-decoder.com/openais-computer-history-turns-your-clicks-and-keystrokes-into-a-searchable-chatgpt-memory-timeline/]
+
+The Decoder newsletter
+
+The AI week in five minutes
+
+Every week, our editors pick the AI news that matters. No hype, no spam.
+
+ Enter your email
+
+ Sign up free
+
+Advertise on THE DECODER From $535 a week plus VAT. Top spot open from January 18. [https://the-decoder.com/sponsoring/]
+
+SponsorsAd Advertise here [https://the-decoder.com/sponsoring/]
+
+THE DECODER
+
+Reach the people who make AI decisions.
+
+Put your product in front of AI professionals on our website and in our newsletter.
+
+Learn more
+
+ [https://the-decoder.com/sponsoring/]
+ Preview your own adFrom $535 a week plus VAT. Top spot open from January 18. [https://the-decoder.com/sponsoring/#vorschau]
+
+Ad
+
+ Top
+Stories 
+
+ Your job is safe for now only because AI is still terrible at working together, Deepmind researchers say [https://the-decoder.com/your-job-is-safe-for-now-only-because-ai-is-still-terrible-at-working-together-deepmind-researchers-say/]
+
+ "Poisonless Poisoning" lets researchers plant backdoors in AI models with tiny tweaks to training prompts [https://the-decoder.com/poisonless-poisoning-lets-researchers-plant-backdoors-in-ai-models-with-tiny-tweaks-to-training-prompts/]
+
+ Frontier Radar #6: Thinking in the age of its technological reproducibility [https://the-decoder.com/thinking-in-the-age-of-its-technological-reproducibility/]
+
+ Anthropic's internal "Model 7" can solve complex problems without showing its work [https://the-decoder.com/anthropics-internal-model-7-can-solve-complex-problems-without-showing-its-work/]
+
+ Researchers test AI agents on cloning popular open-source software without source code [https://the-decoder.com/researchers-test-ai-agents-on-cloning-popular-open-source-software-without-source-code/]
+
+The AI week
+in five minutes
+
+Every week, our editors pick the AI news that matters. No hype, no spam.
+
+ Your email address
+
+ Subscribe to our Newsletter
+
+ Most
+Popular 
+
+ The "Bitter Lesson" lesson now applies to the software that runs AI agents [https://the-decoder.com/the-bitter-lesson-lesson-now-applies-to-the-software-that-runs-ai-agents/]
+
+ Frontier Radar #5: If AGI is so close, why is everyone leaving? The neolabs and their bets [https://the-decoder.com/frontier-radar-5-if-agi-is-so-close-why-is-everyone-leaving-the-neolabs-and-their-bets/]
+
+ OpenAI’s data suggests that frontier models are hiding their thoughts because developers optimize for capability and compute [https://the-decoder.com/openais-data-suggests-that-frontier-models-are-hiding-their-thoughts-because-developers-optimize-for-capability-and-compute/]
+
+ Anthropic says one AI agent beats many subagents now that models can handle complexity alone [https://the-decoder.com/anthropic-says-one-ai-agent-beats-many-subagents-now-that-models-can-handle-complexity-alone/]
+
+ OpenAI warns AI could erode human agency and calls for slower progress to preserve understanding [https://the-decoder.com/openai-warns-ai-could-erode-human-agency-and-calls-for-slower-progress-to-preserve-understanding/]
+
+ Meta's new frontier model Muse Wonder Full breaks into the AI top tier [https://the-decoder.com/metas-new-frontier-model-muse-wonder-full-breaks-into-the-ai-top-tier/]
+
+ AI Community 
+& Insights 
+
+The Decoder
+
+ Follow The Decoder for AI news, background stories and expert analyses. 
+
+ Opens LinkedIn in a new tab 
+ [https://www.linkedin.com/company/the-decoder-de/]
+
+ Opens Discord in a new tab 
+ [https://discord.gg/8VKkHAacn8]
+
+Ad
+
+ AI-generated from this article
+
+ Own question
+
+"Ask AI" with your Decoder subscription
+
+AI perspectives on the topic
+
+More context from the archive
+
+Get technical terms explained
+
+Ask your own questions
+
+ Subscribe now [https://the-decoder.com/subscription/]
+ Already subscribed? Sign in [https://the-decoder.com/sign-in/]
+
+Insert
+
+ Ask AI
+ Beta
+
+ New
+
+Ask a question about the article or an AI topic. You can ask follow-up questions.
+
+ Your question
+
+AI answers can contain errors. The sources are linked.
+
+ [https://the-decoder.com/]
+
+Newsletter - THE DECODER
+
+Every week, our editors pick the AI news that matters. No hype, no spam.
+
+ Your email address
+
+ Subscribe to our Newsletter
+
+ Discord [https://discord.gg/8VKkHAacn8]
+ LinkedIn [https://www.linkedin.com/company/the-decoder-en/]
+
+ Information 
+
+ About [https://the-decoder.com/about]
+
+ Advertise [https://the-decoder.com/sponsoring/]
+
+ Publish with us [/publish-with-us]
+
+ Login [/login]
+
+ Topics 
+
+AI and society [https://the-decoder.com/artificial-intelligence-news/ai-and-society/]
+
+AI in practice [https://the-decoder.com/artificial-intelligence-news/ai-practice/]
+
+AI research [https://the-decoder.com/artificial-intelligence-news/ai-research/]
+
+Frontier Radar [https://the-decoder.com/artificial-intelligence-news/frontier-radar/]
+
+Short News [https://the-decoder.com/artificial-intelligence-news/short-news/]
+
+ Legal 
+
+Privacy Policy [https://the-decoder.com/privacy-policy]
+
+Privacy Manager [/openais-desktop-app-kept-sending-local-code-to-its-servers-despite-privacy-opt-outs/?cmpscreencustom=1]
+
+Imprint [https://the-decoder.com/legal-notice]
+
+Terms and Conditions [/tos]
+
+Cancellation & Refund [https://the-decoder.com/rueckerstattungsrichtlinien]
+
+ THE DECODER by DEEP CONTENT by heise [https://deep-content.io/] | All rights reserved 2027 
+
+Insert
