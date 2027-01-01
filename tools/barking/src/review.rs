@@ -164,8 +164,10 @@ impl Family {
             ));
         }
         // OpenAI's o-series (`o3`, `o4-mini`) has no family word in its name.
-        let o_series = (name.strip_prefix('o'))
-            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+        let o_series = name.strip_prefix('o').is_some_and(|rest| {
+            let number = rest.split('-').next().unwrap_or("");
+            !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+        });
         if o_series || REVIEWER_FAMILY_WORDS.iter().any(|w| name.contains(w)) {
             return Err("含 Claude 或 GPT 家族的名称：写家族名 claude 或 gpt，不写型号".into());
         }
@@ -1819,6 +1821,7 @@ gloss = "g"
         assert_eq!(qwen, Family::Other("qwen".into()));
         assert_eq!(qwen.label(), "qwen");
         assert!(Family::parse(&"a".repeat(32)).is_ok());
+        assert!(Family::parse("o7lab").is_ok());
         for bad in [
             "",
             "  ",

@@ -353,14 +353,11 @@ impl Log {
     fn parse(&self, text: &str) -> Result<Vec<Event>, String> {
         let mut events = Vec::new();
         for (i, line) in text.lines().enumerate() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let bad = || self.fail(format!("第 {} 行无法识别", i + 1));
-            let cells: Vec<&str> = line.split('\t').collect();
-            let [at, stage, kind, note] = cells[..] else {
-                return Err(bad());
-            };
+            // Whose line it is comes first: a damaged one of another issue, or
+            // one torn before its tag, must not stop this issue's clocks.
+            let mut cells = line.splitn(4, '\t');
+            let mut cell = || cells.next().unwrap_or("");
+            let (at, stage, kind, note) = (cell(), cell(), cell(), cell());
             let Some((_, run)) = parse_tag(note).filter(|(issue, _)| *issue == self.issue) else {
                 continue;
             };
@@ -369,7 +366,7 @@ impl Log {
                 Stage::parse(stage),
                 Kind::parse(kind),
             ) else {
-                return Err(bad());
+                return Err(self.fail(format!("第 {} 行无法识别", i + 1)));
             };
             events.push(Event {
                 at,
@@ -386,7 +383,8 @@ impl Log {
         if !self.exists()? {
             return Ok(Vec::new());
         }
-        self.parse(&fs::read_to_string(&self.path).map_err(|e| self.fail(e))?)
+        let bytes = fs::read(&self.path).map_err(|e| self.fail(e))?;
+        self.parse(&String::from_utf8_lossy(&bytes))
     }
 
     /// Records an event at the current time. `Some(why)` when the log as it
@@ -414,8 +412,9 @@ impl Log {
         // Held until `file` closes, so the move is checked against the log it
         // is appended to.
         lock(&file).map_err(|e| self.fail(e))?;
-        let mut text = String::new();
-        file.read_to_string(&mut text).map_err(|e| self.fail(e))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(|e| self.fail(e))?;
+        let text = String::from_utf8_lossy(&bytes);
         let event = Event {
             at: now,
             stage,
@@ -490,10 +489,17 @@ impl Auto {
     fn start(log: Log, stage: Stage, note: &str) -> Auto {
         static RUNS: AtomicU32 = AtomicU32::new(0);
         let n = RUNS.fetch_add(1, Ordering::Relaxed);
-        let run = format!("run-{}-{n}", std::process::id());
+        Auto::start_as(log, stage, format!("run-{}-{n}", std::process::id()), note)
+    }
+
+    fn start_as(log: Log, stage: Stage, run: String, note: &str) -> Auto {
         // Refused when a killed process had the same id: its clock is going
         // and is not this run's to end.
-        let started = warn(log.record(stage, Kind::Start, &run, note)) == Some(None);
+        let result = match log.record(stage, Kind::Start, &run, note) {
+            Ok(Some(why)) => Err(format!("阶段 {} 的 {run} {why}", stage.name())),
+            other => other,
+        };
+        let started = warn(result).is_some();
         Auto {
             started: started.then_some((log, stage, run)),
         }
@@ -924,19 +930,16 @@ mod tests {
         other.record(Stage::Ship, Kind::Start, "", "").unwrap();
         assert!(other.read().unwrap().iter().all(|e| e.stage != Stage::Plan));
         assert!(log.read().unwrap().iter().all(|e| e.stage != Stage::Ship));
-        for torn in [
-            "yesterday\tdraft\tstart\t[2701/0102]",
-            "2027-01-02T00:10:00+08:00\tdraft\tend",
-        ] {
-            fs::write(&log.path, torn).unwrap();
-            assert!(log.read().unwrap_err().contains("第 1 行"), "{torn}");
-        }
+        fs::write(&log.path, "yesterday\tdraft\tstart\t[2701/0102]").unwrap();
+        assert!(log.read().unwrap_err().contains("第 1 行"));
         fs::remove_dir_all(&dir).unwrap();
         // Lines that name no issue or another one are left alone.
         fs::create_dir_all(log.path.parent().unwrap()).unwrap();
-        let strange = "2026-01-02T08:00:00+08:00\tdraft\tstart\told\nx\ty\tz\t[2601/0102]\n";
+        let strange = b"2026-01-02T08:00:00+08:00\tdraft\tstart\told\n\
+            x\ty\tz\t[2601/0102]\textra \xff\n2026-01-02T08:00:00+08:00\tdraft\n";
         fs::write(&log.path, strange).unwrap();
         assert!(log.read().unwrap().is_empty());
+        assert_eq!(log.record(Stage::Draft, Kind::Start, "", ""), Ok(None));
         fs::remove_dir_all(&dir).unwrap();
         // A directory, FIFO or link in its place is refused, not opened.
         fs::create_dir_all(&log.path).unwrap();
@@ -1040,13 +1043,14 @@ mod tests {
         assert_eq!(state(), State::Running);
         hand(Kind::End);
         assert_eq!(replay(&log.read().unwrap()).1, 0);
-        // A start that was refused leaves nothing to end.
+        // A run refused its start does not end the clock it ran into.
+        let twin = || Auto::start_as(log.clone(), stage, "run-1-0".into(), "");
+        let owner = twin();
         let n = log.read().unwrap().len();
-        let twin = run();
-        let (_, _, id) = twin.started.clone().unwrap();
-        assert!(log.record(stage, Kind::Start, &id, "").unwrap().is_some());
-        drop(twin);
-        assert_eq!(log.read().unwrap().len(), n + 2);
+        drop(twin());
+        assert_eq!((log.read().unwrap().len(), state()), (n, State::Running));
+        drop(owner);
+        assert_eq!(state(), State::Idle);
         fs::remove_dir_all(&dir).unwrap();
         // An unwritable log only warns.
         fs::write(&dir, "a file").unwrap();

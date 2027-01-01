@@ -597,13 +597,28 @@ fn sniff_html(body: &[u8]) -> bool {
     head.starts_with("<!doctype html") || head.starts_with("<html") || head.contains("<head")
 }
 
-/// Opens with a tag and names itself HTML near the top. Stricter than
+/// Whether the document itself is HTML: past comments and declarations, the
+/// first thing is an HTML doctype or the `<html>` element. Stricter than
 /// [`sniff_html`]: a page it misses only keeps its original.
 fn evident_html(page: &str) -> bool {
-    let page = page.trim_start();
-    let head: String = page.chars().take(1024).collect();
+    let mut rest = page.trim_start();
+    while let Some(end) = [("<!--", "-->"), ("<?", "?>")]
+        .into_iter()
+        .find_map(|(open, close)| rest.starts_with(open).then_some(close))
+    {
+        let Some((_, after)) = rest.split_once(end) else {
+            return false;
+        };
+        rest = after.trim_start();
+    }
+    let head: String = rest.chars().take(64).collect();
     let head = head.to_ascii_lowercase();
-    page.starts_with('<') && (head.contains("<!doctype html") || head.contains("<html"))
+    let mut words = head.split(|c: char| c.is_ascii_whitespace() || c == '>');
+    match words.next() {
+        Some("<html") => true,
+        Some("<!doctype") => words.find(|w| !w.is_empty()) == Some("html"),
+        _ => false,
+    }
 }
 
 /// The body's file extension: magic bytes first (a PDF served as
@@ -3693,6 +3708,31 @@ mod tests {
     }
 
     #[test]
+    fn only_a_document_that_is_html_is_evident() {
+        let long = format!("<!-- {} -->\n<!DOCTYPE\n html>\n<body>", "x".repeat(3000));
+        for yes in [
+            "<!doctype html>",
+            "  <HTML lang=\"zh\">",
+            "<html>",
+            "<?xml version=\"1.0\"?><!DOCTYPE html PUBLIC \"x\"><html>",
+            &long,
+        ] {
+            assert!(evident_html(yes), "{yes:.60}");
+        }
+        for no in [
+            "",
+            "{\"a\": \"<html>\"}",
+            "<svg><!-- <html> --></svg>",
+            "<!DOCTYPE svg><svg>",
+            "<!-- <html>",
+            "<htmlx>",
+            "<div>",
+        ] {
+            assert!(!evident_html(no), "{no}");
+        }
+    }
+
+    #[test]
     fn no_html_drops_only_pages_whose_text_came_out() {
         let issue = test_issue("nohtml");
         let src = issue.sources();
@@ -3747,7 +3787,7 @@ mod tests {
         // JSON that quotes a page is no page, whatever its label.
         let json = format!("{{\"snippet\": {:?}}}", format!("<header>{ARTICLE}"));
         let svg = format!(
-            "<s:svg xmlns:s=\"http://www.w3.org/2000/svg\"><s:text>{}</s:text></s:svg>",
+            "<s:svg xmlns:s=\"http://www.w3.org/2000/svg\"><!-- <html> --><s:text>{}</s:text></s:svg>",
             "图里的字".repeat(60)
         );
         for (name, ct, body) in [
