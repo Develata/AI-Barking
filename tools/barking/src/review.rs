@@ -163,7 +163,10 @@ impl Family {
                 "须为 claude、gpt、gemini、deepseek、minimax，或其他家族名（至多 {MAX_FAMILY_NAME} 个 ASCII 字母、数字、-、_，不以 - 开头）"
             ));
         }
-        if REVIEWER_FAMILY_WORDS.iter().any(|w| name.contains(w)) {
+        // OpenAI's o-series (`o3`, `o4-mini`) has no family word in its name.
+        let o_series = (name.strip_prefix('o'))
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+        if o_series || REVIEWER_FAMILY_WORDS.iter().any(|w| name.contains(w)) {
             return Err("含 Claude 或 GPT 家族的名称：写家族名 claude 或 gpt，不写型号".into());
         }
         Ok(Family::Other(name))
@@ -1838,6 +1841,8 @@ gloss = "g"
             "openai_codex",
             "Fable",
             "mythos-5",
+            "o3",
+            "o4-mini",
         ] {
             assert!(Family::parse(alias).is_err(), "{alias}");
         }

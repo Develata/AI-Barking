@@ -312,10 +312,10 @@ barking timing <期次目录> start|end|pause|resume <阶段> [--note 文本]
 barking timing <期次目录> show
 barking timing --limits
 ```
-- 记录写到 `$TMPDIR/<程序名>-timing/<MMDD>.tsv`，只追加，每行 `时间<TAB>阶段<TAB>事件<TAB>备注`，时间是带时区偏移的本地时间。放在仓库外，`ship --go` 才不会把它提交进去；`TMPDIR` 指到仓库内时拒绝记录。文件名没有年份，所以备注开头带标记 `[<YYMM>/<MMDD>]`，读取时只认本期的行。记录时锁住文件，先核对再追加；只接受普通文件。
+- 记录写到 `$TMPDIR/<程序名>-timing/<MMDD>.tsv`，只追加，每行 `时间<TAB>阶段<TAB>事件<TAB>备注`，时间是带时区偏移的本地时间。放在仓库外，`ship --go` 才不会把它提交进去；`TMPDIR` 不能确认在仓库外时拒绝记录。文件名没有年份，所以备注开头带标记 `[<YYMM>/<MMDD>]`，读取时只认本期的行，没有标记的行不计。记录时锁住文件，先核对再追加；只接受普通文件。
 - 阶段各有一只手动表，每次自动运行另有自己的表（标记写成 `[<YYMM>/<MMDD> run-<进程号>-<序号>]`），互不收尾。阶段之间、同阶段的表之间都可以重叠。活跃时间扣除 `pause`，同一阶段重开后累加。阶段与整期的活跃时间都取区间的并集，墙钟时间从第一个事件算到最后一个事件，有阶段开着就算到现在。
 - 命令行拒绝前后不接的事件（没 `start` 就 `end` 等），日志里若有这种行，计算时跳过并报条数。时钟回拨按没有经过时间算。
-- 自动打点：`handoff` 写出派工单时开始 `plan`（`--out` 预览不算），`--slices` 结束它；`review --run` 包住 `review_draft` 或 `review_visual`；`ship --go` 从登录预检通过后开始包住 `ship`。手动 `end`、`--slices` 与成功的 `ship --go` 会收掉该阶段所有开着的表，包括被强行终止的命令留下的；收掉之前表里显示“进行中”。打点失败只打 warn。
+- 自动打点：`handoff` 写出派工单时开始 `plan`（`--out` 预览不算），`--slices` 结束它；`review --run` 包住 `review_draft` 或 `review_visual`；`ship --go` 从登录预检通过后开始包住 `ship`。手动 `pause`、`resume` 对该阶段所有的表生效。手动 `end`、`--slices` 与成功的 `ship --go` 会收掉该阶段所有开着的表，包括被强行终止的命令留下的；收掉之前表里显示“进行中”。打点失败只打 warn。
 - `lint`、`status`、`timing show`、`--limits` 与 `ship` 预演只读，连目录也不建。`status` 与 `ship` 末尾输出计时表和 `sources/` 体量（`.md` 总 KB、文件总数）。
 
 ## 回报格式（每个代理）

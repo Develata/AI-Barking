@@ -597,6 +597,15 @@ fn sniff_html(body: &[u8]) -> bool {
     head.starts_with("<!doctype html") || head.starts_with("<html") || head.contains("<head")
 }
 
+/// Opens with a tag and names itself HTML near the top. Stricter than
+/// [`sniff_html`]: a page it misses only keeps its original.
+fn evident_html(page: &str) -> bool {
+    let page = page.trim_start();
+    let head: String = page.chars().take(1024).collect();
+    let head = head.to_ascii_lowercase();
+    page.starts_with('<') && (head.contains("<!doctype html") || head.contains("<html"))
+}
+
 /// The body's file extension: magic bytes first (a PDF served as
 /// `application/octet-stream` is still a PDF), then the Content-Type, then a
 /// look for HTML. `txt` means plain text, archived as `.txt` only when it is
@@ -1975,11 +1984,11 @@ impl Job<'_> {
             return o;
         }
         o.outputs.push(headers_file);
-        // A body that does not open with a tag may be JSON or another format
-        // mislabelled or sniffed as HTML: its text alone would lose it.
+        // JSON, SVG and the like can be mislabelled or sniffed as HTML, and
+        // their text alone would lose them: only an evident page is dropped.
         if self.no_html
             && o.verdict == Verdict::Ok
-            && page.is_some_and(|p| p.trim_start().starts_with('<'))
+            && page.is_some_and(evident_html)
             && let Some(text) = &html_text
         {
             let txt = format!("{base}.txt");
@@ -3737,11 +3746,19 @@ mod tests {
 
         // JSON that quotes a page is no page, whatever its label.
         let json = format!("{{\"snippet\": {:?}}}", format!("<header>{ARTICLE}"));
-        for (name, ct) in [("a-none", ""), ("a-mis", "text/html")] {
-            let o = slim(false).archive(&src, name, got(200, ct, json.as_bytes()));
+        let svg = format!(
+            "<s:svg xmlns:s=\"http://www.w3.org/2000/svg\"><s:text>{}</s:text></s:svg>",
+            "图里的字".repeat(60)
+        );
+        for (name, ct, body) in [
+            ("a-none", "", &json),
+            ("a-mis", "text/html", &json),
+            ("a-svg", "text/html", &svg),
+        ] {
+            let o = slim(false).archive(&src, name, got(200, ct, body.as_bytes()));
             assert_eq!(o.verdict, Verdict::Ok, "{name}: {:?}", o.reasons);
             let kept = fs::read(src.join(format!("{name}.html"))).unwrap();
-            assert_eq!(kept, json.as_bytes(), "{name}");
+            assert_eq!(kept, body.as_bytes(), "{name}");
         }
 
         // The text cannot be written: the page is kept instead.

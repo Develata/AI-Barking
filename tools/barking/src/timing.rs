@@ -14,14 +14,14 @@
 //! in), so each has its own clock and the issue's active time is the union of
 //! them, not the sum. Over-limit stages are marked, never blocked.
 //!
-//! `handoff`, `review --run` and `ship --go` tick by themselves through
-//! [`start_auto`]; `lint`, `status`, `timing show` and the `ship` rehearsal
+//! `handoff` ([`open_auto`]), `review --run` and `ship --go` ([`start_auto`])
+//! tick by themselves; `lint`, `status`, `timing show` and the `ship` rehearsal
 //! only read. A failed tick is a warning: timing must not stop an issue.
 
 use std::collections::BTreeMap;
 use std::fs::{self, TryLockError};
 use std::io::{self, ErrorKind, Read as _, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -221,17 +221,21 @@ struct Track(BTreeMap<String, Clock>);
 
 impl Track {
     fn apply(&mut self, e: &Event) -> Result<(), &'static str> {
-        if e.run.is_empty() && e.kind == Kind::End {
-            // By hand, the stage is over: clocks left by killed runs too.
-            let mut open = (self.0.values_mut())
-                .filter(|c| c.state != State::Idle)
-                .peekable();
-            if open.peek().is_none() {
-                return step(State::Idle, Kind::End).map(|_| ());
-            }
-            return open.try_for_each(|c| c.apply(e.at, e.kind));
+        if !e.run.is_empty() || e.kind == Kind::Start {
+            let clock = self.0.entry(e.run.clone()).or_default();
+            return clock.apply(e.at, e.kind);
         }
-        self.0.entry(e.run.clone()).or_default().apply(e.at, e.kind)
+        // By hand the whole stage pauses, resumes or ends: running reviews
+        // and clocks left by killed ones too.
+        let mut moved = false;
+        for clock in self.0.values_mut() {
+            moved |= clock.apply(e.at, e.kind).is_ok();
+        }
+        if moved {
+            Ok(())
+        } else {
+            step(self.state(), e.kind).map(|_| ())
+        }
     }
 
     fn state(&self) -> State {
@@ -297,14 +301,19 @@ fn parse_tag(note: &str) -> Option<(&str, &str)> {
     (crate::is_four_digits(yymm) && crate::is_four_digits(mmdd)).then_some((issue, run))
 }
 
-/// `path` with its longest existing part resolved through links.
-fn resolved(path: &Path) -> PathBuf {
+/// Whether `path`, which need not exist yet, is surely outside `root`. Links
+/// are followed in the part that exists; a `..` after it cannot be judged.
+fn outside(path: &Path, root: &Path) -> bool {
+    let (Ok(path), Ok(root)) = (std::path::absolute(path), fs::canonicalize(root)) else {
+        return false;
+    };
     for dir in path.ancestors() {
         if let (Ok(real), Ok(rest)) = (fs::canonicalize(dir), path.strip_prefix(dir)) {
-            return real.join(rest);
+            let plain = (rest.components()).all(|c| matches!(c, Component::Normal(_)));
+            return plain && !real.starts_with(root);
         }
     }
-    path.to_path_buf()
+    false
 }
 
 impl Log {
@@ -312,9 +321,9 @@ impl Log {
     fn open(config: &Config, issue: &Issue) -> Result<Log, String> {
         issue.date()?;
         let path = (config.scratch("timing")).join(format!("{}.tsv", issue.mmdd));
-        if resolved(&path).starts_with(resolved(&issue.root)) {
+        if !outside(&path, &issue.root) {
             return Err(format!(
-                "系统临时目录在仓库内（{}），计时记录会被提交：把 TMPDIR 指到仓库外",
+                "系统临时目录不在仓库外（{}），计时记录可能被提交：把 TMPDIR 指到仓库外的绝对路径",
                 path.display()
             ));
         }
@@ -339,7 +348,8 @@ impl Log {
         }
     }
 
-    /// This issue's events; a line without a tag counts as its own.
+    /// This issue's events. A line that does not say whose it is belongs to
+    /// nobody: taken as this year's, it could keep a stage open for a year.
     fn parse(&self, text: &str) -> Result<Vec<Event>, String> {
         let mut events = Vec::new();
         for (i, line) in text.lines().enumerate() {
@@ -351,6 +361,9 @@ impl Log {
             let [at, stage, kind, note] = cells[..] else {
                 return Err(bad());
             };
+            let Some((_, run)) = parse_tag(note).filter(|(issue, _)| *issue == self.issue) else {
+                continue;
+            };
             let (Some(at), Some(stage), Some(kind)) = (
                 repo::parse_stamp(at),
                 Stage::parse(stage),
@@ -358,16 +371,12 @@ impl Log {
             ) else {
                 return Err(bad());
             };
-            let (issue, run) = parse_tag(note).unwrap_or((&self.issue, ""));
-            if issue == self.issue {
-                let run = run.to_string();
-                events.push(Event {
-                    at,
-                    stage,
-                    kind,
-                    run,
-                });
-            }
+            events.push(Event {
+                at,
+                stage,
+                kind,
+                run: run.to_string(),
+            });
         }
         Ok(events)
     }
@@ -482,8 +491,9 @@ impl Auto {
         static RUNS: AtomicU32 = AtomicU32::new(0);
         let n = RUNS.fetch_add(1, Ordering::Relaxed);
         let run = format!("run-{}-{n}", std::process::id());
-        // Refused only when a killed process had the same id: its clock runs.
-        let started = warn(log.record(stage, Kind::Start, &run, note)).is_some();
+        // Refused when a killed process had the same id: its clock is going
+        // and is not this run's to end.
+        let started = warn(log.record(stage, Kind::Start, &run, note)) == Some(None);
         Auto {
             started: started.then_some((log, stage, run)),
         }
@@ -690,17 +700,18 @@ pub fn run(args: &[String]) -> ExitCode {
     let cmd = match parse_args(args) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("error: {e}\n{USAGE}");
+            let _ = writeln!(io::stderr(), "error: {e}\n{USAGE}");
             return ExitCode::from(2);
         }
     };
+    // As in `warn`: a closed pipe does not change the exit code.
     match execute(cmd) {
         Ok(text) => {
-            print!("{text}");
+            let _ = io::stdout().write_all(text.as_bytes());
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("error: {e}");
+            let _ = writeln!(io::stderr(), "error: {e}");
             ExitCode::FAILURE
         }
     }
@@ -898,8 +909,8 @@ mod tests {
         // Across hosts the offset is part of the stamp; a last line without
         // its newline must not swallow the next event.
         let hand = format!(
-            "{}2027-01-02T00:10:00+08:00\tdraft\tstart\t\n\
-             2027-01-01T11:15:00-05:00\tdraft\tend\tx",
+            "{}2027-01-02T00:10:00+08:00\tdraft\tstart\t[2701/0102]\n\
+             2027-01-01T11:15:00-05:00\tdraft\tend\t[2701/0102] x",
             text()
         );
         fs::write(&log.path, hand).unwrap();
@@ -914,17 +925,76 @@ mod tests {
         assert!(other.read().unwrap().iter().all(|e| e.stage != Stage::Plan));
         assert!(log.read().unwrap().iter().all(|e| e.stage != Stage::Ship));
         for torn in [
-            "yesterday\tdraft\tstart\t",
+            "yesterday\tdraft\tstart\t[2701/0102]",
             "2027-01-02T00:10:00+08:00\tdraft\tend",
         ] {
             fs::write(&log.path, torn).unwrap();
             assert!(log.read().unwrap_err().contains("第 1 行"), "{torn}");
         }
         fs::remove_dir_all(&dir).unwrap();
+        // Lines that name no issue or another one are left alone.
+        fs::create_dir_all(log.path.parent().unwrap()).unwrap();
+        let strange = "2026-01-02T08:00:00+08:00\tdraft\tstart\told\nx\ty\tz\t[2601/0102]\n";
+        fs::write(&log.path, strange).unwrap();
+        assert!(log.read().unwrap().is_empty());
+        fs::remove_dir_all(&dir).unwrap();
         // A directory, FIFO or link in its place is refused, not opened.
         fs::create_dir_all(&log.path).unwrap();
         assert!(log.read().unwrap_err().contains("不是普通文件"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_log_inside_the_repository_is_never_outside() {
+        let dir = temp("outside");
+        let root = dir.join("repo");
+        fs::create_dir_all(root.join("docs")).unwrap();
+        fs::create_dir(dir.join("else")).unwrap();
+        let ok = |p: PathBuf| outside(&p, &root);
+        assert!(ok(dir.join("else/new/0102.tsv")) && ok(dir.join("new/0102.tsv")));
+        assert!(ok(root.join("../else/0102.tsv")));
+        assert!(!ok(root.join("docs/0102.tsv")) && !ok(root.join("new/a/0102.tsv")));
+        assert!(!ok(dir.join("new/../repo/docs/0102.tsv")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("docs"), dir.join("link")).unwrap();
+            assert!(!ok(dir.join("link/new/0102.tsv")));
+        }
+        // Relative and not there yet: judged from the current directory.
+        let here = std::env::current_dir().unwrap();
+        assert!(!outside(Path::new("no-such-dir/0102.tsv"), &here));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn by_hand_pause_and_resume_reach_automatic_runs() {
+        let run = |m: i64, kind: Kind, run: &str| Event {
+            at: m * 60,
+            stage: Stage::Draft,
+            kind,
+            run: run.into(),
+        };
+        // Only automatic clocks, then one beside the manual clock.
+        for first in ["run-2", ""] {
+            let (tracks, skipped) = replay(&[
+                run(0, Kind::Start, "run-1"),
+                run(1, Kind::Start, first),
+                run(3, Kind::Pause, ""),
+                run(500, Kind::Resume, ""),
+                run(501, Kind::End, "run-1"),
+                run(504, Kind::End, first),
+            ]);
+            assert_eq!(skipped, 0, "{first}");
+            assert_eq!(union_secs(tracks[2].intervals(9999 * 60)), 7 * 60);
+            assert_eq!(tracks[2].state(), State::Idle);
+        }
+        let (_, skipped) = replay(&[
+            run(0, Kind::Start, "run-1"),
+            run(1, Kind::Resume, ""),
+            run(2, Kind::Pause, ""),
+            run(3, Kind::Pause, ""),
+        ]);
+        assert_eq!(skipped, 2);
     }
 
     #[test]
@@ -970,6 +1040,13 @@ mod tests {
         assert_eq!(state(), State::Running);
         hand(Kind::End);
         assert_eq!(replay(&log.read().unwrap()).1, 0);
+        // A start that was refused leaves nothing to end.
+        let n = log.read().unwrap().len();
+        let twin = run();
+        let (_, _, id) = twin.started.clone().unwrap();
+        assert!(log.record(stage, Kind::Start, &id, "").unwrap().is_some());
+        drop(twin);
+        assert_eq!(log.read().unwrap().len(), n + 2);
         fs::remove_dir_all(&dir).unwrap();
         // An unwritable log only warns.
         fs::write(&dir, "a file").unwrap();
